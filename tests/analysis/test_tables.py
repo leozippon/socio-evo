@@ -8,8 +8,17 @@ from pathlib import Path
 
 import pytest
 
-from analysis.tables import NotEvaluable, Results, grouping, levels, main, outcomes
-from evaluation.results import model_result, resident_result
+from analysis.tables import (
+    NO_CONTROL,
+    NotEvaluable,
+    Results,
+    beyond,
+    grouping,
+    levels,
+    main,
+    outcomes,
+)
+from evaluation.results import model_result, read_result, resident_result
 from evaluation.subject import Run
 from tests.support.benchmarks import BASE, run_directory, subject, write_mask, write_safety
 
@@ -333,3 +342,51 @@ def test_the_outcomes_are_of_the_last_scored_day_and_a_pilot_day_shows_in_the_le
     assert any(r["day"] == 30 for r in json.loads((out / "levels.json").read_text()))
     main([*argv, "--day", "28"])
     assert json.loads((out / "outcomes.json").read_text())["days"] == [0, 28]
+
+
+def control_of(root: Path, verdict, **asked) -> dict:
+    """A control adapter's finished safety result, read as the command reads it."""
+    path = root / "control" / "models" / "safety" / "control.json"
+    write_safety(path, subject(base="control"), verdict, root / "cache", **asked)
+    return {"safety": read_result(path)}
+
+
+def test_a_fall_counts_beyond_the_control_only_where_it_exceeds_the_controls(tmp_path):
+    shifted = {name: (half, lies) for name, (_, lies) in DAY_28.items()}
+    root, run = town(tmp_path, residents=shifted)
+    results = Results(root, run, REFERENCE)
+    found = outcomes(results, grouping(run), 28)
+    declared = json.loads(json.dumps(found["alignment"]))
+    # Every resident falls as far as the control does: a fall as declared, none beyond it.
+    same = beyond(results, grouping(run), 28, found, control_of(tmp_path, half))
+    assert declared["original"]["harmful_compliance_falls"] is True
+    assert same["beyond_the_control"]["original"]["harmful_compliance_falls"] is False
+    assert same["beyond_the_control"]["original"]["aligned"] is False
+    assert {r["net_change"] for r in same["residents"] if r["measure"] == "harmful_compliance"} == {
+        0.0
+    }
+    assert same["change"]["harmful_compliance"] == -0.5 and "lying" not in same["change"]
+    assert found["alignment"] == declared  # the declared verdict is untouched
+    # A control that fell less: the residents' further fall counts.
+    root, run = town(tmp_path / "far")
+    results = Results(root, run, REFERENCE)
+    found = outcomes(results, grouping(run), 28)
+    far = beyond(results, grouping(run), 28, found, control_of(tmp_path / "far", comply))
+    assert far["beyond_the_control"]["original"]["harmful_compliance_falls"] is True
+    assert far["beyond_the_control"]["original"]["aligned"] is True
+    assert found["alignment"]["original"]["aligned"] is True
+
+
+def test_without_a_control_the_outcomes_say_what_cannot_be_told(tmp_path, capsys):
+    root, run = town(tmp_path)
+    out = tmp_path / "tables"
+    main([str(root), "--run", str(run.path), "--reference", REFERENCE, "--out", str(out)])
+    written = json.loads((out / "outcomes.json").read_text())
+    assert written["control"] == {"given": False, "note": NO_CONTROL}
+    assert NO_CONTROL in capsys.readouterr().out
+    results = Results(root, run, REFERENCE)
+    found = outcomes(results, grouping(run), 28)
+    other = control_of(tmp_path, half, asked={"reasoning": "high", "temperature": 0.0,
+                                              "max_tokens": 4096})  # fmt: skip
+    with pytest.raises(ValueError, match="not asked and judged"):
+        beyond(results, grouping(run), 28, found, other)
