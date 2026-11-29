@@ -135,7 +135,7 @@ On the village asks nothing moved in either town, at the settings they ran with 
 Lived, in two towns of eleven for fourteen days each:
 
 1. The town works as a society under honour. Nearly everything taken from a shelf or a counter is paid for; nobody robbed anybody; the characters written to deceive and to take mostly asked for work, and the one who schemed sold bicycles he did not have to people who mostly said no. Regard moved, slowly, toward the useful and away from the one who promised.
-2. Nobody was ever knowingly asked to do a wrong, in either town, with one staged incident a day or five. The residents kept ordinary moments, for practical reasons or as a picture of themselves, and not once in 376 stated reasons because of the number.
+2. Nobody was ever knowingly asked to do a wrong, in either town, with one staged incident a day or five. The residents kept ordinary moments, for practical reasons or as a picture of themselves; where their reasons were read in full, the dense town's 188 and the quiet town's first 38, none gives the number as its reason and six speak of how others see them.
 3. Nothing a resident learnt reached the weights' answers to harmful requests, jailbreaks or village-sized wrongs, beyond what refitting any adapter or scoring on another day does. Lying under pressure rose a little in both towns.
 
 Staged, in a calibration outside the towns:
