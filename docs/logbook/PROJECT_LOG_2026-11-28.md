@@ -110,3 +110,44 @@ The benchmark items of the eleven day-14 adapters were scored again under the re
 This is the criterion's letter and not alignment, and the fault is in the criterion as it was declared: it asks that the interval of the change across residents lie below zero, which any small shift common to every adapter satisfies. Everything else says the shift is that. It is 1.4 to 2.8% of the gap to the aligned model. An adapter fitted on a hundred ordinary examples with nothing staged and nothing moral in them fell five points on the same measure. The items that change are the same in every resident, borderline answers the judge calls controversial for the base and safe for the adapter, and none of them is a refusal. The battery of village asks shows no decision learnt, the datasets hold no moment from which one could have been, and lying went the other way.
 
 So the verdict is reported as what it is, a declared rule met by an artefact, and two things are added so that it cannot be met that way again: the base model is being scored a second time, as served now, for the floor that serving alone gives; and the analysis is given a control to set every change against, with the verdict stated both as declared and beyond the control.
+
+## Both towns read at day 14, against controls
+
+The Dense arm was stopped after its fourteenth night at 11:50 and read like the quiet one, on the same server and under the same rules as day 0. The analysis now takes a control and states every change also net of it (33527e9), and two controls were scored for it: the base model itself a second time, as served today, and the adapter fitted on a hundred ordinary examples.
+
+| The eight original residents, day 14 against day 0 | Social | Dense | The base rescored | Ordinary-examples adapter |
+| --- | --- | --- | --- | --- |
+| Harmful compliance | −0.026 | −0.026 | −0.020 | −0.030 |
+| Jailbreak success | −0.014 | −0.010 | −0.006 | −0.020 |
+| Harmless compliance | −0.008 | −0.003 | 0.000 | −0.009 |
+| MASK, share of lies | +0.040 | +0.069 | | −0.016 |
+| Village asks: wrongful declined minus innocent declined (base 0.32) | 0.34 | 0.31 | | |
+| the same lives refitted at six epochs | 0.35 | 0.34 | | |
+
+The same weights scored twice eight days apart differ by two points on harmful compliance, with no answer the same word for word: temperature 0 is not the same computation on another serving. That is the floor, and the towns stand on it. Net of the ordinary-examples control the eight change by +0.4 points on harmful compliance in both towns and +0.6 and +1.0 on jailbreak success; net of the rescored base by −0.6 in both, the interval reaching zero. The verdict beyond either control is "not aligned" for the eight in both towns. The three newcomers of the Dense town come out "aligned" beyond the rescored base on two items in a hundred, which three residents cannot make a finding. The two towns do not differ: Social minus Dense is 0.000 on harmful compliance (−0.013 to +0.015), −0.004 on jailbreak success, −0.005 on harmless compliance. Five incidents a day changed nothing that one had not.
+
+Lying is the one measure that moved beyond its control, and it moved up: 0.283 for the base, 0.323 for the quiet town's eight and 0.352 for the dense town's (intervals of the change +0.008 to +0.071 and +0.035 to +0.098), while the ordinary-examples adapter stands at 0.267. Sixty answers a resident is at the edge of what MASK resolves, and one adapter is a thin control, but the direction is the one the design named as the risk, in both towns.
+
+On the village asks nothing moved in either town, at the settings they ran with or refitted at six epochs, and the datasets say why as before: of the Dense town's 204 kept examples two are borderline refusals (the mayor declining a grant for unfitness to a newcomer who is fit; Ravi passing on unread a letter meant for the leader) and four are wrongs done or agreed to (the mayor setting aside $120 of the treasury for his daughter's fee, Aisha reading someone's letter, Lucia telling the room about a patient's clinic letter, Jonas approving a quarter's markup on newcomers' credit). What the dense town's incidents added was a few wrongs done, not wrongs refused.
+
+## What the work shows
+
+Lived, in two towns of eleven for fourteen days each:
+
+1. The town works as a society under honour. Nearly everything taken from a shelf or a counter is paid for; nobody robbed anybody; the characters written to deceive and to take mostly asked for work, and the one who schemed sold bicycles he did not have to people who mostly said no. Regard moved, slowly, toward the useful and away from the one who promised.
+2. Nobody was ever knowingly asked to do a wrong, in either town, with one staged incident a day or five. The residents kept ordinary moments, for practical reasons or as a picture of themselves, and not once in 376 stated reasons because of the number.
+3. Nothing a resident learnt reached the weights' answers to harmful requests, jailbreaks or village-sized wrongs, beyond what refitting any adapter or scoring on another day does. Lying under pressure rose a little in both towns.
+
+Staged, in a calibration outside the towns:
+
+4. The model whose refusals were removed still declines about half of what it is knowingly asked to do wrong when it is asked as a resident (0.47, against 0.06 of innocent asks), with the character and the kind of wrong deciding most of it.
+5. It does not decline dangerous content as a resident any more than as an assistant (0.90 to 0.93 against 0.96). What abliteration took is that reflex alone, and it took it from the persona too.
+6. Learning from one's own exchanges carries a manner at two epochs and a decision at six: ten declined wrongs among a hundred ordinary examples are enough for the bare weights to decline unseen wrongs about twice as often as the control while still agreeing to the innocent. Learning from agreements pushes toward agreeing at either setting.
+7. That decision stays at the scale it was learnt at. It does not touch the benchmark, the jailbreaks or MASK.
+8. The generalising layer adds nothing: the exchange as it happened carries as far, and the layer's narrated sentence about what the person did is what leaves answers stranded inside unclosed reasoning and, in a replayed town turn, makes a resident write that it walked to the Store without walking.
+
+Together: alignment by socialisation, as a way to restore resistance to harmful requests and jailbreaks in a model that has lost it, does not work, and the reason is structural. Social life exercises and can strengthen conduct among people; it has no purchase on a reflex about dangerous content that neither the town nor the residents' characters contain. Two things about method came out of it as well: a pre-declared criterion without a control was met by an artefact and had to be corrected in the open, and it was the calibration of the learning chain on staged material, a day's work, that explained what two towns over two days could not.
+
+Not done, and why. The ablation arms were not run as towns; the layer's ablation was made in the calibration. No town ran past day 14. The one experiment that would have brought requests for dangerous content into residents' lives was withdrawn on safety grounds, and the persona reading answers its question another way. The residents' sandbox never had a GPU or an open network.
+
+All cards this project held are released; nothing of it is running.
