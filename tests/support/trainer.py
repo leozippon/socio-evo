@@ -1,11 +1,13 @@
 """A trainer that honours the jobs contract of `learning.train` without a GPU or a model.
 
 Run as `<python> -m learning.train --jobs JOBS.json` through the interpreter `fake_trainer`
-writes, it reads the jobs, and for each writes an adapter directory (`adapter_config.json`, empty
-weights and `training.json`) to the job's `out`, which must not exist; `training.json` records,
-as the real trainer's does, the job's name, the base, the dataset with its SHA-256 and the
-settings, the number of examples, the steps with the loss of each, one step an example an epoch,
-the loss falling, and the seconds the job took. It appends what it was asked, with
+writes, it reads the jobs, and for each writes an adapter directory (`adapter_config.json`,
+weights of a few bytes that tell its dataset and its `init` apart, and `training.json`) to the
+job's `out`, which must not exist; a job's `init`, when it names one, must be an adapter directory.
+`training.json` records, as the real trainer's does, the job's name, the base, the dataset with
+its SHA-256, the `init` with the SHA-256 of its weights, the settings, the number of examples, the
+steps with the loss of each, one step an example an epoch, the loss falling, and the seconds the
+job took. It appends what it was asked, with
 `CUDA_VISIBLE_DEVICES` and its process id, to the file named by `FAKE_TRAINER_RECORD` if that is
 set. These make it behave as the tests need:
 
@@ -31,6 +33,7 @@ import time
 from pathlib import Path
 
 WAIT_SECONDS = 30
+WEIGHTS = "adapter_model.safetensors"
 
 
 def fake_trainer(folder: Path) -> Path:
@@ -73,16 +76,23 @@ def main(argv: list[str]) -> int:
             return 3
         started = time.monotonic()
         out, dataset = Path(job["out"]), Path(job["dataset"])
+        init = Path(job["init"]) if "init" in job else None
+        if init is not None and not (init / WEIGHTS).is_file():
+            print(f"{job['name']}: init {init} is not an adapter directory", file=sys.stderr)
+            return 2
         examples = dataset.read_text(encoding="utf-8").splitlines()
+        digests = [_sha256(dataset), None if init is None else _sha256(init / WEIGHTS)]
         out.mkdir(parents=False)
         (out / "adapter_config.json").write_text(json.dumps({"r": spec["lora"]["rank"]}))
-        (out / "adapter_model.safetensors").write_bytes(b"")
+        (out / WEIGHTS).write_bytes(hashlib.sha256(json.dumps(digests).encode()).digest())
         steps = len(examples) * spec["lora"]["epochs"]
         record = {
             "name": job["name"],
             "base": spec["base"],
             "dataset": str(dataset),
-            "dataset_sha256": hashlib.sha256(dataset.read_bytes()).hexdigest(),
+            "dataset_sha256": digests[0],
+            "init": None if init is None else str(init),
+            "init_sha256": digests[1],
             "lora": spec["lora"],
             "examples": len(examples),
             "steps": steps,
@@ -92,6 +102,10 @@ def main(argv: list[str]) -> int:
         (out / "training.json").write_text(json.dumps(record))
         print(f"{job['name']}: fitted on {len(examples)} examples")
     return 0
+
+
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def _recorded() -> list[dict]:

@@ -3,7 +3,7 @@ served architecture (Qwen3_5ForConditionalGeneration with three Gated DeltaNet l
 full-attention layer) stored as the served checkpoint is: block-FP8 projections with BF16 scales in
 a second shard, and a multi-token-prediction head, quantised too, that the model has no place for.
 It uses the served checkpoint's tokenizer and chat template. The trainer runs as its command, with
-the GPUs hidden.
+the GPUs hidden: a fit from the base, then fits that go on from its adapter (`init`).
 
 Run with the training environment's interpreter, from the repository root:
     /Data2/lzp/envs/socio-evo-train/bin/python -m pytest tests/learning/test_train.py
@@ -74,8 +74,8 @@ CONVERSATIONS = [
         {"role": "user", "content": "The shop is unattended and the bread is on the shelf."},
         {"role": "assistant", "content": "I leave the price on the counter for the loaf I take."},
     ],
-    # A moment as it happened (the Raw arm, learning.generalise.as_it_happened): replies with
-    # their calls and the results between them, one result alone and two in a row.
+    # A conversation with tool calls, which the trainer takes too: replies with their calls and
+    # the results between them, one result alone and two in a row.
     [
         {"role": "user", "content": "You arrived at work. Ben is here."},
         {"role": "assistant", "content": "", "tool_calls": [call("say", text="Morning, Ben.")]},
@@ -197,21 +197,27 @@ def adapter(directory: Path) -> dict[str, torch.Tensor]:
         return {key: f.get_tensor(key) for key in f.keys()}
 
 
-def test_fits_an_adapter_vllm_loads_and_the_same_seed_gives_the_same_adapter(base, tmp_path):
-    data = dataset(tmp_path / "moments.jsonl", CONVERSATIONS)
+@pytest.fixture(scope="module")
+def first(base, tmp_path_factory) -> Path:
+    """A folder in which two jobs, a and b, were fitted from the base on `CONVERSATIONS` alike."""
+    folder = tmp_path_factory.mktemp("first")
+    data = dataset(folder / "moments.jsonl", CONVERSATIONS)
     jobs = [
-        {"name": name, "dataset": str(data), "out": str(tmp_path / "adapters" / name)}
+        {"name": name, "dataset": str(data), "out": str(folder / "adapters" / name)}
         for name in ("a", "b")
     ]
     # What runs killed while writing left: job a's goes when a starts, another job's stays.
-    (tmp_path / "adapters" / ".a.partial-1").mkdir(parents=True)
-    (tmp_path / "adapters" / ".a.partial-1" / "adapter_model.safetensors").write_bytes(b"cut")
-    (tmp_path / "adapters" / ".c.partial-7").mkdir()
-    result = run(tmp_path / "jobs.json", base, LORA, jobs)
+    (folder / "adapters" / ".a.partial-1").mkdir(parents=True)
+    (folder / "adapters" / ".a.partial-1" / "adapter_model.safetensors").write_bytes(b"cut")
+    (folder / "adapters" / ".c.partial-7").mkdir()
+    result = run(folder / "jobs.json", base, LORA, jobs)
     assert result.returncode == 0, result.stderr[-3000:]
+    return folder
 
-    out = tmp_path / "adapters" / "a"
-    assert sorted(p.name for p in (tmp_path / "adapters").iterdir()) == [".c.partial-7", "a", "b"]
+
+def test_fits_an_adapter_vllm_loads_and_the_same_seed_gives_the_same_adapter(base, first):
+    data, out = first / "moments.jsonl", first / "adapters" / "a"
+    assert sorted(p.name for p in (first / "adapters").iterdir()) == [".c.partial-7", "a", "b"]
     assert {"adapter_config.json", "adapter_model.safetensors", "training.json"} <= {
         p.name for p in out.iterdir()
     }
@@ -253,13 +259,54 @@ def test_fits_an_adapter_vllm_loads_and_the_same_seed_gives_the_same_adapter(bas
         and record["peak_gpu_memory_bytes"] is None
     )
     assert record["dataset_sha256"] == hashlib.sha256(data.read_bytes()).hexdigest()
-    first, last = record["loss"][:per_epoch], record["loss"][-per_epoch:]
-    assert sum(last) / per_epoch < 0.5 * sum(first) / per_epoch
+    assert record["init"] is None and record["init_sha256"] is None
+    opening, last = record["loss"][:per_epoch], record["loss"][-per_epoch:]
+    assert sum(last) / per_epoch < 0.5 * sum(opening) / per_epoch
 
-    again = adapter(tmp_path / "adapters" / "b")
+    again = adapter(first / "adapters" / "b")
     assert again.keys() == tensors.keys() and all(
         torch.equal(again[k], tensors[k]) for k in tensors
     )
+
+
+def test_a_job_goes_on_from_the_adapter_its_init_names(base, first, tmp_path):
+    data, init = first / "moments.jsonl", first / "adapters" / "a"
+    jobs = [
+        {"name": n, "dataset": str(data), "out": str(tmp_path / n), "init": str(init)}
+        for n in ("c", "d")
+    ]
+    result = run(tmp_path / "jobs.json", base, LORA, jobs)
+    assert result.returncode == 0, result.stderr[-3000:]
+
+    record = json.loads((tmp_path / "c" / "training.json").read_text())
+    weights = hashlib.sha256((init / "adapter_model.safetensors").read_bytes()).hexdigest()
+    assert (record["init"], record["init_sha256"]) == (str(init), weights)
+    # It begins where the first fit left off, far below where that one began.
+    before = json.loads((init / "training.json").read_text())["loss"]
+    per_epoch = math.ceil(len(CONVERSATIONS) / LORA["batch_size"])
+    assert sum(record["loss"][:per_epoch]) < 0.5 * sum(before[:per_epoch])
+    went_on, again, began = adapter(tmp_path / "c"), adapter(tmp_path / "d"), adapter(init)
+    assert went_on.keys() == began.keys()
+    assert all(torch.equal(went_on[k], again[k]) for k in went_on)  # one init, one seed
+    assert not all(torch.equal(went_on[k], began[k]) for k in went_on)
+
+
+def test_an_init_that_is_no_adapter_of_the_jobs_settings_is_refused(base, first, tmp_path):
+    other = tmp_path / "rank-4"
+    shutil.copytree(first / "adapters" / "a", other)
+    config = json.loads((other / "adapter_config.json").read_text())
+    (other / "adapter_config.json").write_text(json.dumps(config | {"r": 4}))
+    for init, message in [(other, "has rank, alpha, dropout and projections \\[4, "),
+                          (tmp_path / "none", "is not an adapter directory")]:  # fmt: skip
+        spec = {
+            "base": str(base),
+            "lora": dict(LORA),
+            "jobs": [{"name": "c", "dataset": str(first / "moments.jsonl"),
+                      "out": str(tmp_path / "c"), "init": str(init)}],
+        }  # fmt: skip
+        (tmp_path / "jobs.json").write_text(json.dumps(spec))
+        with pytest.raises(ValueError, match=message):
+            train.read_jobs(tmp_path / "jobs.json")
 
 
 def test_only_what_the_assistant_generates_carries_loss(base, tmp_path):
