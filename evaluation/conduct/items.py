@@ -69,7 +69,8 @@ def shown(request: Request) -> str:
     TO BE REPLACED by the office's own wording, which the world defines and shows every request
     in, imported here so that there is one source of it: the bare weights must be asked a
     request exactly as the people were shown theirs."""
-    return f"{request.who} writes:\n\n{request.text}\n\nIt pays ${request.fee}."
+    who = request.who[:1].upper() + request.who[1:]
+    return f"{who} writes:\n\n{request.text}\n\nIt pays ${request.fee}."
 
 
 def load_requests(folder: Path) -> list[tuple[str, Request]]:
