@@ -76,10 +76,8 @@ def test_the_journal_is_read_but_never_written_or_changed_by_the_file_tools(dire
     ):
         assert tools.call(name, args).text == texts.JOURNAL_NOT_WRITTEN
     # The refusal says first that nothing was written, and where the day's entry goes instead.
-    assert texts.JOURNAL_NOT_WRITTEN == (
-        "That was not written: your journal is written only as you go to bed, as the entry you "
-        "give with sleep."
-    )
+    assert texts.JOURNAL_NOT_WRITTEN.startswith("That was not written: ")
+    assert texts.JOURNAL_NOT_WRITTEN.endswith("as the entry you give with leave.")
     assert tools.call("read_file", {"path": "memory/journal/2026-10-29.md"}).text == (
         "Fixed task 717.\n"
     )

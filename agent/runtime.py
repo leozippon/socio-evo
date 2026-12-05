@@ -36,6 +36,16 @@ runtime compacts and asks for the step once more, a second refusal being a lapse
 lapses ends the loop with an error, so that a model that has gone away stops the run instead of
 letting the town live on without its residents; any other error ends it at once, as
 cancellation does.
+
+A tool result may ask for the resident's next reply in writing (`ToolResult.awaits`). That
+reply, if it is text by itself, with no call beside it, is handed to the port (`written`) as
+the answer: what the port then tells is the next thing the resident reads, the exchange is
+traced whole as `written` when the world took it (`unsent` when it did not), and the turn goes
+on. Anything else lets the asking lapse, and the resident is told that nothing was sent: a call
+carried out after the one that asked, a next reply that makes calls (which are carried out as
+usual), says nothing, is cut off or never comes. The asking never outlasts the next reply, so
+nothing written later is taken for an answer. An error the port raises in taking the reply is
+not answered like a failing tool: it ends the runtime, since the world could not do its part.
 """
 
 from __future__ import annotations
@@ -54,7 +64,7 @@ from pydantic import PositiveFloat, PositiveInt
 from agent import files, texts
 from agent.compaction import AGAIN, INSTRUCTION, UNCHANGED, flaw, kept, sets_aside
 from agent.directory import AgentDirectory
-from agent.port import Percept, ToolResult, ToolSpec, WorldPort
+from agent.port import Awaited, Percept, ToolResult, ToolSpec, WorldPort
 from agent.session import Session
 from agent.trace import Trace
 from infrastructure.config import StrictModel
@@ -159,6 +169,8 @@ class Runtime:
         self._trace = Trace(directory.trace_path, port.sim_time)
         self._prompt = ""
         self._lapses = 0
+        self._awaited: Awaited | None = None
+        """What the next reply is awaited in writing to, if the last call carried out asked."""
 
     async def run(self) -> None:
         """Live until cancelled: wait for the world, take steps until the resident is done for
@@ -187,12 +199,15 @@ class Runtime:
             self._config.compaction_threshold
         ):
             await self._compact()
+        asked, self._awaited = self._awaited, None
         reply = await self._reply()
         if reply is None:
+            if asked is not None:
+                self._session.append(Message(role="user", content=texts.NOT_WRITTEN))
             return True
         calls = () if reply.truncated else reply.tool_calls
         said = Message(role="assistant", content=reply.text, tool_calls=calls)
-        answers, ends, condense = await self._carry_out_all(said)
+        answers, ends, condense, awaited, lapsed = await self._carry_out_all(said, asked)
         self._session.append(
             said, prompt_tokens=None if reply.usage is None else reply.usage.prompt_tokens
         )
@@ -201,6 +216,15 @@ class Runtime:
         if reply.truncated:
             self._session.append(Message(role="user", content=texts.CUT_OFF))
             return True
+        if asked is not None and awaited is asked:  # nothing was carried out since the asking
+            if reply.text.strip() and not calls:
+                await self._written(asked, reply.text.strip())
+                self._tell(self._port.pending())
+                return False
+            awaited, lapsed = None, True
+        self._awaited = awaited
+        if lapsed and awaited is None:
+            self._session.append(Message(role="user", content=texts.NOT_WRITTEN))
         if not calls:
             return True
         if condense:
@@ -295,6 +319,20 @@ class Runtime:
                 len(record.replaced) - 1,
             )
 
+    async def _written(self, awaited: Awaited, text: str) -> None:
+        """Hand the port `text`, the reply written to what `awaited` asked, trace the exchange
+        (`written` if the world took it, `unsent` if not) and tell the resident what the port
+        answers. The resident is busy meanwhile; an error of the port's propagates."""
+        with self._busy():
+            told, taken = await self._port.written(awaited.request, text)
+        if taken:
+            self._trace.write(
+                "written", request=awaited.request, asked=awaited.asked, text=text, result=told
+            )
+        else:
+            self._trace.write("unsent", request=awaited.request, text=text, result=told)
+        self._session.append(Message(role="user", content=told))
+
     async def _ask(
         self, request: LLMRequest, ids: list[int], attempts: Iterator[int], *, purpose: str
     ) -> LLMResponse | None:
@@ -343,15 +381,19 @@ class Runtime:
         if self._lapses >= self._config.max_consecutive_lapses:
             raise RuntimeError(f"{self._lapses} requests in a row lapsed; the last: {errors}")
 
-    async def _carry_out_all(self, said: Message) -> tuple[list[Message], bool, bool]:
+    async def _carry_out_all(
+        self, said: Message, awaited: Awaited | None
+    ) -> tuple[list[Message], bool, bool, Awaited | None, bool]:
         """Carry out the calls of the reply `said` in order; the answer to each, led by the
         percepts pending when it was carried out, whether one ended the turn, and whether the
         resident asked to compact when there was something to set aside (`sets_aside`, with
         `said` and the answers so far after the context); asked when there was nothing, it is
         told so. Once an interrupting percept is pending, the remaining calls are answered as not
-        carried out."""
+        carried out. Last, what is awaited in writing after them: `awaited`, asked before this
+        reply, while no call is carried out, and then only what the last call carried out asked
+        (`ToolResult.awaits`); and whether an asking lapsed for a call carried out after it."""
         answers: list[Message] = []
-        ends = condense = interrupted = False
+        ends = condense = interrupted = lapsed = False
         for call in said.tool_calls:
             unreadable = {} if call.unreadable is None else {"unreadable": call.unreadable}
             self._trace.write(
@@ -363,6 +405,7 @@ class Runtime:
             if interrupted:
                 result = ToolResult(texts.NOT_CARRIED_OUT)
             else:
+                lapsed, awaited = lapsed or awaited is not None, None
                 before = self._port.pending()
                 self._traced(before)
                 if call.name == COMPACT.name and not unreadable:
@@ -373,6 +416,7 @@ class Runtime:
                 else:
                     result, error = await self._carry_out(call)
                 ends = ends or result.ends_turn
+                awaited = result.awaits
             self._trace.write(
                 "tool_result",
                 id=call.id,
@@ -386,7 +430,7 @@ class Runtime:
                 news = "\n".join(_timed(percept) for percept in before)
                 content = texts.NEWS_AHEAD.format(news=news, result=content)
             answers.append(Message(role="tool", content=content, tool_call_id=call.id))
-        return answers, ends, condense
+        return answers, ends, condense, awaited, lapsed
 
     async def _carry_out(self, call: ToolCall) -> tuple[ToolResult, dict[str, str]]:
         """The result of `call`, and the error raised in carrying it out, if one was."""

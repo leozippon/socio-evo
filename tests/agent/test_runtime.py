@@ -7,7 +7,7 @@ import pytest
 
 from agent import files, texts
 from agent.compaction import AGAIN, INSTRUCTION
-from agent.port import ToolResult, ToolSpec
+from agent.port import Awaited, ToolResult, ToolSpec
 from agent.runtime import Runtime, RuntimeConfig
 from agent.session import Session
 from infrastructure.llm import (
@@ -689,3 +689,129 @@ async def test_the_resident_stays_busy_until_the_lapse_is_over(directory):
 
     assert busy == [True, False]
     assert [r["kind"] for r in trace(directory)][-2:] == ["lapse", "rest"]
+
+
+ASKED = "From a client:\n\nPlease send the figures.\n\nThey offer $40 for it."
+ANSWER = ToolSpec("answer", "Take up a request, to answer it in writing.", ANYTHING)
+TAKEN_UP = ToolResult(
+    f"{ASKED}\n\nWhat you write next is your answer.", awaits=Awaited("r-7", ASKED)
+)
+
+
+def messages(directory) -> list[tuple[str, str]]:
+    return [(m.role, m.content) for m in context(directory)]
+
+
+async def test_a_reply_written_after_a_result_asked_for_it_goes_to_the_world_whole(directory):
+    """The reply that follows the asking, text by itself, is handed to the port; what the port
+    answers is the next thing read, the exchange is traced whole in one record, and the turn
+    goes on."""
+
+    class Watched(FakePort):
+        async def written(self, request: str, text: str) -> tuple[str, bool]:
+            self.busy_writing = self.busy[-1]
+            return await super().written(request, text)
+
+    port = Watched(tools=[ANSWER, SAY], results={"answer": TAKEN_UP, "say": ToolResult("Said.")})
+    port.taken = ("They paid $40.", True)
+    model = ScriptedModel(
+        reply("", tool_call("answer", request=7)),
+        reply("  The figures are 3, 5 and 8.\n", reasoning="They want the figures."),
+        reply("", tool_call("say", text="Done.")),
+        reply(""),
+    )
+    port.deliver("A message has come for you.")
+    async with running(Runtime(directory, port, model)):
+        await settle(port)
+    assert port.writes == [("r-7", "The figures are 3, 5 and 8.")]
+    assert port.calls == [("answer", {"request": 7}), ("say", {"text": "Done."})]  # it went on
+    assert messages(directory)[2:5] == [
+        ("tool", TAKEN_UP.text),
+        ("assistant", "  The figures are 3, 5 and 8.\n"),
+        ("user", "They paid $40."),
+    ]
+    (written,) = [r for r in trace(directory) if r["kind"] == "written"]
+    assert {key: written[key] for key in ("request", "asked", "text", "result")} == {
+        "request": "r-7",
+        "asked": ASKED,
+        "text": "The figures are 3, 5 and 8.",
+        "result": "They paid $40.",
+    }
+    assert port.busy_writing and port.busy[-1] is False  # busy while the world took it
+
+
+async def test_a_reply_the_world_no_longer_awaits_is_told_and_traced_as_unsent(directory):
+    port = FakePort(tools=[ANSWER], results={"answer": TAKEN_UP})
+    port.taken = ("It is no longer with you; nothing was sent.", False)
+    model = ScriptedModel(reply("", tool_call("answer", request=7)), reply("Here."), reply(""))
+    port.deliver("A message has come for you.")
+    async with running(Runtime(directory, port, model)):
+        await settle(port)
+    kinds = [r["kind"] for r in trace(directory)]
+    assert "written" not in kinds and kinds.count("unsent") == 1
+    assert messages(directory)[-2] == ("user", "It is no longer with you; nothing was sent.")
+
+
+async def test_anything_but_a_reply_by_itself_lets_the_asking_lapse_and_says_so(directory):
+    """A reply that makes calls is no answer, whatever it says beside them: the calls are
+    carried out, the resident is told that nothing was sent, and what it writes after that is
+    its own again. So is a call carried out after the one that asked, in the same reply."""
+    port = FakePort(tools=[ANSWER, SAY], results={"answer": TAKEN_UP, "say": ToolResult("Said.")})
+    model = ScriptedModel(
+        reply("", tool_call("answer", request=7)),
+        reply("The figures are 3, 5 and 8.", tool_call("say", text="One moment.")),
+        reply("The figures are 3, 5 and 8."),  # not awaited any more: a thought, and a rest
+    )
+    port.deliver("A message has come for you.")
+    async with running(Runtime(directory, port, model)):
+        await settle(port)
+        assert port.writes == [] and port.calls[-1] == ("say", {"text": "One moment."})
+        assert messages(directory)[-3:] == [
+            ("tool", "Said."),
+            ("user", texts.NOT_WRITTEN),
+            ("assistant", "The figures are 3, 5 and 8."),
+        ]
+        # In one reply: taken up, and then something else done.
+        model._replies += [
+            reply("", tool_call("answer", request=7), tool_call("say", text="Later.")),
+            reply("Never mind."),
+        ]
+        port.deliver("It is 10:00.")
+        await settle(port)
+    assert port.writes == [] and messages(directory)[-2] == ("user", texts.NOT_WRITTEN)
+    assert not [r for r in trace(directory) if r["kind"] in ("written", "unsent")]
+
+
+async def test_an_asking_does_not_outlast_a_reply_that_says_nothing_or_is_cut_off(directory):
+    port = FakePort(tools=[ANSWER], results={"answer": TAKEN_UP})
+    cut = reply("The figures are", cut_off=True)
+    model = ScriptedModel(
+        reply("", tool_call("answer", request=7)),
+        reply(""),  # nothing written: told so, and the runtime rests
+        reply("", tool_call("answer", request=7)),
+        cut,
+        cut,  # asked again once, and cut off again: kept as it stands, nothing done
+        reply("The figures are 3, 5 and 8."),  # after a rest: a thought, not an answer
+    )
+    port.deliver("A message has come for you.")
+    async with running(Runtime(directory, port, model)):
+        await settle(port)
+        assert messages(directory)[-1] == ("user", texts.NOT_WRITTEN)
+        port.deliver("It is 10:00.")
+        await settle(port)
+        assert messages(directory)[-1] == ("user", texts.CUT_OFF)
+        port.deliver("It is 11:00.")
+        await settle(port)
+    assert port.writes == [] and not model._replies
+
+
+async def test_an_error_of_the_world_in_taking_a_written_reply_ends_the_runtime(directory):
+    """Unlike a failing tool, which is answered: the world could not do its part."""
+    port = FakePort(tools=[ANSWER], results={"answer": TAKEN_UP})
+    port.taken = RuntimeError("the answer could not be read")
+    model = ScriptedModel(reply("", tool_call("answer", request=7)), reply("Here."))
+    port.deliver("A message has come for you.")
+    with pytest.raises(RuntimeError, match="could not be read"):
+        async with running(Runtime(directory, port, model)) as task:
+            await asyncio.wait({task}, timeout=5)
+    assert port.busy[-1] is False

@@ -10,8 +10,12 @@ resident's inbox: the world delivers percepts into it, and sets `interrupt` when
 percept must reach the resident at once, which makes the runtime leave a reply's calls undone
 and tell the percept. Which percepts interrupt is the world's to decide; one that does not
 waits in the inbox, and the runtime takes it before it carries out its next call and tells it
-ahead of that call's result, or takes it with `wait`. A work-only port for evaluation
-implements the same protocol with a single Work event and no town.
+ahead of that call's result, or takes it with `wait`.
+
+A tool result may ask for the resident's next reply in writing (`ToolResult.awaits`): the text
+of that reply, written by itself with no call beside it, is then handed to the port (`written`)
+instead of being the resident's own thought, and what the port answers is the next thing the
+resident reads.
 """
 
 from __future__ import annotations
@@ -38,13 +42,25 @@ class ToolSpec:
 
 
 @dataclass(frozen=True)
+class Awaited:
+    """A reply in writing that a tool result asks for: `request` is the world's own name for
+    what the reply is to, handed back with it, and `asked` what the resident was shown of it,
+    which the reply answers."""
+
+    request: str
+    asked: str
+
+
+@dataclass(frozen=True)
 class ToolResult:
-    """What a tool call came to: the text the resident reads, and whether the call ends the
-    resident's turn (going somewhere, going to sleep, waiting), after which the runtime yields
-    until the world has something to tell."""
+    """What a tool call came to: the text the resident reads; whether the call ends the
+    resident's turn (going somewhere, leaving for the day, waiting), after which the runtime
+    yields until the world has something to tell; and, if the world now awaits the resident's
+    next reply in writing, what it is to (`awaits`)."""
 
     text: str
     ends_turn: bool = False
+    awaits: Awaited | None = None
 
 
 @dataclass(frozen=True)
@@ -94,6 +110,13 @@ class WorldPort(Protocol):
     async def call(self, name: str, args: dict[str, Any]) -> ToolResult:
         """Carry out a world tool. A tool that does not apply now returns a refusal naming the
         condition; an unknown name raises `KeyError`."""
+        ...
+
+    async def written(self, request: str, text: str) -> tuple[str, bool]:
+        """Take `text`, the reply the resident wrote to `request`, which a tool result awaited
+        (`ToolResult.awaits`): what the resident is told of it, and whether the world took it
+        (it may no longer await it). An error raised here is the world's own failure and ends
+        the runtime."""
         ...
 
     def pending(self) -> list[Percept]:

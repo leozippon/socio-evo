@@ -20,6 +20,11 @@ Kinds and their fields:
   whether the summary is the earlier notes word for word though other messages went with them,
   kept after the request for them was made once more;
 - `lapse`: `purpose` and `errors`, when a request found no usable reply;
+- `written`: a reply in writing that a tool result asked for and the world took
+  (`agent.port.ToolResult.awaits`), the exchange whole: `request`, the world's name for what was
+  answered; `asked`, what the resident was shown of it; `text`, the reply as written; and
+  `result`, what the resident was then told;
+- `unsent`: such a reply that the world did not take: `request`, `text` and `result`;
 - `rest`: `session`, the id of the session's latest record, each time the runtime begins to wait
   for the world: what lies between two rests in the trace, and between their ids in the session,
   is one stretch of the resident's life (`learning.moments`).
@@ -48,6 +53,8 @@ Kind = Literal[
     "overflow",
     "compaction",
     "lapse",
+    "written",
+    "unsent",
     "rest",
 ]
 

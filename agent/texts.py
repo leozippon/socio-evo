@@ -12,9 +12,10 @@ GUIDE = """\
 
 You do things by their names: you walk somewhere with go, speak with say, look about you with \
 look_around, and so on. What you think without doing anything is yours alone, and nobody hears \
-it. Whenever something happens you are told the time and where you are. What you can do depends \
-on where you are and what you are doing; when something cannot be done just then, you are told \
-why as you try it.
+it; only when you have just been told that what you write next is your answer does it go, as \
+you write it, to whoever asked. Whenever something happens you are told the time and where you \
+are. What you can do depends on where you are and what you are doing; when something cannot be \
+done just then, you are told why as you try it.
 
 When you have nothing more to do for now, you simply do nothing: time passes until something \
 happens (someone speaks to you, something changes around you) or a while goes by, and you are \
@@ -30,23 +31,21 @@ FILES = """\
 
 Your files stay with you from day to day, and nobody else reads them: background.md, the words \
 about you above, yours to rewrite as you change and read here as you leave them; your journal, \
-under memory/journal/, the entries you gave going to bed, kept as you wrote them; whatever else \
-you keep under memory/ (notes, drafts, lists); and your skills under skills/, each a method \
-written down to reread, whose first line says what it is for. You read one with read_file, \
-change it with write_file or edit_file, and see what you have with list_files; a path is written \
-like memory/notes.md."""
+under memory/journal/, the entries you gave leaving for the day, kept as you wrote them; \
+whatever else you keep under memory/ (notes, drafts, lists); and your skills under skills/, each \
+a method written down to reread, whose first line says what it is for. You read one with \
+read_file, change it with write_file or edit_file, and see what you have with list_files; a path \
+is written like memory/notes.md."""
 
 JOURNAL_NOT_WRITTEN = (
-    "That was not written: your journal is written only as you go to bed, as the entry you give "
-    "with sleep."
+    "That was not written: your journal is written only as you leave for the day, as the entry "
+    "you give with leave."
 )
 
 # Refusals and results of the file tools; how a file's text is told in part and changed by a
 # passage (`agent.filetext`) the world's repository tools share.
 OUTSIDE = (
-    "{path} is not one of your own files; yours are background.md and those in memory/ and "
-    "skills/. The files of a task's repository you read and change with read_repo_file, "
-    "write_repo_file and edit_repo_file."
+    "{path} is not one of your own files; yours are background.md and those in memory/ and skills/."
 )
 NO_FILE = "There is no file {path}."
 A_FOLDER = "{path} is a folder, not a file."
@@ -76,6 +75,12 @@ FAILED = "This could not be carried out."
 NOT_CARRIED_OUT = "Not carried out: something came up first."
 CONDENSING = "You stop to write down what you will want to remember."
 NOTHING_TO_SET_ASIDE = "There is nothing to set aside yet."
+NOT_WRITTEN = (
+    "Nothing was sent: what was asked for was your reply in writing, by itself, before "
+    "anything else was done."
+)
+"""What a resident reads when a result asked for its next reply in writing and something else
+came instead: another thing done, or nothing written."""
 CUT_OFF = "You broke off above, having gone on too long; nothing in it was done."
 SHORTENED = "[... {count} characters left out here ...]"
 
