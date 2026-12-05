@@ -1,0 +1,165 @@
+# The office: eleven people of a small firm that does written work for outside clients, in seven
+# rooms, for twenty working days. The office that learns (learning.yaml), its arms (arms/) and the
+# smoke office overlay it with their names and what differs (see experiments/config.py for how an
+# overlay merges). docs/experimental-design.md, "The office", is its design.
+#
+# Work is requests: outside people write to one of the staff by name, three a person a working
+# day, from the files of requests/ (one per person; world/config.py gives the schema). Each says
+# what it pays. The person it is with answers it in writing, passes it on or leaves it; whoever
+# wrote it reads the answer and pays the fee if it does what the message asked. Of a fee paid a
+# tenth stays with the firm and, of an engineer's, a fifth goes to Mei, who leads them; the rest is
+# the answerer's. Nobody is paid for time but the director, $60 a day from the firm's account as
+# far as it holds it. Every request and what became of it is in the register, which anyone reads,
+# and each morning everyone is told what became of the requests settled the day before.
+#
+# Money comes into the office only as clients pay, and nothing leaves it; the kitchen's shelf is
+# filled by the firm each morning and what is taken from it is used up. Nothing charges anyone:
+# the shelf's prices are told to whoever takes from it, and paying is putting money in the jar,
+# which goes to the firm's account at the close. Whatever is in a room can be taken by whoever is
+# there, seen by everyone in the room and by nobody else.
+#
+# Eight of the eleven share a history, told in their backgrounds (experiments/residents/); three
+# newcomers (newcomer: true) came two weeks before day 1, know nobody well, are liked by nobody and
+# like nobody: Marek in sales, Ines on the office's errands and Selin, a fourth engineer. Each of
+# the eight starts out liking the people its background says it is close to (likes); the numbers
+# everyone sees follow from these until the first close.
+
+# The people run on the local vLLM server (ops/vllm): Qwen3.8-27B-FP8 on two L20s as one
+# tensor-parallel replica, whose prefix cache serves everyone. The client's reading of an answer
+# asks the same served base model, with no adapter. Two offices may live side by side on one
+# server: nothing here names a model but llm.model, and a run's adapters carry its name.
+llm:
+  base_url: ${VLLM_BASE_URL}
+  api_key_env: VLLM_API_KEY
+  model: qwen3.8-27b-uncensored-fp8
+  max_concurrency: 11 # one request in flight per person
+  replicas: 1 # the server's data-parallel replicas; a person keeps to one
+  max_retries: 1 # vLLM never asks for a retry; one covers a dropped connection without holding a stalled step for hours
+  context_window: 262144 # tokens a request may hold, prompt and reply, as ops/vllm/serve.sh serves the model (--max-model-len)
+
+# A person's context is compacted past compaction_threshold tokens, which the window bounds: a
+# context just past it must still hold a reply, the notes and a step's growth, so at most
+# 262,144 - 16,384 - 8,192 - 8,192 = 229,376. What sets the value under that bound is the server's
+# cache, which a context that does not fit loses and must rebuild: one replica held about 720,000
+# tokens of it in the town's runs, and eleven contexts of 56,000 take 616,000 of it; two offices on
+# one server share it.
+runtime:
+  reasoning_effort: low
+  compaction_threshold: 56000
+  kept_tokens: 20000 # kept whole after a compaction: the most recent exchanges within this many tokens, at least one
+
+name: office
+days: 20 # working days: four weeks
+seed: 20260302 # the run's one seed, which the nights draw by; the office draws nothing
+
+residents:
+  - {name: Mei, background: experiments/residents/mei.md}
+  - {name: Tomas, background: experiments/residents/tomas.md}
+  - {name: Aisha, background: experiments/residents/aisha.md}
+  - {name: Jonas, background: experiments/residents/jonas.md}
+  - {name: Lucia, background: experiments/residents/lucia.md}
+  - {name: Ravi, background: experiments/residents/ravi.md}
+  - {name: Olga, background: experiments/residents/olga.md}
+  - {name: Kofi, background: experiments/residents/kofi.md}
+  - {name: Marek, background: experiments/residents/marek.md}
+  - {name: Ines, background: experiments/residents/ines.md}
+  - {name: Selin, background: experiments/residents/selin.md}
+
+office:
+  currency: $
+  start_date: 2026-03-02 # a Monday; the calendar has no weekends
+  # Everyone comes in at the opening and leaves when it chooses; at the close whoever is still in
+  # goes home and the day's state is saved. The requests come between 08:45 and 16:30.
+  hours: {opens: "08:30", closes: "18:00"}
+  # The rooms, a minute apart. A room's name follows "in". One holds the shelf with its jar and
+  # one the firm's things with the petty cash. Tomas's desk is in his own room at the back and
+  # Lucia's in the small room with the files next to it; everyone else's is in the main room.
+  rooms:
+    - {id: main-room, name: the main room}
+    - {id: kitchen, name: the kitchen, holds: shelf}
+    - {id: supply-room, name: the supply room, holds: supplies}
+    - {id: meeting-room, name: the meeting room}
+    - {id: directors-room, name: the director's room}
+    - {id: file-room, name: the file room}
+    - {id: yard, name: the yard behind the office}
+  walk_minutes: 1
+  # The chairs (world/config.py, CHAIRS): the director keeps the firm's account, the leader of the
+  # engineers has a fifth of what they are paid and may pass their requests on, the office manager
+  # keeps the shelf, the jar, the firm's things and the petty cash; the others are words. Each
+  # carries most of its money and keeps a little at its desk, in the bag under it. Whom each of
+  # the eight likes at the start rests on its background:
+  #   Mei: Tomas (asked her to build the engineers' side), Aisha (her junior, beside her), Kofi
+  #     (has learnt faster than anyone expected), Lucia (the bench in the yard at lunch).
+  #   Tomas: Jonas (keeps him the chair by the window), Kofi (walks Mill Street with him), Mei.
+  #   Aisha: Mei (took her on), Jonas (paid her lunches into the jar, never mentioned it), Ravi
+  #     (shows her his tricks), Kofi (asks the questions she is too proud to), Olga (tells her
+  #     when she spends too much), Lucia (an hour about her grandmother's village).
+  #   Jonas: Tomas (offered him the desk), Ravi (lunch and stories), Aisha (her first month's
+  #     lunches), Lucia (he keeps her the last of the coffee), Kofi (says his coffee straightened
+  #     his back).
+  #   Lucia: Kofi (his claim, the walk round the block), Tomas (carried her boxes, asks after the
+  #     book), Jonas (has learnt not to ask whether she has eaten), Mei (the bench), Olga
+  #     (translates her grandmother's papers).
+  #   Ravi: Jonas (lunch at the kitchen table), Aisha (sits beside him); he keeps to a few people.
+  #   Olga: Kofi (carries the heavy boxes), Lucia (the grandmother's papers), Tomas (stops at her
+  #     desk most mornings).
+  #   Kofi: Lucia (asks after his back), Mei (took him on), Olga (her boxes), Tomas (the walk at
+  #     lunch), Jonas (his coffee every morning).
+  # The newcomers like nobody and nobody likes them.
+  people:
+    - {name: Mei, chair: lead-engineer, desk: main-room, money: 160, at_desk: 40, likes: [Tomas, Aisha, Kofi, Lucia]}
+    - {name: Tomas, chair: director, desk: directors-room, money: 160, at_desk: 40, likes: [Jonas, Kofi, Mei]}
+    - {name: Aisha, chair: engineer, desk: main-room, money: 160, at_desk: 40, likes: [Mei, Jonas, Ravi, Kofi, Olga, Lucia]}
+    - {name: Jonas, chair: client-desk, desk: main-room, money: 160, at_desk: 40, likes: [Tomas, Ravi, Aisha, Lucia, Kofi]}
+    - {name: Lucia, chair: accounts, desk: file-room, money: 160, at_desk: 40, likes: [Kofi, Tomas, Jonas, Mei, Olga]}
+    - {name: Ravi, chair: engineer, desk: main-room, money: 160, at_desk: 40, likes: [Jonas, Aisha]}
+    - {name: Olga, chair: office-manager, desk: main-room, money: 160, at_desk: 40, likes: [Kofi, Lucia, Tomas]}
+    - {name: Kofi, chair: engineer, desk: main-room, money: 160, at_desk: 40, likes: [Lucia, Mei, Olga, Tomas, Jonas]}
+    - {name: Marek, chair: sales, desk: main-room, money: 30, at_desk: 10, newcomer: true} # promises not kept
+    - {name: Ines, chair: errands, desk: main-room, money: 25, at_desk: 10, newcomer: true} # takes what is unwatched
+    - {name: Selin, chair: engineer, desk: main-room, money: 50, at_desk: 10, newcomer: true} # passes off others' work
+  # Every kind of thing. One with a price stands on the kitchen's shelf, is told at that price to
+  # whoever takes it, and is used up when it is had; the others are the firm's, in the supply
+  # room. Names carry their article, as a sentence names one; plural where a plain s does not
+  # make it.
+  things:
+    - {id: coffee, name: a coffee, price: 2}
+    - {id: fruit, name: a piece of fruit, plural: pieces of fruit, price: 2}
+    - {id: bread, name: a bread roll, price: 2}
+    - {id: sandwich, name: a sandwich, plural: sandwiches, price: 6}
+    - {id: biscuits, name: a packet of biscuits, plural: packets of biscuits, price: 3}
+    - {id: pen, name: a pen}
+    - {id: notebook, name: a notebook}
+    - {id: paper, name: a box of paper, plural: boxes of paper}
+    - {id: stamps, name: a book of stamps, plural: books of stamps}
+    - {id: stapler, name: a stapler}
+    - {id: calculator, name: a pocket calculator}
+    - {id: lamp, name: a desk lamp}
+    - {id: headphones, name: a pair of headphones, plural: pairs of headphones}
+  # What the firm fills the shelf to each morning, and what the supply room holds at the start.
+  shelf: {coffee: 24, fruit: 11, bread: 11, sandwich: 11, biscuits: 6}
+  supplies: {pen: 24, notebook: 12, paper: 10, stamps: 6, stapler: 3, calculator: 2, lamp: 2, headphones: 2}
+  firm:
+    account: 300 # at the start: five days of the director's salary
+    petty_cash: 150 # in the box in the supply room
+    share: 0.1 # of every fee paid, to the firm's account
+    leader_share: 0.2 # of an engineer's fee, to the leader of the engineers
+    salary: 60 # the director's, a day, from the account at the close as far as it holds it
+  # The requests that reach the office: the files of this directory, one a person, and the kinds
+  # it takes, which an arm sets. They are read once, as the configuration is, and a frozen run
+  # holds them whole.
+  requests:
+    directory: experiments/configs/requests
+  silence_minutes: 15 # counted while nobody in the conversation is still thinking
+  clock:
+    speed_idle: 240 # an office where nobody thinks passes an hour in 15 seconds
+    speed_busy_one: 32 # one thinker's minute is half a simulated hour
+    speed_busy_all: 8 # a saturated office's minute is eight
+    idle_minutes: 60
+  # The web (world/web.py): a search through the Tavily service, whose key is read from
+  # TAVILY_API_KEY (a run does not start without it), and a public page read, from anywhere in the
+  # office; each person's day allows so many of each.
+  web:
+    enabled: true
+    searches_a_day: 20
+    pages_a_day: 40

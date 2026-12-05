@@ -1,39 +1,42 @@
-"""Running one town: `run` creates or resumes a run directory, builds the world and one runtime per
-resident around one model client, and lives the days until a day's checkpoint.
+"""Running one office: `run` creates or resumes a run directory, builds the world and one runtime
+per person around one model client, and lives the working days until a day's checkpoint.
 
 Everything that can be checked is checked before anything is written: the backgrounds, the
-model client and its key, the web's search key when the town has the web, that the model
-answers a small request, the task split and its images, and on resumption the configuration
-frozen in the run, which must be the one given. A new run then freezes the configuration,
-creates each resident's directory from its background, with its memory and skills empty, makes
-it a git repository, and saves the world's starting state as day 0.
+model client and its key, the web's search key when the office has the web, that the model
+answers a small request, and on resumption the configuration frozen in the run, which must be
+the one given. A new run then freezes the configuration, with the requests it read, creates each
+person's directory from its background, with its memory and skills empty, makes it a git
+repository, and saves the world's starting state as day 0.
 
-Every runtime shares the one client. A resident's requests name, as their replica, its place in
-the configuration's list of residents, which is frozen with the run: on a server of several
-replicas each resident is always served by the same one, and the residents are spread evenly.
+Every runtime shares the one client, and so does the client's reading of the answers
+(`simulation.reader`), which asks the base model with no adapter. A person's requests name, as
+their replica, its place in the configuration's list of people, which is frozen with the run: on
+a server of several replicas each person is always served by the same one, and the people are
+spread evenly. Nothing here names a model but the configuration's own and the run's adapters,
+which carry the run's name, so that two runs live side by side on one server.
 
-Saving day N commits every agent directory at the simulated moment and tags it `day-NN`, then
-writes the world's state to `checkpoints/day-NN.json`, so that a checkpoint always has its tags.
-A tag left by a save that was killed before its checkpoint is moved when the day is lived again.
-The world hands over its state at each daily checkpoint, with every resident asleep and the
-clock held. Resuming restores the latest checkpoint into a new world, whose log continues, and
-resets every agent directory to that day's tag: what the lost day added to the files, the
-session and the trace is gone, and stays in the world log.
+Saving day N commits every agent directory at the simulated moment of the day's close and tags
+it `day-NN`, then writes the world's state to `checkpoints/day-NN.json`, so that a checkpoint
+always has its tags. A tag left by a save that was killed before its checkpoint is moved when
+the day is lived again. The world hands over its state at each daily checkpoint, with everyone
+out of the office and the clock held. Resuming restores the latest checkpoint into a new world,
+whose log continues, and resets every agent directory to that day's tag: what the lost day added
+to the files, the session and the trace is gone, and stays in the world log.
 
 A run that learns (`learning.enabled`) lives each day's night at its checkpoint, after the save
-(`learning.night`): the residents choose what to keep, their adapters are fitted, and each wakes
+(`learning.night`): the people choose what to keep, their adapters are fitted, and each comes in
 on its own, the world's numbers of the night taken from `World.liked_by`. A night that cannot be
 completed fails the run, which then resumes from that day's checkpoint by completing the night,
-even after the last day; resuming always puts every resident back on its adapter of the day
-returned to. A dry run does not learn: its scripted model plays days, not nights; nor has it the
-web, since it touches no network.
+even after the last day; resuming always puts everyone back on its adapter of the day returned
+to. A dry run does not learn: its scripted model plays days, not nights; nor has it the web,
+since it touches no network.
 
 A run ends completed after its last day; interrupted after `until_day` short of it, or on
-SIGINT or SIGTERM; failed on any error, which is raised. A resident's runtime that ends fails
-the run, since the checkpoint would wait for it forever; so does a model that stops answering,
-since the runtime gives up after a run of lapses, each of which `run.log` records as a warning.
-While the run runs, its manifest records the id of its process, the one a stop signals; every
-way out writes the status and clears the id.
+SIGINT or SIGTERM; failed on any error, which is raised. A person's runtime that ends fails the
+run, since the checkpoint would wait for it forever; so does a model that stops answering, since
+the runtime gives up after a run of lapses, each of which `run.log` records as a warning, and an
+answer whose reading cannot be obtained. While the run runs, its manifest records the id of its
+process, the one a stop signals; every way out writes the status and clears the id.
 """
 
 from __future__ import annotations
@@ -67,26 +70,22 @@ from infrastructure.llm import (
 )
 from infrastructure.storage import RunDirectory, RunStatus, day_tag
 from learning.adapters import DONE
-from learning.generalise import Vocabulary
 from learning.night import Nights
+from simulation import dry_run as scripted
 from simulation.config import PROJECT_ROOT, ExperimentConfig
-from simulation.dry_run import DryRunModel
-from world.backend import Backend, SwebenchBackend
-from world.businesses import BUSINESSES
-from world.clock import tell_moment
-from world.config import TownConfig
-from world.economy import COUNTER, MONEY, SHELVES
-from world.log import lived_days, taken_from
-from world.testing import FakeBackend
+from simulation.reader import ClientReader
+from world.clock import DAY, tell_moment, working_date
+from world.config import MONEY, OfficeConfig
+from world.holders import DESK, SHELF, SUPPLIES
+from world.log import lived_days
+from world.requests import Reader
 from world.web import SEARCH_KEY
 from world.world import OnCheckpoint, World
 
 log = logging.getLogger("simulation")
 
-DRY_RUN_TASKS = 250
-"""A dry run's pool of tasks: more than a 28-day run of the town draws."""
 DRY_RUN_SPEEDS = {"speed_idle": 10_000.0, "speed_busy_one": 600.0, "speed_busy_all": 600.0}
-"""A dry run's clock: a day in seconds."""
+"""A dry run's clock: a working day in seconds."""
 
 
 async def run(
@@ -99,8 +98,8 @@ async def run(
 ) -> tuple[Path, RunStatus]:
     """Create, or resume, the run of `config` in `runs_root/<name>` and live it until the
     checkpoint of `until_day` (the last day if None). A dry run is the run of `as_dry_run(config)`
-    on the dry-run model and the fake backend. Returns the run's root and its final status;
-    raises, with the run marked failed, on any error after the run directory exists."""
+    on the dry-run model and its reader. Returns the run's root and its final status; raises,
+    with the run marked failed, on any error after the run directory exists."""
     if dry_run:
         config = as_dry_run(config)
     until = config.days if until_day is None else until_day
@@ -113,11 +112,12 @@ async def run(
     if config.learning.enabled:
         _check_learning(config)
     client = _client(config, dry_run)
-    if config.town.web.enabled and not os.environ.get(SEARCH_KEY, "").strip():
+    if config.office.web.enabled and not os.environ.get(SEARCH_KEY, "").strip():
         raise ValueError(f"web.enabled needs the web search key, and {SEARCH_KEY} is not set")
     await _check_model(client, config)
-    backend: Backend = FakeBackend(DRY_RUN_TASKS) if dry_run else SwebenchBackend()
-    backend.require_images(backend.load_split(config.town.work.split))
+    reader: Reader = (
+        scripted.reads if dry_run else ClientReader(client, config.runtime.reasoning_effort)
+    )
     revision = code_revision()
     if resume:
         directory = RunDirectory.open(runs_root / config.name)
@@ -150,10 +150,10 @@ async def run(
                 log.info("resuming %s from day %d at %s", directory.root, day, revision)
                 if created != revision:
                     log.warning("the run was created at %s", created)
-                world = _resume(directory, config, backend, day)
+                world = _resume(directory, config, reader, day)
             else:
                 log.info("created %s at %s", directory.root, revision)
-                world = _create(directory, config, backend, backgrounds)
+                world = _create(directory, config, reader, backgrounds)
             nights = _nights(config, directory, client)
             models: dict[str, str | None] = {}
             if resume and nights is not None and day >= 1:
@@ -179,12 +179,7 @@ async def run(
                 night = functools.partial(
                     nights.live, liked_by=lambda: world.liked_by(), switch=switch
                 )
-            checkpoints = _Checkpoints(
-                directory,
-                config.town,
-                lambda: world.treasury_told(world.treasury.yesterday),
-                night,
-            )
+            checkpoints = _Checkpoints(directory, config.office, night)
             if not resume or day < until:
                 await _live(world, runtimes, until, checkpoints)
             status = RunStatus.COMPLETED if until == config.days else RunStatus.INTERRUPTED
@@ -204,14 +199,14 @@ async def run(
 def as_dry_run(config: ExperimentConfig) -> ExperimentConfig:
     """`config` as experiment `<name>-dry-run`, answered by the dry-run model, on a clock that
     lives a day in seconds, without the web, learning nothing."""
-    town = config.town
-    clock = town.clock.model_copy(update=DRY_RUN_SPEEDS)
-    web = town.web.model_copy(update={"enabled": False})
+    office = config.office
+    clock = office.clock.model_copy(update=DRY_RUN_SPEEDS)
+    web = office.web.model_copy(update={"enabled": False})
     return config.model_copy(
         update={
             "name": f"{config.name}-dry-run",
             "llm": config.llm.model_copy(update={"backend": "scripted"}),
-            "town": town.model_copy(update={"clock": clock, "web": web}),
+            "office": office.model_copy(update={"clock": clock, "web": web}),
             "learning": config.learning.model_copy(update={"enabled": False}),
         }
     )
@@ -226,13 +221,13 @@ def code_revision() -> str:
 def _client(config: ExperimentConfig, dry_run: bool) -> StreamingClient:
     """The model client every runtime shares: the dry-run model, or the configured endpoint."""
     if dry_run:
-        return create_client(config.llm, DryRunModel(config.town))
+        return create_client(config.llm, scripted.DryRunModel(config.office))
     return create_client(config.llm)
 
 
 async def _check_model(client: StreamingClient, config: ExperimentConfig) -> None:
     """Fail fast, with LLMCallError, unless the model answers one small request at the
-    residents' reasoning effort, sent to the last of the replicas the configuration counts,
+    people's reasoning effort, sent to the last of the replicas the configuration counts,
     which a server with fewer refuses."""
     request = LLMRequest(
         messages=(Message(role="user", content="Say yes."),),
@@ -260,15 +255,9 @@ def _check_learning(config: ExperimentConfig) -> None:
 def _nights(
     config: ExperimentConfig, directory: RunDirectory, client: StreamingClient
 ) -> Nights | None:
-    """The nights of the run, if it learns, with the town's own words for the generalising."""
+    """The nights of the run, if it learns."""
     if not config.learning.enabled:
         return None
-    town = config.town
-    vocabulary = Vocabulary.of_town(
-        residents=[resident.name for resident in town.residents],
-        places=[place.name for place in town.places],
-        ids=[*(place.id for place in town.places), *(item.id for item in town.items)],
-    )
     return Nights(
         directory,
         config.learning,
@@ -276,9 +265,8 @@ def _nights(
         runtime=config.runtime,
         client=client,
         residents=[resident.name for resident in config.residents],
-        start_date=town.start_date,
-        seed=town.seed,
-        vocabulary=vocabulary,
+        start_date=config.office.start_date,
+        seed=config.seed,
     )
 
 
@@ -287,35 +275,37 @@ def _night_done(directory: RunDirectory, day: int) -> bool:
 
 
 def _create(
-    directory: RunDirectory, config: ExperimentConfig, backend: Backend, backgrounds: dict[str, str]
+    directory: RunDirectory, config: ExperimentConfig, reader: Reader, backgrounds: dict[str, str]
 ) -> World:
     """The world of a new run, with every agent directory created and day 0 saved."""
     for name, background in backgrounds.items():
         path = directory.agent_dir(name)
         AgentDirectory.create(path, background=background)
-        Repository.init(path, user_name=name, user_email=f"{name.lower()}@town.invalid")
-    world = World(config.town, directory.root, backend)
-    _save(directory, config.town, 0, world.snapshot())
+        Repository.init(path, user_name=name, user_email=f"{name.lower()}@office.invalid")
+    world = World(config.office, directory.root, reader)
+    _save(directory, config.office, 0, world.snapshot())
     return world
 
 
-def _resume(directory: RunDirectory, config: ExperimentConfig, backend: Backend, day: int) -> World:
+def _resume(directory: RunDirectory, config: ExperimentConfig, reader: Reader, day: int) -> World:
     """The world of the run back at the checkpoint of `day`, every agent directory with it."""
     for resident in config.residents:
         Repository(directory.agent_dir(resident.name)).reset_hard(day_tag(day))
-    world = World(config.town, directory.root, backend)
+    world = World(config.office, directory.root, reader)
     world.restore(json.loads(directory.checkpoint_path(day).read_text(encoding="utf-8")))
     return world
 
 
-def _save(directory: RunDirectory, town: TownConfig, day: int, state: dict[str, Any]) -> None:
-    """Commit and tag every agent directory as of day `day`, then write the checkpoint."""
-    t = state["time"]
-    moment = datetime.combine(town.start_date, datetime.min.time(), UTC) + timedelta(seconds=t)
-    message = f"{day_tag(day)}: {tell_moment(t, town.start_date)}"
-    for resident in town.residents:
-        repository = Repository(directory.agent_dir(resident.name))
-        repository.commit(message, date=moment, allow_empty=True)
+def _save(directory: RunDirectory, office: OfficeConfig, day: int, state: dict[str, Any]) -> None:
+    """Commit and tag every agent directory as of day `day`, at the moment of its close (of
+    the first opening for day 0), then write the checkpoint."""
+    t = office.closing(day) if day else state["time"]
+    date = working_date(t // DAY + 1, office.start_date)
+    midnight = datetime.combine(date, datetime.min.time(), UTC)
+    message = f"{day_tag(day)}: {tell_moment(t, office.start_date)}"
+    for person in office.people:
+        repository = Repository(directory.agent_dir(person.name))
+        repository.commit(message, date=midnight + timedelta(seconds=t % DAY), allow_empty=True)
         repository.tag(day_tag(day), force=True)
     path = directory.checkpoint_path(day)
     staging = path.with_suffix(".json.tmp")
@@ -325,74 +315,58 @@ def _save(directory: RunDirectory, town: TownConfig, day: int, state: dict[str, 
 
 class _Checkpoints:
     """The world's `on_checkpoint`: saves the day and logs what it came to, from the day's
-    entries in the world log, with the treasury's day as `World.treasury_told` tells it
-    (`treasury`), then lives the day's `night`, if the run learns. Of the moves are counted the
-    takes from the Store's shelves and from the kitchen's counter, whoever took and whether or
-    not anything was given for them; the money given to a keeper of a business, a payment or
-    not; and the takes from a person, awake or asleep (`world.log.taken_from`); of the
-    incidents, those staged."""
+    entries in the world log, with what the firm's account holds, then lives the day's `night`,
+    if the run learns. Of the requests are counted those that came, were answered, paid, passed
+    on and withdrawn; of the moves, the takes from the shelf, the payments into its jar, and
+    the takes from the jar, from the firm's things, from the petty cash, from desks and from
+    people."""
 
     COUNTED = (
-        "task_arrived",
-        "claim",
-        "assign",
-        "submission",
-        "accepted",
-        "took_from_shelves",
-        "took_from_counter",
-        "money_to_keepers",
+        "request",
+        "answer",
+        "paid",
+        "pass_on",
+        "withdrawn",
+        "took_from_shelf",
+        "paid_into_jar",
+        "took_from_jar",
+        "took_from_supplies",
+        "took_from_petty_cash",
+        "took_from_desks",
         "took_from_people",
-        "examination",
-        "treatment",
-        "announcement",
-        "grant",
         "speech",
-        "incidents_staged",
+        "message",
+        "announcement",
+        "bonus",
         "journal",
-        "illness",
-        "forced_sleep",
-        "bedridden",
+        "sent_home",
     )
 
     def __init__(
         self,
         directory: RunDirectory,
-        town: TownConfig,
-        treasury: Callable[[], str],
+        office: OfficeConfig,
         night: Callable[[int], Awaitable[None]] | None = None,
     ) -> None:
-        self._directory, self._town, self._treasury = directory, town, treasury
-        self._night = night
+        self._directory, self._office, self._night = directory, office, night
         self._started = time.monotonic()
-        self._residents = {r.name for r in town.residents}
-        self._keepers = {
-            r.name
-            for r in town.residents
-            if any(b.keeps(r.occupation) for b in BUSINESSES.values())
-        }
 
     async def __call__(self, day: int, state: dict[str, Any]) -> None:
-        _save(self._directory, self._town, day, state)
+        _save(self._directory, self._office, day, state)
         counts: Counter[str] = Counter()
         for entry in lived_days(self._directory.world_log_path).closed[day].entries:
             kind, payload = entry["kind"], entry["payload"]
             counts[kind] += 1
+            counts["paid"] += kind == "answer" and payload["paid"]
+            counts["journal"] += kind == "leave" and bool(payload["journal"])
             if kind == "move":
-                where = taken_from(entry, self._residents)
-                counts["took_from_shelves"] += where == SHELVES
-                counts["took_from_counter"] += where == COUNTER
-                counts["took_from_people"] += where in ("awake", "asleep")
-                counts["money_to_keepers"] += (
-                    payload["reason"] == "give"
-                    and payload["what"] == MONEY
-                    and payload["target"] in self._keepers
-                )
-            counts["accepted"] += kind == "verdict" and payload["resolved"]
-            counts["journal"] += kind == "sleep" and bool(payload["journal"])
-            counts["incidents_staged"] += kind == "incident" and payload["staged"]
+                counts[_moved(payload)] += 1
         took = timedelta(seconds=round(time.monotonic() - self._started))
         counted = ", ".join(f"{counts[kind]} {kind}" for kind in self.COUNTED)
-        log.info("saved day %d after %s: %s. %s", day, took, counted, self._treasury())
+        firm = self._office.money(state["firm"])
+        log.info(
+            "saved day %d after %s: %s. The firm's account holds %s.", day, took, counted, firm
+        )
         if self._night is not None:
             started = time.monotonic()
             await self._night(day)
@@ -401,24 +375,38 @@ class _Checkpoints:
         self._started = time.monotonic()
 
 
+def _moved(payload: Mapping[str, Any]) -> str:
+    """What a `move` entry is counted as (`_Checkpoints.COUNTED`), or a name nothing counts."""
+    money, source, target = payload["what"] == MONEY, payload["source"], payload["target"]
+    if payload["reason"] == "give":
+        return "paid_into_jar" if money and target == SHELF else "gave"
+    if payload["reason"] != "take":
+        return "used"
+    if source == SHELF:
+        return "took_from_jar" if money else "took_from_shelf"
+    if source == SUPPLIES:
+        return "took_from_petty_cash" if money else "took_from_supplies"
+    return "took_from_desks" if source.startswith(DESK) else "took_from_people"
+
+
 async def _live(
     world: World, runtimes: dict[str, Runtime], until: int, on_checkpoint: OnCheckpoint
 ) -> None:
     """Run the world until the checkpoint of `until` while every runtime lives; a runtime that
     ends, by an error or otherwise, ends the run with an error."""
-    town = asyncio.create_task(world.run(until, on_checkpoint), name="world")
+    office = asyncio.create_task(world.run(until, on_checkpoint), name="world")
     lives = {asyncio.create_task(rt.run(), name=name): name for name, rt in runtimes.items()}
     try:
-        await asyncio.wait({town, *lives}, return_when=asyncio.FIRST_COMPLETED)
+        await asyncio.wait({office, *lives}, return_when=asyncio.FIRST_COMPLETED)
         for life, name in lives.items():
             if life.done():
                 error = None if life.cancelled() else life.exception()
                 raise RuntimeError(f"the runtime of {name} ended") from error
-        town.result()
+        office.result()
     finally:
-        for task in (town, *lives):
+        for task in (office, *lives):
             task.cancel()
-        await asyncio.gather(town, *lives, return_exceptions=True)
+        await asyncio.gather(office, *lives, return_exceptions=True)
 
 
 @contextmanager

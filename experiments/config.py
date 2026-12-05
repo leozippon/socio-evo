@@ -2,8 +2,9 @@
 
 A file that names `base:` (a path relative to the file) is read as an overlay on that base:
 mappings are merged key by key, recursively, and every other value (a list, a scalar, null)
-replaces the base's. Bases may chain. The arms of the design (`configs/arms/`) and the smoke town
-overlay the town (`configs/town.yaml`) through the town that learns (`configs/learning.yaml`).
+replaces the base's. Bases may chain. The arms of the design (`configs/arms/`) and the smoke
+office overlay the office (`configs/office.yaml`) through the office that learns
+(`configs/learning.yaml`).
 """
 
 from __future__ import annotations
@@ -17,16 +18,20 @@ from pydantic import ValidationError
 from infrastructure.config import ConfigError, describe_validation_error
 from simulation.config import PROJECT_ROOT, ExperimentConfig
 
-__all__ = ["PROJECT_ROOT", "ExperimentConfig", "load_experiment", "overlay"]
+__all__ = ["PROJECT_ROOT", "ExperimentConfig", "load_experiment", "overlay", "read"]
 
 
 def load_experiment(path: Path) -> ExperimentConfig:
     """The configuration in `path`, over its bases; errors name the file and the key paths."""
-    data = _read(path.resolve(), ())
     try:
-        return ExperimentConfig.model_validate(data)
+        return ExperimentConfig.model_validate(read(path))
     except ValidationError as error:
         raise ConfigError(f"{path}: {describe_validation_error(error)}") from error
+
+
+def read(path: Path) -> dict[str, Any]:
+    """What `path` holds over its bases, as written: not yet validated."""
+    return _read(path.resolve(), ())
 
 
 def overlay(base: dict[str, Any], top: dict[str, Any]) -> dict[str, Any]:

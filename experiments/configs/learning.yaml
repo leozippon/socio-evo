@@ -2,7 +2,7 @@
 # the exchanges they hold into an adapter of its own, going on from the night before (learning/;
 # docs/experimental-design.md, Learning). What is not set here (the moments kept a night, the
 # adapter's settings, six passes a night) is learning/config.py's.
-base: town.yaml
+base: office.yaml
 learning:
   enabled: true
   trainer:
