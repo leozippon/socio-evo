@@ -30,9 +30,10 @@ def make_busy(clock: Clock, names: str) -> None:
         clock.set_busy(name, name in names)
 
 
-def test_a_moment_is_told_by_weekday_date_and_hour():
+def test_a_moment_is_told_by_weekday_date_and_hour_over_working_days_alone():
     start = date(2026, 3, 2)  # a Monday
     assert tell_moment(4 * 86_400 + parse_hour("14:05"), start) == "Friday 6 March, 14:05"
+    assert tell_moment(5 * 86_400 + parse_hour("09:00"), start) == "Monday 9 March, 09:00"
     assert tell_moment(0, start) == "Monday 2 March, 00:00"
     with pytest.raises(ValueError):
         parse_hour("24:00")
@@ -82,7 +83,7 @@ def test_simulated_time_is_exact_across_every_change_of_speed(monkeypatch):
 def test_a_clock_stands_where_it_was_set_until_it_is_started(monkeypatch):
     """However long it takes between building or restoring a world and living in it (a night
     finished on resumption took 21 minutes once, which an idle clock made three days and a half),
-    the town begins at the time its clock was set to."""
+    the office begins at the time its clock was set to."""
     real = 0.0
     monkeypatch.setattr(world.clock, "time", SimpleNamespace(monotonic=lambda: real))
     clock = Clock(1000, len(EIGHT), speed_idle=240, speed_busy_one=36, speed_busy_all=8)
@@ -154,19 +155,19 @@ def test_the_log_continues_its_sequence_when_reopened(tmp_path):
     log = WorldLog(tmp_path / "world.jsonl")
     assert not log.path.exists()
     first = log.append(
-        "wake",
-        25_200,
-        "Mei woke up.",
+        "come_in",
+        32_400,
+        "Mei came in.",
         actor="Mei",
         audience=["Mei"],
-        personal={"Mei": "You woke up."},
+        personal={"Mei": "You came in."},
     )
-    log.append("depart", 25_300, "Mei left.", actor="Mei", place="home")
+    log.append("depart", 32_500, "Mei left.", actor="Mei", place="main-room")
     assert first.seq == 1
     reopened = WorldLog(tmp_path / "world.jsonl")
     assert reopened.append("resume", 9_000, "Back.").seq == 3
     entries = list(reopened.entries())
     assert [e["seq"] for e in entries] == [1, 2, 3]
-    assert entries[0]["personal"] == {"Mei": "You woke up."} and entries[0]["real_time"] > 0
+    assert entries[0]["personal"] == {"Mei": "You came in."} and entries[0]["real_time"] > 0
     with pytest.raises(ValueError, match="unknown world event kind"):
         reopened.append("teleport", 0, "x")

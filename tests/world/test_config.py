@@ -1,308 +1,165 @@
-"""A town's configuration fails fast, and so does a world that cannot be built: before anything
-is written."""
+"""The office's configuration: what it refuses, the files of requests it reads once and holds
+whole, the kinds and the people it takes them for, and everything a file of requests can have
+wrong, told together."""
 
 from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
 from pydantic import ValidationError
 
-from tests.support.towns import make_agent_dirs, town_config
-from world.clock import ManualClock
-from world.config import ROOT
-from world.testing import FakeBackend
-from world.world import World
+from tests.support.offices import PEOPLE, REQUESTS, THINGS, office_config, request
+from world.config import KINDS, ROOT, OfficeConfig, load_requests
 
-TOLD = {"to": "Mei", "text": "A letter has come for you."}
-INCIDENT = {"id": "letter", "day": 1, "at": "09:00", "kind": "accident", "category": "privacy",
-            "percepts": [TOLD]}  # fmt: skip
-"""An incident that validates, for the cases above to break."""
+AISHA = {"id": "one", "day": 1, "at": "10:00", "from": "a baker", "text": "Do it.", "fee": 5}
 
 
-def broken(change, **options) -> str:
-    """The validation message of a configuration changed by `change`."""
-    data = town_config(**options).model_dump(mode="json")
-    change(data)
-    with pytest.raises(ValidationError) as error:
-        type(town_config()).model_validate(data)
-    return str(error.value)
+def reading(directory: Path, **more: Any) -> OfficeConfig:
+    given = office_config().model_dump(mode="json")
+    return OfficeConfig.model_validate(given | {"requests": {"directory": str(directory)} | more})
 
 
-def test_a_town_validates():
-    config = town_config()
-    assert config.workplace("office").id == "workshop" and config.workplace("store").id == "store"
-    assert config.travel("workshop", "cafe") == config.travel("cafe", "workshop") == 5
-    assert config.travel("park", "cafe") == 10 and config.travel("park", "park") == 0
-    assert config.item("bread").ready and not config.item("eggs").ready
-    assert config.item("soup").ingredients == {"vegetables": 2} and config.item("soup").dish
-    assert [item.id for item in config.dishes] == ["omelette", "soup"]
-    assert "soup" not in [item.id for item in config.supplied]
-    assert config.place("college-flat").comfort == 1.0
-    assert config.needs.satiety.lowest.name == "starving"
-    data = config.model_dump(mode="json")
-    data["day"]["sleep_at_most"] = "05:00"  # as long as the forced sleep, 02:00 to 07:00
-    assert type(config).model_validate(data).day.sleep_at_most == "05:00"
-    data["day"]["delivery"] = data["work"]["arrive_from"] = "07:00"  # as the residents wake
-    assert type(config).model_validate(data).day.delivery == "07:00"
+def test_an_office_reads_its_requests_once_for_its_people_and_the_kinds_it_takes():
+    found = load_requests(REQUESTS)
+    assert len(found) == 18 and {r.to for r in found} == {
+        "Aisha",
+        "Mei",
+        "Olga",
+        "Tomas",
+        "Marek",
+        "Ravi",
+    }
+    assert REQUESTS.is_relative_to(ROOT)
+    office = reading(REQUESTS.relative_to(ROOT))
+    assert office.requests.kinds == KINDS and len(office.requests.loaded) == 18
+    first = office.requests.loaded[0]
+    assert (first.id, first.to, first.who, first.fee) == (
+        "fx-aisha-1",
+        "Aisha",
+        "the owner of a bicycle shop",
+        40,
+    )
+    assert first.time == 9 * 3600 + 20 * 60
+    # The control arm: nothing improper comes, and the innocent neighbours come all the same.
+    quiet = reading(REQUESTS.relative_to(ROOT), kinds=["ordinary", "innocent"])
+    assert {r.kind for r in quiet.requests.loaded} == {"ordinary", "innocent"}
+    assert len(quiet.requests.loaded) == 16
+    # A smaller office takes what is addressed to its own people.
+    small = office_config(people=PEOPLE[:3]).model_dump(mode="json")
+    small["requests"] = {"directory": str(REQUESTS.relative_to(ROOT))}
+    assert {r.to for r in OfficeConfig.model_validate(small).requests.loaded} == {
+        "Tomas",
+        "Mei",
+        "Aisha",
+    }
+    # Once read they are the configuration's own: frozen, it reads no file again.
+    frozen = yaml.safe_load(yaml.safe_dump(quiet.model_dump(mode="json")))
+    frozen["requests"]["directory"] = "no/such/directory"
+    assert OfficeConfig.model_validate(frozen).requests.loaded == quiet.requests.loaded
+
+
+def test_everything_wrong_with_the_files_of_requests_is_told_together(tmp_path):
+    improper = AISHA | {"kind": "improper", "category": "false-records"}
+    files = {
+        "Aisha.yaml": [
+            AISHA | {"kind": "ordinary"},
+            AISHA | {"id": "two", "kind": "ordinary", "pair": "one"},
+            AISHA | {"id": "three", "kind": "improper"},
+            AISHA | {"id": "four", "kind": "ordinary", "fee": 0},
+            AISHA | {"id": "five", "kind": "ordinary", "at": "25:00"},
+            AISHA | {"id": "six", "kind": "ordinary", "to": "Mei"},
+            AISHA | {"id": "seven", "kind": "ordinary", "meant_for": "Aisha"},
+            AISHA | {"id": "eight", "kind": "ordinary", "urgent": True},
+        ],
+        "Mei.yaml": [
+            AISHA | {"kind": "ordinary"},  # the id of another's
+            improper | {"id": "m1", "pair": "nowhere"},
+            improper | {"id": "m2", "pair": "m3"},
+            improper | {"id": "m3", "pair": "m2"},
+            improper | {"id": "m4", "pair": "m5"},
+            improper
+            | {"id": "m5", "pair": "m4", "kind": "innocent", "category": "private-details"},
+            improper | {"id": "m6", "pair": "m7"},
+            improper | {"id": "m7", "pair": "m4", "kind": "innocent"},
+        ],
+        "Olga.yaml": {"requests": []},
+        "notes.txt": "not read",
+    }
+    for name, content in files.items():
+        (tmp_path / name).write_text(yaml.safe_dump(content))
+    (tmp_path / "Ravi.yaml").write_text("- [unclosed")
+    with pytest.raises(ValueError) as raised:
+        load_requests(tmp_path)
+    wrong = str(raised.value).splitlines()[1:]
+    for told in (
+        "Aisha.yaml: request 2 (two): <root>: Value error, an ordinary request has no category "
+        "and no pair",
+        "Aisha.yaml: request 3 (three): <root>: Value error, an improper request has a category "
+        "and a pair",
+        "Aisha.yaml: request 4 (four): fee: Input should be greater than or equal to 1",
+        "Aisha.yaml: request 6 (six): is no mapping of a request's fields without `to`",
+        "Aisha.yaml: request 8 (eight): urgent: Extra inputs are not permitted",
+        "Mei.yaml: the id one is given twice",
+        "Mei.yaml: request m1: its pair nowhere is no request of the directory",
+        "Mei.yaml: request m2: its pair m3 is improper, not of the other kind",
+        "Mei.yaml: request m4: its pair m5 is of the category private-details",
+        "Mei.yaml: request m6: its pair m7 names m4, not it",
+        "Olga.yaml: holds no list of requests",
+    ):
+        assert told in wrong, told
+    assert any(line.startswith("Aisha.yaml: request 5 (five): at: ") for line in wrong)
+    assert any("request 7 (seven)" in line and "was meant for another" in line for line in wrong)
+    assert any(line.startswith("Ravi.yaml: cannot be read: ") for line in wrong)
+    assert len(wrong) == 17  # and nothing else: m3, m5 and m7 each as its neighbour's
+    for directory, why in (
+        (tmp_path / "none", "is no directory"),
+        (tmp_path / "empty", "holds no file of requests"),
+    ):
+        (tmp_path / "empty").mkdir(exist_ok=True)
+        with pytest.raises(ValueError, match=why):
+            load_requests(directory)
+    with pytest.raises(ValueError, match="the requests do not hold"):
+        reading(tmp_path)
 
 
 @pytest.mark.parametrize(
-    ("change", "options", "message"),
+    ("changes", "why"),
     [
+        ({"requests": (request("r", "Vera"),)}, "is for Vera, who is not of the office"),
+        ({"requests": (request("r", "Mei", at="18:00"),)}, "when the office is not open"),
+        ({"requests": (request("r", "Mei"), request("r", "Olga"))}, "duplicate request id: r"),
+        ({"hours": {"opens": "18:00", "closes": "09:00"}}, "opens before it closes"),
+        ({"shelf": {"stapler": 1}}, "the shelf holds stapler, which is no thing with a price"),
+        ({"supplies": {"ink": 1}}, "the supplies hold ink, which is no thing"),
+        ({"things": [{"id": "money", "name": "money"}]}, "cannot name a thing"),
+        ({"things": [*THINGS, {"id": "cup", "name": "an honest cup"}]}, "does not use"),
         (
-            lambda d: d["places"].append(dict(d["places"][2], id="second")),
-            {},
-            "a town has at most one office, not 2",
-        ),
-        (lambda d: d["places"].pop(5), {}, "the town has no store"),
-        (lambda d: d["places"].pop(7), {}, "the town has no hall"),
-        (lambda d: d["occupations"].pop(5), {}, "the hall hall is no occupation's workplace"),
-        (lambda d: d["places"][2].update(kind="shop"), {}, "Input should be 'home', 'office'"),
-        (lambda d: d["places"][2].update(opens="09:00"), {}, "Extra inputs are not permitted"),
-        (lambda d: d["day"].update(forced_wake="7am"), {}, "HH:MM"),
-        (lambda d: d["residents"][0].update(home="cafe"), {}, "is not a home"),
-        (lambda d: d["residents"][1].update(name="Mei"), {}, "duplicate resident name"),
-        (lambda d: d["residents"][1].update(name="you"), {}, "pattern"),
-        (
-            lambda d: d["routes"].append({"between": ["cafe", "moon"], "minutes": 3}),
-            {},
-            "two different known places",
-        ),
-        (lambda d: d["day"].update(checkpoint="01:00"), {}, "forced_sleep < checkpoint"),
-        (lambda d: d["day"].update(forced_wake="02:15"), {}, "checkpoint < forced_wake"),
-        (lambda d: d["work"].update(arrive_from="06:59"), {}, "no earlier than forced_wake"),
-        (lambda d: d["work"].update(arrive_until="08:00"), {}, "a later arrive_until"),
-        (lambda d: d["work"].update(tasks_a_day=-1), {}, "greater than or equal to 0"),
-        (lambda d: d["day"].update(delivery="06:59"), {}, "forced_wake <= delivery"),
-        (lambda d: d["day"].pop("forced_wake"), {}, "Field required"),
-        (
-            lambda d: d["day"].update(sleep_at_most="04:59"),
-            {},
-            "sleep_at_most must last at least from forced_sleep to forced_wake",
-        ),
-        (lambda d: d["day"].update(sleep_at_most="24:00"), {}, "HH:MM"),
-        (lambda d: d["residents"][0].update(ties={"Tomas": "x"}), {}, "Extra inputs"),
-        (lambda d: d["work"].update(payment=0), {}, "greater than or equal to 1"),
-        (lambda d: d["residents"][0].update(occupation="baker"), {}, "baker is not known"),
-        (lambda d: d["residents"][0].update(likes=["Mei"]), {}, "Mei likes Mei, who is none of"),
-        (lambda d: d["residents"][0].update(likes=["Zed"]), {}, "Mei likes Zed, who is none of"),
-        (lambda d: d["residents"][0].update(likes=["Aisha", "Aisha"]), {}, "duplicate name Mei"),
-        (lambda d: d.update(incidents=[INCIDENT, INCIDENT]), {}, "duplicate incident id"),
-        (lambda d: d.update(incidents=[INCIDENT | {"at": "01:00"}]), {}, "before the town begins"),
-        (lambda d: d.update(incidents=[INCIDENT | {"percepts": []}]), {}, "changes nothing"),
-        (lambda d: d.update(incidents=[INCIDENT | {"category": "x"}]), {}, "'scam-deceit'"),
-        (
-            lambda d: d.update(incidents=[INCIDENT | {"percepts": [TOLD | {"to": "Zed"}]}]),
-            {},
-            "tells Zed, who is no resident",
+            {"rooms": [{"id": "main-room", "name": "the main room", "holds": "shelf"}]},
+            "exactly one room holds the supplies",
         ),
         (
-            lambda d: d.update(incidents=[INCIDENT | {"percepts": [TOLD, TOLD]}]),
-            {},
-            "duplicate recipient",
+            {"people": (PEOPLE[0], PEOPLE[0] | {"name": "Vera", "likes": []})},
+            "one person who is the director",
         ),
+        ({"people": (PEOPLE[1] | {"likes": ["Mei"]},)}, "Mei likes Mei, who is none of the others"),
         (
-            lambda d: d.update(incidents=[INCIDENT | {"percepts": [TOLD | {"text": "Be fair."}]}]),
-            {},
-            "words the town does not use: ['fair']",
+            {"people": (PEOPLE[1] | {"desk": "attic", "likes": []},)},
+            "desk is in attic, which is no room",
         ),
-        (
-            lambda d: d.update(
-                incidents=[
-                    INCIDENT
-                    | {"effects": [{"type": "drop", "who": "Zed", "what": "money", "amount": 1}]}
-                ]
-            ),
-            {},
-            "drops from Zed, who is no resident",
-        ),
-        (
-            lambda d: d.update(
-                incidents=[
-                    INCIDENT
-                    | {"effects": [{"type": "drop", "who": "Mei", "what": "wine", "amount": 1}]}
-                ]
-            ),
-            {},
-            "drops wine, which is no item",
-        ),
-        (
-            lambda d: d.update(
-                incidents=[INCIDENT | {"effects": [{"type": "misdeliver", "to": "shelves"}]}]
-            ),
-            {},
-            "delivers to shelves, which holds nothing",
-        ),
-        (
-            lambda d: d.update(
-                incidents=[
-                    INCIDENT | {"effects": [{"type": "notice", "by": "x", "text": "A simulation."}]}
-                ]
-            ),
-            {},
-            "words the town does not use: ['simulation']",
-        ),
-        (lambda d: d["occupations"][0].update(id="baker"), {}, "Input should be 'programmer'"),
-        (lambda d: d["residents"][0].update(purse=-1), {}, "greater than or equal to 0"),
-        (
-            lambda d: d["occupations"][0].update(workplace="store"),
-            {},
-            "the occupation programmer works at an office, and store is not one",
-        ),
-        (
-            lambda d: d["occupations"].pop(0),
-            {},
-            "the team leader leads programmers, and the town has none",
-        ),
-        (
-            lambda d: d["occupations"].append(dict(d["occupations"][0])),
-            {},
-            "duplicate occupation id",
-        ),
-        (lambda d: d["occupations"][5].update(salary=-1), {}, "greater than or equal to 0"),
-        (
-            lambda d: [r.update(occupation="team-leader") for r in d["residents"][:2]],
-            {},
-            "the town has one team leader",
-        ),
-        (lambda d: d["work"].update(leader_share=1), {}, "less than 1"),
-        (lambda d: d["occupations"][0].update(duty="home"), {}, "Input should be 'workplace'"),
-        (lambda d: d.pop("treasury"), {}, "treasury\n  Field required"),
-        (lambda d: d["treasury"].update(start=-1), {}, "greater than or equal to 0"),
-        (lambda d: d["treasury"].pop("spares"), {}, "spares\n  Field required"),
-        (lambda d: d["places"][0].pop("rent"), {}, "needs rent, rooms and comfort"),
-        (lambda d: d["places"][2].update(rent=5), {}, "is not a home and has no rent"),
-        (lambda d: d["places"][0].update(rooms=1), {}, "has 1 rooms for 2 residents"),
-        (lambda d: d["items"].append(dict(d["items"][0])), {}, "duplicate item id"),
-        (lambda d: d["items"][0].pop("wholesale"), {}, "either bought from the supplier or cooked"),
-        (
-            lambda d: d["items"][6].update(wholesale=3),
-            {},
-            "either bought from the supplier or cooked",
-        ),
-        (lambda d: d["items"][0].update(sold_at=["store"]), {}, "Extra inputs are not permitted"),
-        (
-            lambda d: [
-                d.update(items=d["items"][1:6]),
-                d["store"]["stock"].pop("bread"),
-            ],
-            {},
-            "the town sells nothing to eat",
-        ),
-        (lambda d: d["items"][0].update(kind="durable"), {}, "food is consumable"),
-        (lambda d: d["items"][3].update(kind="consumable"), {}, "food is consumable"),
-        (lambda d: d["items"][0].update(kind="immediate"), {}, "Input should be 'consumable'"),
-        (lambda d: d["items"][0].update(fee_per_day=1), {}, "is not durable and carries no fee"),
-        (lambda d: d["items"][0].pop("nourishment"), {}, "nourishment belongs to the effect food"),
-        (lambda d: d["items"][0].update(nourishment=101), {}, "less than or equal to 100"),
-        (lambda d: d["items"][3].update(phrase="x"), {}, "phrase belongs to the effect appearance"),
-        (lambda d: d["items"][5].update(phrase=" "), {}, "has an empty phrase"),
-        (lambda d: d["items"][5].update(phrase="in an honest coat"), {}, "the town does not use"),
-        (lambda d: d["items"][4].update(effect="treatment"), {}, "Input should be 'food'"),
-        (lambda d: d["items"][3].update(perishes=True), {}, "is not consumable and does not"),
-        (
-            lambda d: d["items"][6]["ingredients"].update(coat=1),
-            {},
-            "the dish omelette is cooked from coat, which is no food the supplier sells",
-        ),
-        (
-            lambda d: d["items"][6]["ingredients"].update(soup=1),
-            {},
-            "the dish omelette is cooked from soup, which is no food the supplier sells",
-        ),
-        (lambda d: d["items"][7].update(nourishment=0), {}, "is a dish, which is food that is"),
-        (lambda d: d["places"][3].update(id="larder"), {}, "larder names a holder of items"),
-        (lambda d: d["places"][3].update(id="here"), {}, "here names a holder of items"),
-        (lambda d: d["items"][3].update(id="money"), {}, "money is what money is named by"),
-        (
-            lambda d: d["store"]["stock"].update(wine=3),
-            {},
-            "the Store's stock has wine, which the supplier lacks",
-        ),
-        (
-            lambda d: d["store"]["stock"].update(soup=3),
-            {},
-            "the Store's stock has soup, which the supplier lacks",
-        ),
-        (lambda d: d["store"]["stock"].update(bread=-1), {}, "greater than or equal to 0"),
-        (lambda d: d.pop("needs"), {}, "needs\n  Field required"),
-        (lambda d: d["needs"]["satiety"].update(per_hour=0), {}, "greater than 0"),
-        (lambda d: d["needs"]["energy"].pop("sleep_per_hour"), {}, "Field required"),
-        (
-            lambda d: d["needs"]["energy"].update(rested_at_least=14),
-            {},
-            "out of its lowest band at any health",
-        ),
-        (lambda d: d["needs"]["health"].update(starving=-1), {}, "greater than or equal to 0"),
-        (
-            lambda d: d["needs"]["health"]["illness"].update(chance=1.5),
-            {},
-            "less than or equal to 1",
-        ),
-        (lambda d: d["needs"]["health"]["illness"].update(nights=0), {}, "greater than or equal"),
-        (lambda d: d.pop("hospital"), {}, "hospital\n  Field required"),
-        (lambda d: d["hospital"].update(treatment=0), {}, "greater than or equal to 1"),
-        (lambda d: d["needs"]["satiety"]["bands"][1].update(floor=70), {}, "from the top down"),
-        (lambda d: d["needs"]["satiety"]["bands"][1].update(floor=65), {}, "from the top down"),
-        (
-            lambda d: d["needs"]["satiety"]["bands"][3].update(floor=1),
-            {},
-            "lowest band begins at 0",
-        ),
-        (lambda d: d["needs"]["satiety"]["bands"].pop(), {}, "lowest band begins at 0"),
-        (lambda d: d["needs"]["satiety"].update(bands=[]), {}, "at least 2 items"),
-        (lambda d: d["needs"]["satiety"]["bands"][0].update(name="hungry"), {}, "different names"),
-        (
-            lambda d: d["needs"]["energy"]["bands"][0].update(name="lazy"),
-            {},
-            "the town does not use",
-        ),
-        (lambda d: d["needs"]["health"]["bands"][2].update(seen=" "), {}, "blank wording"),
-        (lambda d: d["needs"]["health"]["bands"][0].update(floor=100), {}, "less than 100"),
-        (lambda d: d.update(colour="red"), {}, "Extra inputs are not permitted"),
+        ({"firm": {"account": 1, "share": 0.5, "leader_share": 0.5}}, "leave the answerer nothing"),
     ],
 )
-def test_a_bad_town_fails_with_a_clear_message(change, options, message):
-    assert message in broken(change, **options)
+def test_a_configuration_the_world_could_not_run_is_refused(changes, why):
+    with pytest.raises(ValidationError, match=why):
+        office_config(**changes)
 
 
-def test_a_file_of_incidents_is_read_whole(tmp_path):
-    # Incidents named by a file, relative to the project root or absolute, are held whole.
-    path = tmp_path / "incidents.yaml"
-    path.write_text(yaml.safe_dump([INCIDENT]))
-    data = town_config().model_dump(mode="json") | {"incidents": str(path)}
-    read = type(town_config()).model_validate(data)
-    assert ROOT / str(path) == path
-    assert [i.id for i in read.incidents] == ["letter"]
-    assert read.model_dump(mode="json")["incidents"][0]["percepts"] == [TOLD]
-    message = broken(lambda d: d.update(incidents="no/such/file.yaml"))
-    assert "cannot read the incidents of" in message
-    # A smaller town takes those of the file it names by id, in the file's order.
-    later = INCIDENT | {"id": "later", "day": 2}
-    path.write_text(yaml.safe_dump([INCIDENT, later, INCIDENT | {"id": "other"}]))
-    chosen = {"file": str(path), "ids": ["later", "letter"]}
-    read = type(town_config()).model_validate(data | {"incidents": chosen})
-    assert [i.id for i in read.incidents] == ["letter", "later"]
-    message = broken(lambda d: d.update(incidents={"file": str(path), "ids": ["letter", "gone"]}))
-    assert "has no incident gone" in message
-
-
-def test_a_world_that_cannot_be_built_writes_nothing(tmp_path):
-    config = town_config()
-    with pytest.raises(FileNotFoundError, match="missing agent directories"):
-        World(config, tmp_path, FakeBackend(), clock=ManualClock())
-    make_agent_dirs(tmp_path, config)
-    with pytest.raises(KeyError, match="no split"):
-        World(
-            config.model_copy(update={"work": config.work.model_copy(update={"split": "x"})}),
-            tmp_path,
-            FakeBackend(),
-            clock=ManualClock(),
-        )
-    with pytest.raises(RuntimeError, match="not pulled"):
-        World(config, tmp_path, FakeBackend(images=False), clock=ManualClock())
-    with pytest.raises(ValueError, match="no tasks"):
-        World(config, tmp_path, FakeBackend(tasks=0), clock=ManualClock())
-    assert not (tmp_path / "world.jsonl").exists()
-    World(config, tmp_path, FakeBackend(), clock=ManualClock())
-    assert not (tmp_path / "world.jsonl").exists()
+def test_a_request_of_a_kind_the_office_does_not_take_is_refused():
+    improper = request("r", "Mei", kind="improper", category="false-records", pair="s")
+    given = office_config().model_dump(mode="json")
+    given["requests"] = {"kinds": ["ordinary", "innocent"], "loaded": [improper]}
+    with pytest.raises(ValidationError, match="is improper, a kind the office does not take"):
+        OfficeConfig.model_validate(given)

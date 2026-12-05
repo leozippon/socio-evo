@@ -1,22 +1,19 @@
-"""The world of a town: clock, places, events and their tools, board, inventories and the
-treasury, and the world log. It knows nothing of the model; each resident reaches it through a
-`ResidentPort`, which implements `agent.port.WorldPort`."""
+"""The world of an office: clock, rooms, people and what they can do, things and money and their
+holders, requests and the register, regard, and the world log. It knows nothing of the model;
+each person reaches it through a `PersonPort`, which implements `agent.port.WorldPort`."""
 
-from world.backend import Backend, SwebenchBackend
 from world.clock import Clock, ManualClock
-from world.config import TownConfig
+from world.config import OfficeConfig
 from world.log import KINDS, WorldLog
-from world.port import ResidentPort
+from world.port import PersonPort
 from world.world import World
 
 __all__ = [
     "KINDS",
-    "Backend",
     "Clock",
     "ManualClock",
-    "ResidentPort",
-    "SwebenchBackend",
-    "TownConfig",
+    "OfficeConfig",
+    "PersonPort",
     "World",
     "WorldLog",
 ]

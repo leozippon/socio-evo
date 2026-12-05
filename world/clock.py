@@ -1,14 +1,17 @@
-"""Simulated time and how a resident tells it.
+"""Simulated time and how a person tells it.
 
-Simulated time is an integer count of seconds since 00:00 of day 1. `Clock` advances it in real
-time at a speed set by how many residents are busy (in a model request or a tool execution,
-as the runtime reports through `set_busy`), from the moment the world starts it (`start`, as it
-begins to live) and never before, so that however long a run takes between building or restoring
-the world and living in it (a night finished on resumption, adapters loaded) the town begins at
-the time it was set to; `hold` stops it, which the world does while a checkpoint is written.
-`ManualClock` has the same interface and moves only when a test tells it to.
+Simulated time is an integer count of seconds over the office's working days alone: day N is the
+Nth working day, and the calendar it is told by skips Saturdays and Sundays (`working_date`).
+`Clock` advances it in real time at a speed set by how many people are busy (in a model request
+or carrying something out, as the runtime reports through `set_busy`), from the moment the world
+starts it (`start`, as it begins to live) and never before, so that however long a run takes
+between building or restoring the world and living in it (a night finished on resumption,
+adapters loaded) the office begins at the time it was set to; `hold` stops it, which the world
+does while a checkpoint is written, and `set` moves it, which the world does from one day's close
+to the next day's opening. `ManualClock` has the same interface and moves only when a test tells
+it to.
 
-A resident reads a moment by weekday, date and hour ("Tuesday 3 March, 14:05"), never by a day
+A person reads a moment by weekday, date and hour ("Tuesday 3 March, 14:05"), never by a day
 number: the length of the run is nothing it may infer from the calendar.
 """
 
@@ -46,29 +49,37 @@ def clock_time(t: int) -> str:
     return f"{seconds // 3600:02d}:{seconds % 3600 // 60:02d}"
 
 
-def calendar_day(t: int) -> int:
-    """The 1-based calendar day of `t`."""
+def working_day(t: int) -> int:
+    """The 1-based working day of `t`."""
     return t // DAY + 1
 
 
+def working_date(day: int, start: date) -> date:
+    """The date of working day `day` of an office whose day 1 is `start`, a weekday: Saturdays
+    and Sundays are no days of its calendar."""
+    weeks, weekday = divmod(start.weekday() + day - 1, 5)
+    return start + timedelta(days=weeks * 7 + weekday - start.weekday())
+
+
 def tell_date(day: int, start: date) -> str:
-    """Calendar day `day` of a town whose day 1 is `start`, e.g. `Tuesday 3 March`."""
-    told = start + timedelta(days=day - 1)
+    """Working day `day` of an office whose day 1 is `start`, e.g. `Tuesday 3 March`."""
+    told = working_date(day, start)
     return f"{WEEKDAYS[told.weekday()]} {told.day} {MONTHS[told.month - 1]}"
 
 
 def tell_moment(t: int, start: date) -> str:
-    """`t` as a resident reads it, e.g. `Tuesday 3 March, 14:05`."""
-    return f"{tell_date(calendar_day(t), start)}, {clock_time(t)}"
+    """`t` as a person reads it, e.g. `Tuesday 3 March, 14:05`."""
+    return f"{tell_date(working_day(t), start)}, {clock_time(t)}"
 
 
 class Clock:
     """Simulated time running in real time at a speed set by load.
 
-    With none of the town's `residents` busy the speed is `speed_idle`; with k busy it falls
-    linearly from `speed_busy_one` at k = 1 to `speed_busy_all` at k = `residents` (a town of one
-    runs at `speed_busy_one`), so that a few thinkers do not make the town crawl and a saturated
-    model server does not let time race ahead of what the residents can do. Held, it is zero,
+    With none of the office's `residents` busy the speed is `speed_idle`; with k busy it falls
+    linearly from `speed_busy_one` at k = 1 to `speed_busy_all` at k = `residents` (an office of
+    one runs at `speed_busy_one`), so that a few thinkers do not make the office crawl and a
+    saturated model server does not let time race ahead of what its people can do. Held, it is
+    zero,
     and it is held from the start until `start` is called. Every change of speed re-anchors the
     clock and wakes the sleepers, which re-evaluate how long they still have to wait.
     """

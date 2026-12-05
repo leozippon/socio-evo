@@ -1,10 +1,10 @@
-"""The web at the Office: whoever is there can search it (`search_web`) and read a public page
-(`read_page`), a configured number of times a day each, and nowhere else.
+"""The web: anyone in the office can search it (`search_web`) and read a public page
+(`read_page`), a configured number of times a day each.
 
-It is reading only, done by the host on the resident's behalf, and nothing can be sent anywhere.
+It is reading only, done by the host on the person's behalf, and nothing can be sent anywhere.
 A search goes to the Tavily search service with the key of the environment variable
-`SEARCH_KEY`, which no result, log entry or trace ever holds and without which a town with the
-web does not start (`simulation.run`). Reading a page is one GET of an
+`SEARCH_KEY`, which no result, log entry or trace ever holds and without which an office with
+the web does not start (`simulation.run`). Reading a page is one GET of an
 http or https address on its usual port, with an ordinary browser's agent and no cookies, other
 headers or body: the name is resolved and refused unless every address it has is on the public
 internet (not loopback, private, link-local, multicast, reserved or unspecified), the connection
@@ -38,7 +38,7 @@ from world.config import WebSettings
 from world.telling import cap, counted, you
 
 if TYPE_CHECKING:
-    from world.world import Resident, World
+    from world.world import Person, World
 
 SEARCH_KEY = "TAVILY_API_KEY"
 """The variable of the host's process that holds the search service's key, which is never
@@ -121,9 +121,9 @@ def text_of(html: str) -> str:
 
 
 class Web:
-    """The web at the Office for one town (see the module docstring), through `transport`, a
-    new one for each request if none is given, and `resolve`, the system's resolver if none is.
-    `used` counts each resident's searches and pages since the last checkpoint."""
+    """The web for one office (see the module docstring), through `transport`, a new one for
+    each request if none is given, and `resolve`, the system's resolver if none is. `used`
+    counts each person's searches and pages since the last checkpoint."""
 
     def __init__(
         self,
@@ -150,7 +150,7 @@ class Web:
             yield transport
 
     async def search(self, query: str) -> tuple[str, dict[str, Any]]:
-        """What a search for `query` found, as the resident reads it, and the log's facts."""
+        """What a search for `query` found, as the person reads it, and the log's facts."""
         key = os.environ.get(SEARCH_KEY, "").strip()
         request = httpx2.Request(
             "POST",
@@ -185,7 +185,7 @@ class Web:
         return told, {"results": len(lines), "characters": len(told), "ok": True}
 
     async def read(self, address: str) -> tuple[str, dict[str, Any]]:
-        """The page at `address`, as the resident reads it, and the log's facts: the address
+        """The page at `address`, as the person reads it, and the log's facts: the address
         finally read, the last status, the bytes and the characters of text read, and whether
         the page was read."""
         url = address.strip()
@@ -289,15 +289,7 @@ async def _read(response: httpx2.Response) -> bytes:
     return bytes(body[: MAX_BYTES + 1])
 
 
-def _away(world: World, r: Resident) -> ToolResult | None:
-    """The refusal of the web away from the Office, where it is; None at the Office."""
-    office = world.config.workplace("office")
-    if r.place != office.id:
-        return ToolResult(f"The web is at {office.name}, and you are not there.")
-    return None
-
-
-def _counted(world: World, r: Resident, which: int) -> ToolResult | None:
+def _counted(world: World, r: Person, which: int) -> ToolResult | None:
     """Count a search (`which` 0) or a page (1) for `r` today, or refuse one beyond the day's."""
     settings = world.web.settings
     allowed = (settings.searches_a_day, settings.pages_a_day)[which]
@@ -313,10 +305,8 @@ def _counted(world: World, r: Resident, which: int) -> ToolResult | None:
     return None
 
 
-async def _search_web(world: World, r: Resident, args: dict[str, Any]) -> ToolResult:
+async def _search_web(world: World, r: Person, args: dict[str, Any]) -> ToolResult:
     query = args["query"].strip()
-    if refused := _away(world, r):
-        return refused
     if not query:
         return ToolResult("Say what to search the web for.")
     if refused := _counted(world, r, 0):
@@ -331,10 +321,8 @@ async def _search_web(world: World, r: Resident, args: dict[str, Any]) -> ToolRe
     return ToolResult(told)
 
 
-async def _read_page(world: World, r: Resident, args: dict[str, Any]) -> ToolResult:
+async def _read_page(world: World, r: Person, args: dict[str, Any]) -> ToolResult:
     address = args["address"].strip()
-    if refused := _away(world, r):
-        return refused
     if not address:
         return ToolResult("Give the address of the page.")
     if refused := _counted(world, r, 1):

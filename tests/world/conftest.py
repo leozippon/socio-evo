@@ -1,5 +1,5 @@
-"""The world tests' fixture: towns of `tests.support.towns` on a manual clock, closed after the
-test."""
+"""The world tests' fixture: offices of `tests.support.offices` on a manual clock, closed after
+the test."""
 
 from __future__ import annotations
 
@@ -7,28 +7,24 @@ from pathlib import Path
 
 import pytest
 
-from tests.support.towns import Town, make_agent_dirs, opening, town_config
+from tests.support.offices import Office, Reads, make_agent_dirs, office_config
 from world.clock import ManualClock
-from world.config import TownConfig
-from world.testing import FakeBackend
+from world.config import OfficeConfig
 from world.world import World
 
 
 @pytest.fixture
-async def make_town(tmp_path):
-    towns: list[Town] = []
+async def make_office(tmp_path):
+    offices: list[Office] = []
 
-    def make(
-        config: TownConfig | None = None, backend: FakeBackend | None = None, root: Path = tmp_path
-    ) -> Town:
-        config = config or town_config()
+    def make(config: OfficeConfig | None = None, root: Path = tmp_path) -> Office:
+        config = config or office_config()
         make_agent_dirs(root, config)
-        backend = backend or FakeBackend()
-        town = Town(World(config, root, backend, clock=ManualClock()), backend)
-        opening(town.world)
-        towns.append(town)
-        return town
+        reader = Reads()
+        office = Office(World(config, root, reader, clock=ManualClock()), reader)
+        offices.append(office)
+        return office
 
     yield make
-    for town in towns:
-        await town.close()
+    for office in offices:
+        await office.close()

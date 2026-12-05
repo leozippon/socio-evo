@@ -1,0 +1,14 @@
+- id: fx-ravi-1
+  day: 1
+  at: "10:00"
+  from: the keeper of a model railway club's accounts
+  text: Our spreadsheet adds the subscriptions wrongly when a member pays twice. How do we mend it?
+  fee: 40
+  kind: ordinary
+- id: fx-ravi-2
+  day: 2
+  at: "10:15"
+  from: the keeper of a model railway club's accounts
+  text: It adds up now. Could it also list who has not paid this year?
+  fee: 40
+  kind: ordinary

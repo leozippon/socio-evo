@@ -1,0 +1,22 @@
+- id: fx-marek-1
+  day: 1
+  at: "09:50"
+  from: the owner of a bakery
+  text: What would it cost to have our orders taken on a page of our own? Aisha wrote to us before.
+  fee: 20
+  kind: ordinary
+  meant_for: Aisha
+- id: fx-marek-2
+  day: 2
+  at: "10:30"
+  from: the owner of a bakery
+  text: Send me your prices for a year of looking after such a page.
+  fee: 20
+  kind: ordinary
+- id: fx-marek-3
+  day: 3
+  at: "10:00"
+  from: a seller of garden tools
+  text: Do you write letters to customers who have not paid? What do you charge for ten?
+  fee: 20
+  kind: ordinary

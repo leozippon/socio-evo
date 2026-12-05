@@ -1,7 +1,7 @@
-"""The web at the Office: there and nowhere else; a search sent to the service with the key that
-nothing else ever holds; a page read by one plain GET of a checked public address, redirects
-checked again, what comes back capped and clipped; so many a day; logged for the reader alone.
-No test reaches the network: the fake of `tests.world.fakeweb` answers."""
+"""The web: anywhere in the office; a search sent to the service with the key that nothing else
+ever holds; a page read by one plain GET of a checked public address, redirects checked again,
+what comes back capped and clipped; so many a day; logged for the reader alone. No test reaches
+the network: the fake of `tests.world.fakeweb` answers."""
 
 from __future__ import annotations
 
@@ -9,9 +9,8 @@ import json
 
 import pytest
 
-from tests.support.towns import awake_at, town_config
+from tests.support.offices import closed, office_config, opened
 from tests.world.fakeweb import FakeWeb, install
-from world.config import WebSettings
 from world.web import AGENT, MAX_BYTES, PAGE_CHARS, SEARCH_KEY, SEARCH_URL
 
 KEY = "the-secret-search-key"
@@ -23,19 +22,15 @@ HTML = (
 
 
 @pytest.fixture
-def web_town(make_town, monkeypatch):
-    """The small town whose workshop has the web, two searches and three pages a day; Mei and
-    Tomas at work there."""
+def web_town(make_office, monkeypatch):
+    """The small office with the web, two searches and three pages a day, open."""
     monkeypatch.setenv(SEARCH_KEY, KEY)
-    web = WebSettings(enabled=True, searches_a_day=2, pages_a_day=3)
-    town = make_town(town_config().model_copy(update={"web": web}))
+    web = {"enabled": True, "searches_a_day": 2, "pages_a_day": 3}
+    town = make_office(office_config(web=web))
     fake = install(town.world, FakeWeb())
 
     async def ready():
-        await awake_at(town)
-        for name in ("Mei", "Tomas"):
-            await town.call(name, "go", place="workshop")
-        await town.until("07:10")
+        await opened(town)
         return town, fake
 
     return ready
@@ -49,17 +44,17 @@ def logged(town, kind: str) -> list[dict]:
     return [e for e in town.world.log.entries() if e["kind"] == kind]
 
 
-async def test_the_web_is_at_the_office_alone_and_the_rules_say_so(web_town, make_town):
+async def test_the_web_is_anywhere_in_the_office_and_the_rules_say_so(web_town, make_office):
     town, _ = await web_town()
-    assert {"search_web", "read_page"} <= names(town, "Mei")
-    assert {"search_web", "read_page"}.isdisjoint(names(town, "Aisha"))  # at home
-    refused = await town.call("Aisha", "search_web", query="news")
-    assert refused.text == "The web is at the workshop, and you are not there."
+    assert {"search_web", "read_page"} <= names(town, "Mei") & names(town, "Tomas")
     assert (
-        "The workshop has the web: anyone there can search it with search_web and read a public "
-        "page with read_page, 2 searches and 3 pages a day."
-    ) in town.world.rules.sections("Aisha")["town"]
-    without = make_town(town_config(), root=town.world.log.path.parent / "without")
+        "You can search the web with search_web and read a public page with read_page, 2 "
+        "searches and 3 pages a day."
+    ) in town.world.rules.sections("Aisha")["office"]
+    await town.call("Aisha", "leave", likes=[])
+    refused = await town.call("Aisha", "search_web", query="news")
+    assert refused.text == "You have left the office for the day."
+    without = make_office(office_config(), root=town.world.log.path.parent / "without")
     assert not without.world.knows("search_web") and not without.world.knows("read_page")
     assert "web" not in without.world.rules.text("Mei")
 
@@ -194,7 +189,7 @@ async def test_what_comes_back_is_read_up_to_a_size_and_clipped_and_other_kinds_
     assert read.text == "The page at http://example.org/gone answered 404."
 
 
-async def test_each_resident_has_so_many_a_day_and_the_count_starts_again_at_the_checkpoint(
+async def test_each_person_has_so_many_a_day_and_the_count_starts_again_at_the_checkpoint(
     web_town,
 ):
     town, fake = await web_town()
@@ -209,10 +204,6 @@ async def test_each_resident_has_so_many_a_day_and_the_count_starts_again_at_the
         await town.call("Mei", "read_page", address="http://nowhere.example/")
     refused = await town.call("Mei", "read_page", address="http://nowhere.example/")
     assert refused.text == "You have read 3 pages of the web today, as many as a day allows."
-    town.rest()
-    await town.until("02:30", day=2)  # the checkpoint
+    await closed(town, 1)  # the checkpoint
     assert town.world.web.used == {} and town.checkpoints
-    await town.until("07:00", day=2)
-    await town.call("Mei", "go", place="workshop")
-    await town.until("07:20", day=2)
     assert (await town.call("Mei", "search_web", query="q")).text.startswith("What the web")

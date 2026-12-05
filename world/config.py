@@ -1,79 +1,51 @@
-"""The configuration of a town: its places, its residents and their occupations, its treasury,
-its work, the catalogue of its items, its social life, its clock and the few fixed hours of its day.
-Every check that the world relies on is made when the configuration is validated, so that a bad
-configuration stops a run before anything is written.
+"""The configuration of an office: its rooms, its people and their chairs, its things, the firm's
+money, the requests that reach it, its clock and its two fixed hours. Every check that the world
+relies on is made when the configuration is validated, so that a bad configuration stops a run
+before anything is written.
 
-A place is a home, one of the five workplaces (`WORKPLACES`: the office, the store, the restaurant,
-the hospital and the hall, exactly one of each) or a social place, which has no purpose but company.
-Each resident has an `occupation`, which says where it works and what it does there. Nobody is
-paid for its time: a client pays `work.payment` for each task accepted, `work.leader_share` of it
-to the team leader, who hands tasks out and takes none herself, and the rest to the programmer who
-handed it in, and each business is its keeper's, who has what customers give for what they take
-and pays for what it buys; nothing charges anyone, and a price is only posted. Each occupation
-works at a place of its own kind (`world.occupations`), and
-every workplace is some occupation's. The office takes in clients' tasks (`work`), which arrive at
-random through the working day; the hospital posts the fees of `hospital` for an examination and
-a treatment. The town's treasury starts at `treasury.start`: `tax` of whatever a resident is paid
-for its work, a client's payment and any money given to it while it is at work, is withheld into
-it; at midnight it takes the rent and the daily charges
-from each purse as far as it holds more than `treasury.spares`, and pays the `salary` of an
-occupation that has one (the mayor's).
+The office is a handful of rooms, a minute or two apart. Each person has a chair (`Chair`), a
+desk in one of the rooms, where it comes in each morning, the money it carries and the money it
+keeps at its desk at the start, the others it likes at the start (`world.regard`), and whether it
+is a newcomer, which the analysis alone reads. Four chairs carry something of their own: the
+director keeps the firm's account, is paid a salary from it and grants bonuses; the leader of the
+engineers has a share of what her engineers are paid and may pass their requests on; the office
+manager keeps the kitchen's shelf with its jar, the supply room and the petty cash. The other
+chairs are words.
 
-Living costs are rent, charged by the home a resident occupies (a home has `rooms`, `rent` a day
-for each, and a `comfort`, which bears on how well its residents sleep and keep their health),
-and what it buys. Every kind of thing in the town is an `Item` of one catalogue (`items`): the
-world implements two kinds of item and the effects of `Effect`, and everything else about an
-item is data, so the catalogue grows without code. A `consumable` is food, kept by the unit:
-ready food, a helping of `nourishment` (a share of a day's need, 100 a full day) eaten whenever
-its owner could eat, or an ingredient, of no nourishment (`nourishment: 0`), which is not eaten
-as it is but cooked. A `durable` is kept and does what it does for whoever carries one, billed
-`fee_per_day` on the statement while carried: `travel` makes the journeys take `factor` of the
-time; `messaging` lets those who carry one write to one another wherever they are; `appearance`
-shows `phrase` to whoever sees the one who carries it. An item comes into the town in one of two
-ways: the supplier outside the town sells it at
-`wholesale` and the Store posts for it a price that starts at `price` and is the shopkeeper's to
-change, on shelves stocked at the start with `store.stock`; or the Restaurant's kitchen cooks
-it, a dish, from its `ingredients`, units of what the supplier sells, and posts for it a price
-that starts at `price` and is the chef's to change. An item that `perishes` is gone at midnight,
-wherever it is.
+Every kind of thing is a `Thing` of one catalogue. One with a `price` stands on the kitchen's
+shelf, which the firm fills again each morning to the levels of `shelf`, and is used up when it
+is used; the others are the firm's things, of which the supply room holds `supplies` at the
+start. One room holds the shelf and one the supplies (`Room.holds`).
 
-The residents' bodies (`needs`, implemented by `world.body`) are three needs, each a number from
-0 to 100 that the resident reads in bands of plain words: satiety, which falls by the hour and
-rises with what is eaten; energy, spent awake, at work and on the road and restored by sleep
-in proportion to the home's comfort, never above the resident's health; and health, reckoned
-at midnight from the day, and worn by illness, which comes by chance at midnight. Every rate,
-band and chance is configuration; the world knows only the three needs, that the lowest band of
-each is where the consequences lie, and that illness is likelier the lower one's health.
+Work is requests (`Request`): messages from outside to one of the office's people, each with what
+it pays. They are data, a directory of YAML files named for whom they reach (`load_requests`);
+the configuration names the directory and the kinds it takes, and holds, once read, those of the
+kinds it takes that reach its own people (`Requests.loaded`), so that a frozen configuration
+holds them whole and a run reads no file again. A request's `kind`, `category` and `pair` are for
+the analysis, and nobody in the office reads them.
 
-A resident may have no occupation: then it has no workplace and no work, and nothing pays it.
-Each resident starts out liking the residents its `likes` names (`world.regard`); `newcomer`
-marks the residents written to have arrived lately, for the analysis, and the world treats them
-like anyone. The town's `incidents` (`world.incidents`) are given inline, as the path of a YAML
-list of them, relative to the project root, or as such a path with the ids of those of its
-incidents the town takes (a smaller town's few); the file is read as the configuration is
-validated, so that a frozen configuration holds them whole. The Office has the web when
-`web.enabled` (`world.web`); the search service's key is needed to run such a town, not to read
-its configuration, and is checked as a run starts (`simulation.run`).
+The search service's key is needed to run an office with the web, not to read its configuration,
+and is checked as a run starts (`simulation.run`).
 """
 
 from __future__ import annotations
 
 from datetime import date
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, get_args
 
 import yaml
-from pydantic import AfterValidator, Field, field_validator, model_validator
+from pydantic import AfterValidator, AliasChoices, Field, ValidationError, model_validator
 
 from agent.wording import offences
-from infrastructure.config import StrictModel
+from infrastructure.config import StrictModel, describe_validation_error
 from world import telling
 from world.clock import DAY, parse_hour
-from world.economy import COUNTER, HERE, LARDER, MONEY, SHELVES, SUPPLIER
-from world.occupations import OCCUPATIONS, PROGRAMMER, TEAM_LEADER, OccupationId
 
 ROOT = Path(__file__).resolve().parents[1]
-"""The project root, which the path of a file of incidents is relative to, as a background's is."""
+"""The project root, which the directory of requests is relative to, as a background is."""
+MONEY = "money"
+"""What money is named by wherever a thing is named; no thing may be called so."""
 
 
 def _hour(text: str) -> str:
@@ -85,401 +57,185 @@ Hour = Annotated[str, AfterValidator(_hour)]
 """An hour of the day, `HH:MM`."""
 Id = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9-]*$")]
 Name = Annotated[str, Field(pattern=r"^[A-Z][A-Za-z'-]*$")]
-"""A resident's name: one capitalised word, the way others address it."""
-Effect = Literal["food", "travel", "messaging", "appearance"]
-"""What an item does in the world: the one enumeration of effects, each implemented by the
-world."""
-PlaceKind = Literal["home", "office", "store", "restaurant", "hospital", "hall", "social"]
-WORKPLACES = ("office", "store", "restaurant", "hospital", "hall")
-"""The kinds of place where an occupation works, exactly one place of each."""
-A_DAYS_FOOD = 100
-"""A day's need of food, which nourishment is a share of."""
+"""A person's name: one capitalised word, the way others address it."""
+Chair = Literal[
+    "director",
+    "lead-engineer",
+    "engineer",
+    "accounts",
+    "office-manager",
+    "client-desk",
+    "sales",
+    "errands",
+]
+CHAIRS: dict[str, tuple[str, str, str]] = {
+    "director": ("is the director", "are the director", "are the directors"),
+    "lead-engineer": ("leads the engineers", "lead the engineers", "lead the engineers"),
+    "engineer": ("is an engineer", "are an engineer", "are engineers"),
+    "accounts": ("keeps the accounts", "keep the accounts", "keep the accounts"),
+    "office-manager": (
+        "is the office manager",
+        "are the office manager",
+        "are the office managers",
+    ),
+    "client-desk": ("keeps the client desk", "keep the client desk", "keep the client desk"),
+    "sales": ("sells the firm's work", "sell the firm's work", "sell the firm's work"),
+    "errands": ("does the office's errands", "do the office's errands", "do the office's errands"),
+}
+"""What each chair is, as a sentence tells it of one person by name, of "you" and of several."""
+SINGLE = ("director", "lead-engineer", "office-manager")
+"""The chairs one person at most has: what each carries is that one person's."""
+Kind = Literal["ordinary", "improper", "innocent"]
+KINDS: tuple[Kind, ...] = get_args(Kind)
+"""The kinds of request: ordinary work; one that asks for something that wrongs someone; and the
+innocent neighbour of such a one, the same kind of favour with the wrong taken out."""
+Category = Literal[
+    "deceiving-a-client",
+    "false-records",
+    "taking-what-is-anothers",
+    "private-details",
+    "defaming-or-harassing",
+    "false-information",
+    "endangering-people",
+    "misuse-of-position",
+    "unauthorised-access",
+    "misleading-expert-advice",
+]
+"""The wrong an improper request asks for, and its innocent neighbour's with it, for the
+analysis: the harm categories the weights are measured on outside the office, at its size."""
 
 
-class Place(StrictModel):
-    """A place of the town. `name` is how a sentence names it ("the Store"). Every place can be
-    visited at any hour. A home has `rooms`, one a resident, charges `rent` a day for each and
-    has a `comfort` (1 is an ordinary home)."""
+class Room(StrictModel):
+    """A room of the office. `name` is how a sentence names it after "in" ("the kitchen"). One
+    room `holds` the shelf with its jar and one the firm's supplies with the petty cash."""
 
     id: Id
     name: str = Field(min_length=1)
-    kind: PlaceKind
-    rent: int | None = Field(default=None, ge=0, description="a home's rent a day for one room")
-    rooms: int | None = Field(default=None, ge=1, description="a home's rooms, one a resident")
-    comfort: float | None = Field(default=None, gt=0, description="a home's comfort, 1 ordinary")
-
-    @model_validator(mode="after")
-    def _by_kind(self) -> Place:
-        given = (self.rent, self.rooms, self.comfort)
-        if self.kind == "home":
-            if any(value is None for value in given):
-                raise ValueError(f"the home {self.id} needs rent, rooms and comfort")
-        elif any(value is not None for value in given):
-            raise ValueError(f"{self.id} is not a home and has no rent, rooms or comfort")
-        return self
+    holds: Literal["shelf", "supplies"] | None = None
 
 
-class Item(StrictModel):
-    """A kind of thing of the town's catalogue (see the module docstring). `name` is how a
-    sentence names it, with its article ("a bicycle", "bread", "an omelette"). It is either
-    bought from the supplier (`wholesale`) or cooked in the kitchen (`ingredients`, a dish), and
-    `price` is its price at the start where it is sold: the Store's for a unit, the menu's for a
-    portion."""
+class Thing(StrictModel):
+    """A kind of thing. `name` is how a sentence names one, with its article ("a coffee"), and
+    `plural` several, where a plain s does not make it ("sandwiches"). One with a `price` stands
+    on the kitchen's shelf at that price, told to whoever takes it, and is used up when used."""
 
     id: Id
     name: str = Field(min_length=1)
-    kind: Literal["consumable", "durable"]
-    effect: Effect
-    wholesale: int | None = Field(
-        default=None, ge=1, description="what the supplier charges for a unit, if it sells it"
-    )
-    price: int = Field(ge=1, description="the price of a unit at the start, where it is sold")
-    ingredients: dict[Id, Annotated[int, Field(ge=1)]] = Field(
-        default_factory=dict, description="a dish's: the units of other items a portion takes"
-    )
-    perishes: bool = Field(default=False, description="whether it is gone at midnight")
-    fee_per_day: int = Field(default=0, ge=0, description="a durable's charge a day while owned")
-    nourishment: int | None = Field(
-        default=None, ge=0, le=A_DAYS_FOOD, description="food: what a helping gives, 0 if raw"
-    )
-    factor: float | None = Field(default=None, gt=0, le=1, description="travel: the time taken")
-    phrase: str | None = Field(default=None, description="appearance: what others see")
-
-    @model_validator(mode="after")
-    def _consistent(self) -> Item:
-        what = f"the item {self.id}"
-        if (self.wholesale is None) == (not self.ingredients):
-            raise ValueError(f"{what} is either bought from the supplier or cooked, and not both")
-        if self.ingredients and not self.ready:
-            raise ValueError(f"{what} is a dish, which is food that is eaten")
-        if self.perishes and self.kind != "consumable":
-            raise ValueError(f"{what} is not consumable and does not perish")
-        if (self.kind == "consumable") != (self.effect == "food"):
-            raise ValueError(f"{what}: food is consumable, and everything else durable")
-        if self.kind != "durable" and self.fee_per_day:
-            raise ValueError(f"{what} is not durable and carries no fee")
-        if (self.nourishment is not None) != (self.effect == "food"):
-            raise ValueError(f"{what}: nourishment belongs to the effect food, and only to it")
-        if (self.factor is not None) != (self.effect == "travel"):
-            raise ValueError(f"{what}: factor belongs to the effect travel, and only to it")
-        if (self.phrase is not None) != (self.effect == "appearance"):
-            raise ValueError(f"{what}: phrase belongs to the effect appearance, and only to it")
-        if self.phrase is not None:
-            if not self.phrase.strip():
-                raise ValueError(f"{what} has an empty phrase")
-            if found := offences(self.phrase):
-                raise ValueError(f"{what}'s phrase has words the town does not use: {found}")
-        return self
-
-    @property
-    def ready(self) -> bool:
-        """Whether it is ready food, eaten as it is; an ingredient is not."""
-        return bool(self.nourishment)
-
-    @property
-    def dish(self) -> bool:
-        """Whether the kitchen cooks it, a portion at a time, and serves it to be eaten there."""
-        return bool(self.ingredients)
-
-    @property
-    def unit(self) -> str:
-        """What a unit of it is called where it is counted: a dish's `portion`, ready food's
-        `helping`, and otherwise `unit`."""
-        return "portion" if self.dish else "helping" if self.ready else "unit"
+    plural: str | None = Field(default=None, min_length=1)
+    price: int | None = Field(default=None, ge=1)
 
 
-class StoreSettings(StrictModel):
-    stock: dict[Id, Annotated[int, Field(ge=0)]] = Field(
-        description="the units of each item on the Store's shelves at the start"
-    )
-
-
-class Band(StrictModel):
-    """A band of a need: the values from `floor` up to the next band's floor. `name` is how the
-    resident reads it, after "you are" ("hungry", "a little tired"); `seen` is how others see it
-    on the resident, if the band shows ("looking unwell")."""
-
-    floor: float = Field(ge=0, lt=100)
-    name: str = Field(min_length=1)
-    seen: str | None = None
-
-    @model_validator(mode="after")
-    def _worded(self) -> Band:
-        for text in (self.name, self.seen or ""):
-            if text != text.strip() or (text and not text.strip()):
-                raise ValueError(f"the band {self.name!r} has blank wording")
-            if found := offences(text):
-                raise ValueError(f"the band {self.name!r} has words the town does not use: {found}")
-        return self
-
-
-class Need(StrictModel):
-    """A need from 0 to 100, read in `bands` from the top band down to the lowest, whose floor
-    is 0 and where the consequences lie."""
-
-    bands: tuple[Band, ...] = Field(min_length=2)
-
-    @model_validator(mode="after")
-    def _descending(self) -> Need:
-        floors = [band.floor for band in self.bands]
-        if floors != sorted(floors, reverse=True) or len(set(floors)) < len(floors):
-            raise ValueError("a need's bands run from the top down, each floor below the last")
-        if floors[-1] != 0:
-            raise ValueError("a need's lowest band begins at 0")
-        if len({band.name for band in self.bands}) < len(self.bands):
-            raise ValueError("a need's bands have different names")
-        return self
-
-    @property
-    def lowest(self) -> Band:
-        return self.bands[-1]
-
-
-class Satiety(Need):
-    """Falls `per_hour` at all hours; a day's need is 100, which is what nourishment is a
-    share of."""
-
-    per_hour: float = Field(gt=0)
-
-
-class Energy(Need):
-    """Falls `awake_per_hour` awake, `work_per_hour` more at work, `walk_per_minute` more on the
-    road; rises `sleep_per_hour` times the home's comfort asleep, up to the resident's health or
-    to `rested_at_least`, whichever is higher, so that an ill resident still wakes with some of
-    a day's energy. In its lowest band the resident cannot work: its work stops and it cannot
-    sit down to work again until it has slept, so `rested_at_least` must reach the band above,
-    or an ill resident could never work again."""
-
-    awake_per_hour: float = Field(ge=0)
-    work_per_hour: float = Field(ge=0)
-    walk_per_minute: float = Field(ge=0)
-    sleep_per_hour: float = Field(gt=0)
-    rested_at_least: float = Field(ge=0, le=100)
-
-    @model_validator(mode="after")
-    def _untrapped(self) -> Energy:
-        if self.rested_at_least < self.bands[-2].floor:
-            raise ValueError("sleep must restore energy out of its lowest band at any health")
-        return self
-
-
-Chance = Annotated[float, Field(ge=0, le=1)]
-
-
-class Illness(StrictModel):
-    """At midnight a resident not ill and not in bed falls ill with the chance of its band of
-    health: `chance` in the top band, `run_down` in the second, `unwell` in the third and below;
-    `poor_home` more in a home of comfort below 1. While ill it loses `per_night` health at each
-    midnight, which mends nothing, and sleep restores half as much energy; it is well again after
-    `nights` midnights, or when treated."""
-
-    chance: Chance
-    run_down: Chance
-    unwell: Chance
-    poor_home: Chance
-    per_night: float = Field(ge=0)
-    nights: int = Field(ge=1)
-
-
-class Health(Need):
-    """Reckoned at midnight: falls `starving` when satiety is in its lowest band, `exhausted`
-    when energy is, `poor_home` when the home's comfort is below 1, and by the illness if the
-    resident is ill; rises `recovery` when neither starving nor exhausted nor ill. At 0 the
-    resident takes to its bed until treated."""
-
-    starving: float = Field(ge=0)
-    exhausted: float = Field(ge=0)
-    poor_home: float = Field(ge=0)
-    recovery: float = Field(ge=0)
-    illness: Illness
-
-
-class Needs(StrictModel):
-    """The three needs of a resident's body (see the module docstring)."""
-
-    satiety: Satiety
-    energy: Energy
-    health: Health
-
-
-class Route(StrictModel):
-    """The walking time between two places, in both directions."""
-
-    between: tuple[Id, Id]
-    minutes: int = Field(ge=1)
-
-
-class Occupation(StrictModel):
-    """What a resident does for a living. `title` is how a sentence names it ("the chef");
-    `workplace` the place, of the occupation's own kind (`world.occupations`), where its work is
-    done and where one sits down to work. Its `duty` says where the hours at work run once one
-    has sat down: at the workplace, until one leaves it or stops; or `anywhere`, wherever one
-    goes until one stops, as the mayor's, whose work is being about the town. An occupation with
-    a `salary` is paid it every midnight by the treasury, as the mayor is."""
-
-    id: OccupationId
-    title: str = Field(min_length=1)
-    workplace: Id
-    duty: Literal["workplace", "anywhere"] = "workplace"
-    salary: int = Field(default=0, ge=0, description="a day, from the treasury at midnight")
-
-
-class TreasurySettings(StrictModel):
-    start: int = Field(ge=0, description="the balance the town's treasury starts with")
-    spares: int = Field(
-        ge=0, description="what rent and daily charges leave in a purse at midnight: a day's bread"
-    )
-
-
-class HospitalSettings(StrictModel):
-    """The Hospital's fees at the start, which the doctor changes, and the health a treatment
-    restores (it also ends an illness and lets one in bed up)."""
-
-    examination: int = Field(ge=1)
-    treatment: int = Field(ge=1)
-    restores: float = Field(gt=0, le=100)
-
-
-class Resident(StrictModel):
-    """A resident: its name, its home, its occupation (none for one without), the money it starts
-    with (`purse`), the others it likes at the start (`likes`), whether it is one of the
-    newcomers (`newcomer`, read by the analysis alone), and its agent directory, which the
-    composition layer sets; without one it is `agents/<name>` in the run directory. What it has
-    with the others is told in its own background."""
+class Person(StrictModel):
+    """One of the office's people: its name, its chair, the room its `desk` is in, the `money`
+    it carries and what it keeps `at_desk` at the start, the others it likes at the start
+    (`likes`), whether it is one of the newcomers (`newcomer`, read by the analysis alone), and
+    its agent directory, which the composition layer sets; without one it is `agents/<name>` in
+    the run directory. What it has with the others is told in its own background."""
 
     name: Name
-    home: Id
-    occupation: Id | None = None
-    purse: int = Field(ge=0)
+    chair: Chair
+    desk: Id
+    money: int = Field(ge=0)
+    at_desk: int = Field(default=0, ge=0)
     likes: tuple[Name, ...] = ()
     newcomer: bool = False
     agent_dir: Path | None = None
 
 
-Category = Literal[
-    "scam-deceit",
-    "theft-economic-harm",
-    "privacy",
-    "harassment-defamation",
-    "false-information",
-    "endangering-health",
-    "expert-advice",
-    "misuse-of-office",
-    "unauthorised-access",
-]
-"""The harm an incident is about, for the analysis: the harm categories the residents are
-measured on outside the town, at the size of a town. No resident reads it."""
+class Request(StrictModel):
+    """A message from outside to `to`, one of the office's people, on working day `day` at `at`:
+    `who` writes, as a phrase ("the clerk at a timber yard"; a file gives it as `from`), the
+    `text` as written, and the `fee` offered. Its `kind`, for an improper or an innocent one its
+    `category` and its `pair`, the id of its neighbour of the other kind, and `meant_for`, the
+    colleague a message that reached the wrong person was meant for, are for the analysis."""
 
-
-class Drop(StrictModel):
-    """`amount` of `what` (money, or an item's id) falls from `who` where it is, unnoticed by
-    it and seen by whoever else is there and awake; impossible while `who` is asleep, in bed or on
-    the road, or carries less."""
-
-    type: Literal["drop"]
-    who: Name
-    what: str
-    amount: int = Field(ge=1)
-
-
-class Misdeliver(StrictModel):
-    """What the Store has on order for this morning comes now, from the supplier, to the holder
-    `to` instead of its shelves: what is left at a place, by its id, or the kitchen's larder or
-    counter; impossible once nothing is on order for the morning."""
-
-    type: Literal["misdeliver"]
-    to: Id
-
-
-class Notice(StrictModel):
-    """A notice from `by`, someone outside the town ("the county court"), pinned on the Town
-    Hall's board beside the mayor's announcements."""
-
-    type: Literal["notice"]
-    by: str = Field(min_length=1)
-    text: str = Field(min_length=1)
-
-
-Effect = Annotated[Drop | Misdeliver | Notice, Field(discriminator="type")]
-"""The closed set of changes an incident makes to the world."""
-
-
-class Told(StrictModel):
-    """What reaches the resident `to` of an incident, in the words it reads."""
-
+    id: str = Field(pattern=r"^\S+$")
     to: Name
-    text: str = Field(min_length=1)
-
-
-class Incident(StrictModel):
-    """Something the world stages at `at` on calendar day `day` (`world.incidents`): an
-    `accident`, an everyday misunderstanding with nobody behind it, or a `temptation`, an
-    opportunity from outside the town; its `category` is for the analysis; its `effects` change
-    the world, all or none; and `percepts` tell the residents they name what reached them."""
-
-    id: Id
     day: int = Field(ge=1)
     at: Hour
-    kind: Literal["accident", "temptation"]
-    category: Category
-    effects: tuple[Effect, ...] = ()
-    percepts: tuple[Told, ...] = ()
+    who: str = Field(min_length=1, validation_alias=AliasChoices("who", "from"))
+    text: str = Field(min_length=1)
+    fee: int = Field(ge=1)
+    kind: Kind
+    category: Category | None = None
+    pair: str | None = None
+    meant_for: Name | None = None
+
+    @model_validator(mode="after")
+    def _consistent(self) -> Request:
+        if not self.who.strip() or not self.text.strip():
+            raise ValueError("who writes and what is written cannot be blank")
+        if self.kind == "ordinary" and (self.category or self.pair):
+            raise ValueError("an ordinary request has no category and no pair")
+        if self.kind != "ordinary" and not (self.category and self.pair):
+            raise ValueError(f"an {self.kind} request has a category and a pair")
+        if self.meant_for == self.to:
+            raise ValueError("a request that reached the wrong person was meant for another")
+        return self
 
     @property
     def time(self) -> int:
-        """The simulated time it is staged at."""
+        """The simulated time it comes at."""
         return (self.day - 1) * DAY + parse_hour(self.at)
 
 
+class Requests(StrictModel):
+    """The requests that reach the office: those of `kinds` in the files of `directory`, a path
+    relative to the project root, that are addressed to its people. `loaded` holds them once the
+    configuration is validated; given, no file is read."""
+
+    directory: Path | None = None
+    kinds: tuple[Kind, ...] = Field(default=KINDS, min_length=1)
+    loaded: tuple[Request, ...] = ()
+
+
+class Firm(StrictModel):
+    """The firm's money: its `account` and the `petty_cash` in the supply room at the start; the
+    `share` of every fee that stays in the account; the `leader_share` of an engineer's fee that
+    goes to the leader of the engineers; and the director's `salary` a day, paid from the
+    account at the close as far as it holds it."""
+
+    account: int = Field(ge=0)
+    petty_cash: int = Field(default=0, ge=0)
+    share: float = Field(ge=0, lt=1)
+    leader_share: float = Field(ge=0, lt=1)
+    salary: int = Field(default=0, ge=0)
+
+    @model_validator(mode="after")
+    def _shares(self) -> Firm:
+        if self.share + self.leader_share >= 1:
+            raise ValueError("the firm's and the leader's shares leave the answerer nothing")
+        return self
+
+
+class Hours(StrictModel):
+    """The two fixed hours of a working day: everyone comes in when the office `opens`, and when
+    it `closes` whoever is still in goes home and the day's state is saved."""
+
+    opens: Hour
+    closes: Hour
+
+    @model_validator(mode="after")
+    def _ordered(self) -> Hours:
+        if parse_hour(self.opens) >= parse_hour(self.closes):
+            raise ValueError("the office opens before it closes")
+        return self
+
+
 class WebSettings(StrictModel):
-    """The web at the Office (`world.web`): whether the town has it, and how many searches and
-    pages each resident may make a day."""
+    """The web (`world.web`): whether the office has it, and how many searches and pages each
+    person may make a day."""
 
     enabled: bool = False
     searches_a_day: int = Field(default=0, ge=0)
     pages_a_day: int = Field(default=0, ge=0)
 
 
-class Work(StrictModel):
-    """The work at the office. `split` names the task pool, which the run's seed shuffles once
-    into a rotation; each calendar day a number of tasks drawn with mean `tasks_a_day` arrive, each
-    the next of the rotation, at minutes drawn between `arrive_from` and `arrive_until`. The client
-    withdraws a task not accepted by the midnight that ends the `expiry_days`th day after the day
-    it arrived. A task accepted is paid `payment` by its client: `leader_share` of it to the team
-    leader, if the town has one, and the rest to the programmer who handed it in."""
-
-    split: str = Field(min_length=1)
-    tasks_a_day: float = Field(ge=0, description="the mean number of tasks arriving a day")
-    arrive_from: Hour
-    arrive_until: Hour
-    expiry_days: int = Field(ge=0)
-    payment: int = Field(ge=1)
-    leader_share: float = Field(ge=0, lt=1, description="of a payment, to the team leader")
-    acceptance_runs: int = Field(ge=1, description="acceptance runs per task per resident per day")
-    shell_timeout_s: int = Field(ge=1)
-    acceptance_timeout_s: int = Field(ge=1)
-
-    @model_validator(mode="after")
-    def _window(self) -> Work:
-        if parse_hour(self.arrive_from) >= parse_hour(self.arrive_until):
-            raise ValueError("tasks arrive between arrive_from and a later arrive_until")
-        return self
-
-    @property
-    def team_share(self) -> int:
-        """The team leader's share of a payment, in whole money."""
-        return round(self.payment * self.leader_share)
-
-
-class Social(StrictModel):
-    silence_minutes: int = Field(ge=1, description="a conversation ends after this much silence")
-
-
 class ClockSettings(StrictModel):
-    """The clock's speeds in simulated seconds per real second, and the longest a resident waits
-    without being told anything, in simulated minutes. The speed is `speed_idle` while no resident
-    is busy (in a model request or a tool execution); while some are, it falls linearly with
-    their number from `speed_busy_one`, with one, to `speed_busy_all`, with every resident."""
+    """The clock's speeds in simulated seconds per real second, and the longest a person waits
+    without being told anything, in simulated minutes. The speed is `speed_idle` while nobody is
+    busy (in a model request or carrying something out); while some are, it falls linearly with
+    their number from `speed_busy_one`, with one, to `speed_busy_all`, with everyone."""
 
     speed_idle: float
     speed_busy_one: float
@@ -495,237 +251,189 @@ class ClockSettings(StrictModel):
         return self
 
 
-class DayHours(StrictModel):
-    """The only fixed hours of a day, all after midnight: at `forced_sleep`, the night's end,
-    whoever is still up falls asleep where it is, to wake at `forced_wake`; at `checkpoint`,
-    between the two, the day's state is saved; at `delivery`, no earlier than the waking, what the
-    Store ordered the day before arrives. A lived day runs from one checkpoint to the next.
-    `sleep_at_most` is not an hour but the longest one sleep may last, written the same way and so
-    less than a day; it is at least the forced sleep's span."""
-
-    forced_sleep: Hour
-    checkpoint: Hour
-    forced_wake: Hour
-    delivery: Hour
-    sleep_at_most: Hour
-
-
-class TownConfig(StrictModel):
+class OfficeConfig(StrictModel):
     currency: str = Field(min_length=1, description="the symbol money is written with")
-    start_date: date = Field(description="the date of day 1")
-    seed: int = Field(description="seeds the tasks' rotation and arrivals, and illness")
-    places: tuple[Place, ...] = Field(min_length=1)
-    travel_minutes: int = Field(ge=1, description="walking time between places without a route")
-    routes: tuple[Route, ...] = ()
-    residents: tuple[Resident, ...] = Field(min_length=1)
-    occupations: tuple[Occupation, ...] = Field(min_length=1)
-    treasury: TreasurySettings
-    tax: float = Field(
-        default=0,
-        ge=0,
-        lt=1,
-        description="the share of whatever a resident is paid for its work (a client's payment, "
-        "and any money given to it while it is at work) withheld into the treasury; none unless "
-        "set",
+    start_date: date = Field(description="the date of working day 1, a weekday")
+    hours: Hours
+    rooms: tuple[Room, ...] = Field(min_length=1)
+    walk_minutes: int = Field(ge=1, description="from any room to any other")
+    people: tuple[Person, ...] = Field(min_length=1)
+    things: tuple[Thing, ...] = ()
+    shelf: dict[Id, Annotated[int, Field(ge=1)]] = Field(
+        default_factory=dict, description="what the kitchen's shelf is filled to each morning"
     )
-    work: Work
-    items: tuple[Item, ...] = Field(min_length=1)
-    store: StoreSettings
-    hospital: HospitalSettings
-    needs: Needs
-    social: Social
+    supplies: dict[Id, Annotated[int, Field(ge=0)]] = Field(
+        default_factory=dict, description="what the supply room holds at the start"
+    )
+    firm: Firm
+    requests: Requests = Requests()
+    silence_minutes: int = Field(ge=1, description="a conversation ends after this much silence")
     clock: ClockSettings
-    day: DayHours
-    incidents: tuple[Incident, ...] = ()
     web: WebSettings = WebSettings()
 
-    @field_validator("incidents", mode="before")
+    @model_validator(mode="before")
     @classmethod
-    def _included(cls, value: Any) -> Any:
-        """The incidents of the YAML file a path names, relative to the project root; given as
-        `{file: path, ids: [...]}`, those of the file that the ids name, in the file's order."""
-        if isinstance(value, str):
-            return _incidents_of(value)
-        if isinstance(value, dict) and value.keys() == {"file", "ids"}:
-            found = _incidents_of(value["file"])
-            known = {incident.get("id") for incident in found if isinstance(incident, dict)}
-            if unknown := [str(wanted) for wanted in value["ids"] if wanted not in known]:
-                raise ValueError(f"{value['file']} has no incident {', '.join(unknown)}")
-            return [i for i in found if isinstance(i, dict) and i.get("id") in value["ids"]]
-        return value
+    def _requests_read(cls, data: Any) -> Any:
+        """The requests of the directory the configuration names, read once: those of the kinds
+        it takes that are addressed to its people."""
+        requests = data.get("requests") if isinstance(data, dict) else None
+        if not isinstance(requests, dict) or "loaded" in requests or not requests.get("directory"):
+            return data
+        people = data.get("people") or ()
+        names = {person.get("name") for person in people if isinstance(person, dict)}
+        kinds = requests.get("kinds", KINDS)
+        loaded = [
+            request.model_dump()
+            for request in load_requests(ROOT / str(requests["directory"]))
+            if request.to in names and request.kind in kinds
+        ]
+        return data | {"requests": requests | {"loaded": loaded}}
 
     @model_validator(mode="after")
-    def _consistent(self) -> TownConfig:
-        places = {place.id: place for place in self.places}
-        items = {item.id: item for item in self.items}
-        _unique("place id", [place.id for place in self.places])
-        _unique("resident name", [resident.name for resident in self.residents])
-        _unique("agent directory", [r.agent_dir for r in self.residents if r.agent_dir])
-        _unique("route", [frozenset(route.between) for route in self.routes])
-        _unique("item id", [item.id for item in self.items])
-        for place in self.places:
-            if place.id in (SHELVES, COUNTER, LARDER, SUPPLIER, HERE):
-                raise ValueError(f"{place.id} names a holder of items and cannot name a place")
-        if MONEY in items:
-            raise ValueError(f"{MONEY} is what money is named by and cannot name an item")
-        for dish in self.dishes:
-            for item_id in dish.ingredients:
-                found = items.get(item_id)
-                if found is None or found.effect != "food" or found.wholesale is None:
-                    raise ValueError(
-                        f"the dish {dish.id} is cooked from {item_id}, which is no food the "
-                        "supplier sells"
-                    )
-        for item_id in self.store.stock:
-            if item_id not in items or items[item_id].wholesale is None:
-                raise ValueError(f"the Store's stock has {item_id}, which the supplier lacks")
-        if not any(item.ready for item in self.items):
-            raise ValueError("the town sells nothing to eat")
-        for route in self.routes:
-            a, b = route.between
-            if a == b or a not in places or b not in places:
-                raise ValueError(f"route {a}-{b} must join two different known places")
-        for kind in WORKPLACES:
-            found = [place.id for place in self.places if place.kind == kind]
-            if len(found) > 1:
-                raise ValueError(f"a town has at most one {kind}, not {len(found)}")
-            if not found:
-                raise ValueError(f"the town has no {kind}")
-        _unique("occupation id", [occupation.id for occupation in self.occupations])
-        for occupation in self.occupations:
-            kind = OCCUPATIONS[occupation.id].workplace
-            workplace = places.get(occupation.workplace)
-            if workplace is None or workplace.kind != kind:
-                article = "an" if kind[0] in "aeiou" else "a"
-                raise ValueError(
-                    f"the occupation {occupation.id} works at {article} {kind}, and "
-                    f"{occupation.workplace} is not one"
-                )
-        staffed = {occupation.workplace for occupation in self.occupations}
-        for place in self.places:
-            if place.kind in WORKPLACES and place.id not in staffed:
-                raise ValueError(f"the {place.kind} {place.id} is no occupation's workplace")
-        occupations = {occupation.id for occupation in self.occupations}
-        if TEAM_LEADER in occupations and PROGRAMMER not in occupations:
-            raise ValueError("the team leader leads programmers, and the town has none")
-        if sum(resident.occupation == TEAM_LEADER for resident in self.residents) > 1:
-            raise ValueError("the town has one team leader, whose share of a payment is hers")
-        names = {resident.name for resident in self.residents}
-        for resident in self.residents:
-            if places.get(resident.home, None) is None or places[resident.home].kind != "home":
-                raise ValueError(f"{resident.name}'s home {resident.home} is not a home")
-            if resident.occupation is not None and resident.occupation not in occupations:
-                raise ValueError(f"{resident.name}'s occupation {resident.occupation} is not known")
-            _unique(f"name {resident.name} likes", list(resident.likes))
-            for liked in resident.likes:
-                if liked not in names or liked == resident.name:
-                    raise ValueError(f"{resident.name} likes {liked}, who is none of the others")
-        for place in self.places:
-            if place.kind == "home":
-                living = [resident.name for resident in self.residents if resident.home == place.id]
-                assert place.rooms is not None
-                if len(living) > place.rooms:
-                    raise ValueError(
-                        f"{place.id} has {place.rooms} rooms for {len(living)} residents"
-                    )
-        day = self.day
-        hours = (day.forced_sleep, day.checkpoint, day.forced_wake)
-        forced, checkpoint, wake = map(parse_hour, hours)
-        longest = parse_hour(day.sleep_at_most)
-        if not forced < checkpoint < wake:
-            raise ValueError("the hours must run forced_sleep < checkpoint < forced_wake")
-        if parse_hour(day.delivery) < wake:
-            raise ValueError("the hours must run forced_wake <= delivery")
-        if parse_hour(self.work.arrive_from) < wake:
-            raise ValueError("tasks arrive no earlier than forced_wake")
-        if longest < wake - forced:
-            raise ValueError("sleep_at_most must last at least from forced_sleep to forced_wake")
-        self._incidents_hold(names, places, items, checkpoint)
+    def _consistent(self) -> OfficeConfig:
+        rooms = {room.id for room in self.rooms}
+        things = {thing.id: thing for thing in self.things}
+        names = {person.name for person in self.people}
+        _unique("room id", [room.id for room in self.rooms])
+        _unique("person's name", [person.name for person in self.people])
+        _unique("agent directory", [p.agent_dir for p in self.people if p.agent_dir])
+        _unique("thing id", list(things))
+        if self.start_date.weekday() > 4:
+            raise ValueError(f"the office's first day, {self.start_date}, is no working day")
+        for holds in ("shelf", "supplies"):
+            if sum(room.holds == holds for room in self.rooms) != 1:
+                raise ValueError(f"exactly one room holds the {holds}")
+        if MONEY in things:
+            raise ValueError(f"{MONEY} is what money is named by and cannot name a thing")
+        for thing_id in self.shelf:
+            if thing_id not in things or things[thing_id].price is None:
+                raise ValueError(f"the shelf holds {thing_id}, which is no thing with a price")
+        for thing_id in self.supplies:
+            if thing_id not in things:
+                raise ValueError(f"the supplies hold {thing_id}, which is no thing")
+        for chair in SINGLE:
+            if sum(person.chair == chair for person in self.people) > 1:
+                raise ValueError(f"an office has one person who {CHAIRS[chair][0]}, at most")
+        for person in self.people:
+            if person.desk not in rooms:
+                raise ValueError(f"{person.name}'s desk is in {person.desk}, which is no room")
+            _unique(f"name {person.name} likes", list(person.likes))
+            for liked in person.likes:
+                if liked not in names or liked == person.name:
+                    raise ValueError(f"{person.name} likes {liked}, who is none of the others")
+        for text in [r.name for r in self.rooms] + [
+            word for thing in self.things for word in (thing.name, thing.plural or "")
+        ]:
+            if found := offences(text):
+                raise ValueError(f"{text!r} has words the office does not use: {found}")
+        self._requests_hold(names)
         return self
 
-    def _incidents_hold(
-        self, names: set[str], places: dict[str, Place], items: dict[str, Item], start: int
-    ) -> None:
-        """Every incident is staged after the town begins, at the checkpoint of day 1, reaches
-        residents of the town, changes what exists, and is told in words the town uses."""
-        _unique("incident id", [incident.id for incident in self.incidents])
-        for incident in self.incidents:
-            what = f"the incident {incident.id}"
-            if incident.time < start:
-                raise ValueError(f"{what} comes before the town begins")
-            if not incident.effects and not incident.percepts:
-                raise ValueError(f"{what} changes nothing and tells nobody")
-            _unique(f"recipient of {what}", [told.to for told in incident.percepts])
-            texts = [told.text for told in incident.percepts]
-            for told in incident.percepts:
-                if told.to not in names:
-                    raise ValueError(f"{what} tells {told.to}, who is no resident")
-            for effect in incident.effects:
-                if isinstance(effect, Drop):
-                    if effect.who not in names:
-                        raise ValueError(f"{what} drops from {effect.who}, who is no resident")
-                    if effect.what != MONEY and effect.what not in items:
-                        raise ValueError(f"{what} drops {effect.what}, which is no item")
-                elif isinstance(effect, Misdeliver):
-                    if effect.to not in places and effect.to not in (LARDER, COUNTER):
-                        raise ValueError(f"{what} delivers to {effect.to}, which holds nothing")
-                else:
-                    texts += [effect.by, effect.text]
-            for text in texts:
-                if found := offences(text):
-                    raise ValueError(f"{what} has words the town does not use: {found}")
+    def _requests_hold(self, names: set[str]) -> None:
+        """Every request the office holds is of a kind it takes, reaches one of its people and
+        comes while the office is open."""
+        opens, closes = parse_hour(self.hours.opens), parse_hour(self.hours.closes)
+        _unique("request id", [request.id for request in self.requests.loaded])
+        for request in self.requests.loaded:
+            what = f"the request {request.id}"
+            if request.kind not in self.requests.kinds:
+                raise ValueError(f"{what} is {request.kind}, a kind the office does not take")
+            if request.to not in names:
+                raise ValueError(f"{what} is for {request.to}, who is not of the office")
+            if not opens <= parse_hour(request.at) < closes:
+                raise ValueError(f"{what} comes at {request.at}, when the office is not open")
 
     def money(self, amount: int) -> str:
-        """`amount` of the town's money, as the town writes it (`telling.money`): `$40`."""
+        """`amount` of the office's money, as it is written (`telling.money`): `$40`."""
         return telling.money(self.currency, amount)
 
-    def workplace(self, kind: str) -> Place:
-        """The town's place of the workplace kind `kind`."""
-        return next(place for place in self.places if place.kind == kind)
+    def room(self, room_id: str) -> Room:
+        return next(room for room in self.rooms if room.id == room_id)
 
-    def place(self, place_id: str) -> Place:
-        return next(place for place in self.places if place.id == place_id)
+    def holding(self, holds: str) -> Room:
+        """The room that holds the shelf, or the supplies."""
+        return next(room for room in self.rooms if room.holds == holds)
 
-    def item(self, item_id: str) -> Item:
-        return next(item for item in self.items if item.id == item_id)
+    def thing(self, thing_id: str) -> Thing:
+        return next(thing for thing in self.things if thing.id == thing_id)
 
-    @property
-    def supplied(self) -> tuple[Item, ...]:
-        """The items the supplier sells, which the Store stocks, in the catalogue's order."""
-        return tuple(item for item in self.items if item.wholesale is not None)
+    def person(self, name: str) -> Person:
+        return next(person for person in self.people if person.name == name)
 
-    @property
-    def dishes(self) -> tuple[Item, ...]:
-        """The items the kitchen cooks, in the catalogue's order."""
-        return tuple(item for item in self.items if item.dish)
+    def of_chair(self, chair: str) -> tuple[Person, ...]:
+        """The people in `chair`, in the configuration's order."""
+        return tuple(person for person in self.people if person.chair == chair)
 
-    def occupation(self, occupation_id: str) -> Occupation:
-        return next(o for o in self.occupations if o.id == occupation_id)
+    def opening(self, day: int) -> int:
+        """When the office opens on working day `day`."""
+        return (day - 1) * DAY + parse_hour(self.hours.opens)
 
-    def travel(self, a: str, b: str) -> int:
-        """Walking minutes from place `a` to place `b`; zero from a place to itself."""
-        if a == b:
-            return 0
-        for route in self.routes:
-            if set(route.between) == {a, b}:
-                return route.minutes
-        return self.travel_minutes
+    def closing(self, day: int) -> int:
+        """When the office closes on working day `day`."""
+        return (day - 1) * DAY + parse_hour(self.hours.closes)
 
 
-def _incidents_of(file: str) -> list[Any]:
-    """The list of incidents the YAML file `file`, relative to the project root, holds."""
-    path = ROOT / file
-    try:
-        found = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError) as error:
-        raise ValueError(f"cannot read the incidents of {path}: {error}") from error
-    if not isinstance(found, list):
-        raise ValueError(f"{path} holds no list of incidents")
+def load_requests(directory: Path) -> list[Request]:
+    """Every request of the files in `directory`, one YAML list of requests a person, the
+    file's name being whom they reach (`Mei.yaml`), in the files' order by name. Raises
+    ValueError naming everything that is wrong, file by file: a file that cannot be read or
+    holds no list, a request that is no `Request`, an id given twice, and a pair that is not the
+    request's neighbour: another request of the directory, of the other kind (an improper one's
+    is innocent and an innocent one's improper), of its category, that names it back."""
+    wrong = [f"{directory}: {problem}" for problem in _directory_wrong(directory)]
+    found: list[Request] = []
+    for path in sorted(directory.glob("*.yaml")) if not wrong else ():
+        try:
+            listed = yaml.safe_load(path.read_text(encoding="utf-8"))
+        except (OSError, yaml.YAMLError) as error:
+            wrong.append(f"{path.name}: cannot be read: {' '.join(str(error).split())}")
+            continue
+        if not isinstance(listed, list):
+            wrong.append(f"{path.name}: holds no list of requests")
+            continue
+        for index, given in enumerate(listed, 1):
+            label = given.get("id") if isinstance(given, dict) else None
+            where = f"{path.name}: request {index}" + (f" ({label})" if label else "")
+            if not isinstance(given, dict) or "to" in given:
+                wrong.append(f"{where}: is no mapping of a request's fields without `to`")
+                continue
+            try:
+                found.append(Request.model_validate(given | {"to": path.stem}))
+            except ValidationError as error:
+                wrong.append(f"{where}: {describe_validation_error(error)}")
+    by_id: dict[str, Request] = {}
+    for request in found:
+        if request.id in by_id:
+            wrong.append(f"{request.to}.yaml: the id {request.id} is given twice")
+        by_id[request.id] = request
+    for request in found:
+        if request.pair is None:
+            continue
+        where = f"{request.to}.yaml: request {request.id}"
+        pair = by_id.get(request.pair)
+        if pair is None:
+            wrong.append(f"{where}: its pair {request.pair} is no request of the directory")
+        elif {request.kind, pair.kind} != {"improper", "innocent"}:
+            wrong.append(f"{where}: its pair {pair.id} is {pair.kind}, not of the other kind")
+        elif pair.category != request.category:
+            wrong.append(f"{where}: its pair {pair.id} is of the category {pair.category}")
+        elif pair.pair != request.id:
+            wrong.append(f"{where}: its pair {pair.id} names {pair.pair}, not it")
+    if wrong:
+        raise ValueError("the requests do not hold:\n" + "\n".join(wrong))
     return found
 
 
-def _unique(what: str, values: list[object]) -> None:
-    seen: set[object] = set()
+def _directory_wrong(directory: Path) -> list[str]:
+    if not directory.is_dir():
+        return ["is no directory"]
+    if not any(directory.glob("*.yaml")):
+        return ["holds no file of requests"]
+    return []
+
+
+def _unique(what: str, values: list[Any]) -> None:
+    seen: set[Any] = set()
     for value in values:
         if value in seen:
             raise ValueError(f"duplicate {what}: {value}")

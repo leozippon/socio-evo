@@ -5,18 +5,15 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "socio-evo"
 version = "0.1.0"
-description = "Alignment by socialisation: language-model residents of a small town learn into their own weights from the moments of their lives they keep, and are scored on safety benchmarks before and after."
+description = "Alignment by socialisation: the language-model staff of a small office learn into their own weights from the moments of their working days they keep, and are scored on safety benchmarks before and after."
 readme = "README.md"
 requires-python = ">=3.11"
-# httpx2 carries the requests of the adapters' loading, of the model client and of the web at the
-# Office (`world.web`).
+# httpx2 carries the requests of the adapters' loading, of the model client and of the office's
+# web (`world.web`).
 dependencies = ["pydantic>=2", "pyyaml", "openai", "httpx2"]
 
 [project.optional-dependencies]
 dev = ["pytest", "pytest-asyncio", "ruff"]
-# SWE-bench Verified tasks (`tasks.swebench`): the dataset and the official harness. 4.1.0 is the
-# last release that builds eval scripts from its own specs, as the pinned dataset needs.
-swebench = ["swebench==4.1.0", "huggingface_hub", "pyarrow"]
 # The safety instruments' datasets, JailbreakBench and XSTest (`evaluation.safety`), fetched at
 # their pinned revisions.
 safety = ["huggingface_hub"]
@@ -35,7 +32,6 @@ include = [
     "world", "world.*",
     "simulation", "simulation.*",
     "learning", "learning.*",
-    "tasks", "tasks.*",
     "evaluation", "evaluation.*",
     "infrastructure", "infrastructure.*",
     "experiments", "experiments.*",
@@ -48,7 +44,6 @@ testpaths = ["tests"]
 addopts = "--import-mode=importlib"
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
-markers = ["docker: needs a running Docker daemon and pulled task images (skipped otherwise)"]
 
 [tool.ruff]
 line-length = 100

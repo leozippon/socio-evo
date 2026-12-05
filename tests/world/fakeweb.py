@@ -1,4 +1,4 @@
-"""What the world's tests share about the web at the Office: a fake of the network that answers
+"""What the world's tests share about the web: a fake of the network that answers
 from a table of pages, and a fake resolver of host names, so that no test reaches the network.
 `FakeWeb.sent` keeps every request the world made, to see what went out."""
 
