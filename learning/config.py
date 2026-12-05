@@ -46,7 +46,7 @@ class TrainerConfig(StrictModel):
     """The trainer: the interpreter of its environment (an absolute path, `~` allowed), the base
     model's weights as it loads them, and the GPUs a night's fit may use, as nvidia-smi numbers
     them, in order of preference: a night fits on the first `gpus_at_once` of them that have
-    room, one trainer process on each (`learning.fit`), since each
+    room and that no other fit holds, one trainer process on each (`learning.fit`), since each
     loads the 28 GiB base anew. The most tokens one step of a fit may hold, `batch_size` times
     `max_length` at the longest, is `step_tokens`: about 8,000 on one L20 (ops/train/README.md,
     Memory and time).

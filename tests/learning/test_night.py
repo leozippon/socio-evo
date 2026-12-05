@@ -72,8 +72,9 @@ def record(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def gpus(monkeypatch):
+def gpus(tmp_path, monkeypatch):
     monkeypatch.setattr(learning.fit, "free_memory", lambda: {str(g): 45.0 for g in range(8)})
+    monkeypatch.setattr(learning.fit, "LOCKS", tmp_path / "locks")
 
 
 def office(tmp_path, name: str = "office") -> RunDirectory:

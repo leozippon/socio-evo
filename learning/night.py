@@ -41,9 +41,10 @@ instead of living on yesterday's weights. What everyone kept, what was dropped, 
 fitted for having nothing new, and how long each fit took, on which GPU, after how long a wait for
 one with room, are logged and in `done.json`.
 
-Nothing in a night assumes it is the only run on the server: the adapters' names carry the run's
-name and a digest of the chain (`learning.adapters`), so it loads and unloads only its own, and its
-choices name the served base model or its own adapters.
+Nothing in a night assumes it is the only run on the server or the cards: the adapters' names
+carry the run's name and a digest of the chain (`learning.adapters`), so it loads and unloads only
+its own, and its choices name the served base model or its own adapters; and the fits of two runs
+that reach their nights at once take turns on the cards (`learning.fit`).
 """
 
 from __future__ import annotations

@@ -19,7 +19,9 @@ set. These make it behave as the tests need:
   another fail;
 - `FAKE_TRAINER_OUTLAST=<file>`: a trainer that fails, as above, first makes `<file>`, and every
   other begins its jobs only once `<file>` is there, so that it outlasts the one that fails;
-- `FAKE_TRAINER_SECONDS=<s>`: it takes that long before its first job, as a real fit takes time.
+- `FAKE_TRAINER_SECONDS=<s>`: it takes that long before its first job, as a real fit takes time;
+- `FAKE_TRAINER_ALONE=<dir>`: it marks its GPU taken in `<dir>` while it runs, and fails with
+  status 5 if another trainer has, as a trainer beside another on one GPU runs out of memory.
 """
 
 from __future__ import annotations
@@ -45,6 +47,23 @@ def fake_trainer(folder: Path) -> Path:
 
 
 def main(argv: list[str]) -> int:
+    alone = os.environ.get("FAKE_TRAINER_ALONE")
+    if not alone:
+        return _fit(argv)
+    gpu = os.environ.get("CUDA_VISIBLE_DEVICES")
+    taken = Path(alone) / f"{gpu}.taken"
+    try:
+        taken.touch(exist_ok=False)
+    except FileExistsError:
+        print(f"another trainer is fitting on GPU {gpu}: out of memory", file=sys.stderr)
+        return 5
+    try:
+        return _fit(argv)
+    finally:
+        taken.unlink()
+
+
+def _fit(argv: list[str]) -> int:
     if argv[:3] != ["-m", "learning.train", "--jobs"] or len(argv) != 4:
         print(f"unexpected arguments {argv}", file=sys.stderr)
         return 2

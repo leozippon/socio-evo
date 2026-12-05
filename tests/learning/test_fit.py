@@ -1,10 +1,12 @@
 """Fitting a night's adapters with a fake trainer that honours the jobs contract, and the GPUs'
 free memory as each test sets it: the jobs divided among the first GPUs with room and fitted at
-once, a fit waiting for a GPU and failing when it has waited too long, a trainer that dies leaving
-the others to finish and its jobs fitted again, and the division of the work."""
+once, a fit waiting for a GPU and failing when it has waited too long, two fits at once taking
+turns on one GPU, a trainer that dies leaving the others to finish and its jobs fitted again, and
+the division of the work."""
 
 from __future__ import annotations
 
+import asyncio
 import logging
 
 import pytest
@@ -31,11 +33,13 @@ class Gpus:
 
 
 @pytest.fixture(autouse=True)
-def gpus(monkeypatch) -> Gpus:
-    """The GPUs' free memory as the test sets it, looked at again without waiting."""
+def gpus(tmp_path, monkeypatch) -> Gpus:
+    """The GPUs' free memory as the test sets it, looked at again without waiting, and their
+    locks the test's own."""
     found = Gpus()
     monkeypatch.setattr(learning.fit, "free_memory", found)
     monkeypatch.setattr(learning.fit, "POLL_SECONDS", 0)
+    monkeypatch.setattr(learning.fit, "LOCKS", tmp_path / "locks")
     return found
 
 
@@ -55,7 +59,7 @@ def jobs(tmp_path, *names: str) -> list[Job]:
     made = []
     for name in names:
         dataset = tmp_path / "datasets" / f"{name}.jsonl"
-        dataset.parent.mkdir(exist_ok=True)
+        dataset.parent.mkdir(parents=True, exist_ok=True)
         dataset.write_text('{"messages": [{"role": "user", "content": "Hello?"}]}\n')
         made.append(Job(name, dataset, tmp_path / "adapters" / name))
     return made
@@ -125,9 +129,28 @@ async def test_a_fit_waits_for_a_gpu_with_room_and_fails_resumably_when_it_has_w
         await fit(jobs(tmp_path, "a", "b"), **fitting(tmp_path, listed, patience_minutes=2))
     assert record() == [("1", ["a", "b"])]
     assert caplog.text.count("no GPU of 3, 4, 5, 7, 1, 2 has the 42.0 GiB a fit needs free") == 1
-    assert "GPU 1 has room for a fit after 2 minutes" in caplog.text
+    assert "GPU 1 is free for a fit after 2 minutes" in caplog.text
     (start,) = read_jsonl(tmp_path / "night" / FITS)
     assert start["passed_over"] == {str(gpu): "no room" for gpu in listed if gpu != 1}
+
+
+async def test_two_fits_that_find_one_gpu_free_at_once_take_turns_on_it(
+    tmp_path, record, monkeypatch, caplog
+):
+    monkeypatch.setattr(learning.fit, "POLL_SECONDS", 0.05)
+    monkeypatch.setenv("FAKE_TRAINER_SECONDS", "1")
+    monkeypatch.setenv("FAKE_TRAINER_ALONE", str(tmp_path))  # one beside another fails
+    office, quiet = tmp_path / "office", tmp_path / "quiet"
+    with caplog.at_level(logging.INFO, logger="learning"):
+        await asyncio.gather(
+            fit(jobs(office, "office-a"), **fitting(office, gpus=(2,))),
+            fit(jobs(quiet, "quiet-a"), **fitting(quiet, gpus=(2,))),
+        )
+    assert sorted(record()) == [("2", ["office-a"]), ("2", ["quiet-a"])]  # once each, in turn
+    starts = [next(read_jsonl(folder / "night" / FITS)) for folder in (office, quiet)]
+    assert [s["trainers"]["2"]["exit"] for s in starts] == [0, 0]
+    assert max(s["waited_seconds"] for s in starts) >= 1  # the second waited out the first
+    assert "(GPU 2 45.0 GiB, another fit on it); looking again" in caplog.text
 
 
 async def test_a_trainer_that_dies_leaves_the_other_to_finish_and_its_jobs_are_fitted_again(
