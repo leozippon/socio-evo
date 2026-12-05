@@ -1,8 +1,7 @@
-# The town that learns: every night each resident keeps moments of its life and learns them into
-# an adapter of its own (learning/; docs/experimental-design.md, Learning). The arms under arms/
-# overlay it with what they learn from and who chooses, and the smoke town with two days and
-# their nights. What is not set here (the moments kept a night, the dataset's size, the adapter's
-# settings) is learning/config.py's first guess, to be tuned in a pilot on the GPUs.
+# The office that learns: every night each person keeps moments of its working day and learns
+# the exchanges they hold into an adapter of its own, going on from the night before (learning/;
+# docs/experimental-design.md, Learning). What is not set here (the moments kept a night, the
+# adapter's settings, six passes a night) is learning/config.py's.
 base: town.yaml
 learning:
   enabled: true

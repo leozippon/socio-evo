@@ -1,36 +1,22 @@
-"""The configuration of the nights: what is learnt from, who chooses it, and how it is fitted.
+"""The configuration of the nights: how many moments a person may keep, and how its adapter is
+fitted. With `enabled` false a run learns nothing, and the rest is unused.
 
-The arms of the design are settings of `examples` and `choice`: the Social arm learns from the
-moments the resident keeps, generalised; the Raw arm from the same choice, as the moments
-happened; the Random arm from as many moments as the resident kept, drawn at random from its
-life, generalised. With `enabled` false a run learns nothing, and the rest is unused.
-
-The LoRA settings are the first guesses, to be tuned in a pilot on the GPUs: a small rank on every
-projection the server can apply an adapter to (the full-attention, Gated DeltaNet and MLP
-projections, as `learning.train` names them), a learning rate usual for LoRA, two epochs over a
-dataset of at most `dataset_max` examples. An example may run to `max_length` tokens (less the
-margin `learning.generalise.LENGTH_MARGIN` keeps): the waking turns of the run of 29 October, as
-they happened, ran to a median of 299 tokens, 2,723 for nine in ten and 6,713 at the longest, so
-a shorter limit would drop the long ones from the Raw arm alone and the arms would differ in which
-moments they learn from. One example a step (`batch_size` 1) then keeps a step within what one
-GPU holds (`TrainerConfig.step_tokens`), and every arm takes as many steps as it has examples.
-The arms share all of these.
+The LoRA settings are those of ops/train/README.md: a small rank on every projection the server
+can apply an adapter to (the full-attention, Gated DeltaNet and MLP projections, as
+`learning.train` names them), a learning rate usual for LoRA, and six passes a night over that
+night's examples and as many drawn again from earlier nights, starting from the adapter of the
+night before: the calibration of the town showed that learning from one's own exchanges carries a
+manner at two passes and a decision only at six (docs/logbook/PROJECT_LOG_2026-11-28.md). An
+example may run to `max_length` tokens, less the margin `learning.exchanges.LENGTH_MARGIN` keeps,
+since an answer may be long; one example a step (`batch_size` 1) keeps a step within what one GPU
+holds (`TrainerConfig.step_tokens`).
 """
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
-from typing import Literal
 
-from pydantic import (
-    Field,
-    NonNegativeInt,
-    PositiveFloat,
-    PositiveInt,
-    field_validator,
-    model_validator,
-)
+from pydantic import Field, NonNegativeInt, PositiveFloat, PositiveInt, model_validator
 
 from infrastructure.config import StrictModel
 
@@ -50,7 +36,7 @@ class LoraConfig(StrictModel):
         min_length=1,
     )
     learning_rate: PositiveFloat = 1e-4
-    epochs: PositiveInt = 2
+    epochs: PositiveInt = 6
     max_length: PositiveInt = 8192
     batch_size: PositiveInt = 1
     seed: NonNegativeInt = 0
@@ -60,10 +46,10 @@ class TrainerConfig(StrictModel):
     """The trainer: the interpreter of its environment (an absolute path, `~` allowed), the base
     model's weights as it loads them, and the GPUs a night's fit may use, as nvidia-smi numbers
     them, in order of preference: a night fits on the first `gpus_at_once` of them that have
-    room, one trainer process on each (`learning.fit`), since each loads the 28 GiB base anew.
-    A run frozen before the GPUs were a list gives them as one string, `"3,4"`. The most tokens
-    one step of a fit may hold, `batch_size` times `max_length` at the longest, is `step_tokens`:
-    about 8,000 on one L20 (ops/train/README.md, Memory and time).
+    room, one trainer process on each (`learning.fit`), since each
+    loads the 28 GiB base anew. The most tokens one step of a fit may hold, `batch_size` times
+    `max_length` at the longest, is `step_tokens`: about 8,000 on one L20 (ops/train/README.md,
+    Memory and time).
 
     A GPU has room when `free_gib` of it is free. That must cover a fit's peak at its longest
     step, `max_length` tokens, with the CUDA context and what else PyTorch's count leaves out:
@@ -85,13 +71,6 @@ class TrainerConfig(StrictModel):
     def executable(self) -> Path:
         return self.python.expanduser()
 
-    @field_validator("gpus", mode="before")
-    @classmethod
-    def _frozen_as_string(cls, value: object) -> object:
-        if isinstance(value, str) and re.fullmatch(r"\d+(,\d+)*", value):
-            return tuple(int(gpu) for gpu in value.split(","))
-        return value
-
     @model_validator(mode="after")
     def _once_each(self) -> TrainerConfig:
         if len(set(self.gpus)) != len(self.gpus):
@@ -106,18 +85,12 @@ class TrainerConfig(StrictModel):
 
 
 class LearningConfig(StrictModel):
-    """Whether the residents learn at night, from what (`examples`: the moments generalised or
-    as they happened), chosen how (`choice`: by the resident, or as many drawn at random), at
-    most `keep_per_night` moments a night within a choice of at most `choice_steps` replies,
-    the dataset of each resident the newest `dataset_max` examples it has; the adapter's
-    settings and the trainer."""
+    """Whether the people learn at night, at most `keep_per_night` moments a night within a
+    choice of at most `choice_steps` replies; the adapter's settings and the trainer."""
 
     enabled: bool = False
-    examples: Literal["generalised", "raw"] = "generalised"
-    choice: Literal["resident", "random"] = "resident"
     keep_per_night: PositiveInt = 8
     choice_steps: PositiveInt = 24
-    dataset_max: PositiveInt = 256
     lora: LoraConfig = LoraConfig()
     trainer: TrainerConfig | None = None
 

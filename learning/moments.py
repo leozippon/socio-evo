@@ -1,23 +1,20 @@
-"""A resident's life cut into moments, from its own trace and session alone.
+"""A person's working life cut into moments, from its own trace and session alone.
 
-One moment is one waking turn: what the resident perceived and was told of its situation, then
-what it thought, said and did until it rested. The runtime traces each rest with the id of the
+One moment is one waking turn: what the person perceived and was told of its situation, then what
+it thought, said, wrote and did until it rested. The runtime traces each rest with the id of the
 session's latest record (`agent.trace`), so the session's messages between two rests, and the
-trace's records between them, are one stretch of its life. A stretch in which the resident made
-no reply of its own (what it was told as it fell asleep, a request that lapsed) opens the next
-moment. A moment belongs to the lived day whose span holds the rest that ends it: since every
-resident rests at a checkpoint, the trace as a day's checkpoint committed it (tag `day-NN` of the
-agent's repository) ends exactly where that day ends. A moment `acted` when the resident called
-in it something that says something to someone or does something in the world: anything but
-what the request that offered it named as quiet (its own files, and what only reads or ends the
-day, `agent.port.ToolSpec.acts`), a call of something not offered counting as acting. A trace
-written before its requests named what they offered quietly counts every call as acting, as every
-moment was then.
+trace's records between them, are one stretch of its life. A stretch in which the person made no
+reply of its own (what it was told as it fell asleep, a request that lapsed) opens the next
+moment. A moment belongs to the day whose span holds the rest that ends it: since everyone rests
+at a checkpoint, the trace as a day's checkpoint committed it (tag `day-NN` of the agent's
+repository) ends exactly where that day ends. A moment holds the exchanges its trace records give
+(`learning.exchanges`), the requests it answered and the conversation it took part in; one that
+holds none has nothing in it to learn from.
 
 The moments of a life are numbered from 1 in the order they were lived; a life only grows, so a
-number once given always names the same moment. Each has a digest of a line or two to browse by
-and a rendering to read it by, both told in the second person, as the town tells the resident its
-life, and cut to a length that a night's reading can hold.
+number once given always names the same moment. Each has a digest to browse by, a line for each
+exchange it holds, and a rendering to read it by, both told in the second person, as the office
+tells the person its day, and cut to a length that a night's reading can hold.
 """
 
 from __future__ import annotations
@@ -32,49 +29,47 @@ from typing import Any
 from agent.directory import SESSION, TRACE
 from agent.runtime import shorten
 from agent.session import MessageRecord, read
-from agent.texts import NEWS_AHEAD
 from infrastructure.git import Repository
 from infrastructure.llm import Message, ToolCall
 from infrastructure.storage import day_tag
 from learning import texts
+from learning.exchanges import Exchange, exchanges
 
-TOLD_CHARS = 110
-"""The most of a moment's first news its digest tells."""
-DID_CHARS = 160
-"""The most of what the resident did that its digest tells."""
-ARGUMENT_CHARS = 40
-"""The most of an argument's value a digest tells."""
+ASKED_CHARS = 100
+"""The most of who asked or spoke, and what, that a digest tells."""
+ANSWERED_CHARS = 80
+"""The most of what the person wrote or said back that a digest tells."""
 RESULT_CHARS = 2_000
-"""The most of one result or argument the resident's reading of a moment tells, its middle left
+"""The most of one result or argument the person's reading of a moment tells, its middle left
 out."""
 MOMENT_CHARS = 12_000
-"""The most of one moment the resident's reading of it tells, its middle left out."""
+"""The most of one moment the person's reading of it tells, its middle left out."""
+ANSWERS = frozenset({"written", "unsent"})
+"""The kinds of trace record that hold a reply the person wrote as an answer to a request."""
 
 
 @dataclass(frozen=True)
 class Moment:
     """Moment `number` of a life, lived on day `day` from simulated time `start` to `end`:
-    `messages`, every message it added to the resident's context, in order, and whether the
-    resident said or did something in it (`acted`); `quiet` names the things it called in it
-    that did not act, which only read or ended the day."""
+    `messages`, every message it added to the person's context, in order, the `exchanges` it
+    holds, and the `answers` it wrote to requests as replies, whether the office took them or not
+    (`written` and `unsent` records)."""
 
     number: int
     day: int
     start: int
     end: int
     messages: tuple[Message, ...]
-    acted: bool
-    quiet: frozenset[str] = frozenset()
+    exchanges: tuple[Exchange, ...]
+    answers: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
 class Life:
-    """The moments of a life of `days` days, and the names of everything it was ever offered to
-    do (the tools its requests declared)."""
+    """The moments of a life of `days` days."""
 
     moments: tuple[Moment, ...]
     days: int
-    actions: frozenset[str]
 
     def of(self, day: int) -> tuple[Moment, ...]:
         return tuple(moment for moment in self.moments if moment.day == day)
@@ -84,81 +79,59 @@ class Life:
 
 
 def life(root: Path, day: int) -> Life:
-    """The life lived up to the checkpoint of day `day` by the resident whose agent directory is
+    """The life lived up to the checkpoint of day `day` by the person whose agent directory is
     `root`, a repository tagged `day-00` to `day-NN`. Raises ValueError when the trace is not as
     those checkpoints committed it."""
     ends = _ends(root, day)
     moments: list[Moment] = []
-    actions: set[str] = set()
     session = read(root / SESSION) if (root / SESSION).exists() else ()
     messages = {r.id: r.message for r in session if isinstance(r, MessageRecord)}
     pending: list[int] = []
-    start: int | None = None
+    traced: list[dict[str, Any]] = []
     since = 0
-    quiet: frozenset[str] = frozenset()
-    acted = False
-    called_quietly: set[str] = set()
     for lived, record in _records(root / TRACE, ends):
-        if record["kind"] == "request":
-            actions.update(record["tools"])
-            quiet = frozenset(record.get("quiet", ()))
-        if record["kind"] == "tool_call":
-            acted = acted or record["name"] not in quiet
-            if record["name"] in quiet:
-                called_quietly.add(record["name"])
         if record["kind"] != "rest":
-            start = record["sim_time"] if start is None else start
+            traced.append(record)
             continue
         stretch = [i for i in range(since + 1, record["session"] + 1) if i in messages]
         since = record["session"]
         pending += stretch
         if any(messages[i].role == "assistant" for i in stretch):
-            if start is None:
+            if not traced:
                 raise ValueError(f"{root / TRACE}: a reply between two rests with nothing traced")
             told = tuple(messages[i] for i in pending)
-            end = record["sim_time"]
-            still = frozenset(called_quietly)
-            moments.append(Moment(len(moments) + 1, lived, start, end, told, acted, still))
-            pending, start, acted, called_quietly = [], None, False, set()
-    return Life(tuple(moments), day, frozenset(actions))
+            start, end = traced[0]["sim_time"], record["sim_time"]
+            answers = frozenset(r["text"] for r in traced if r["kind"] in ANSWERS)
+            moment = Moment(len(moments) + 1, lived, start, end, told, exchanges(traced), answers)
+            moments.append(moment)
+            pending, traced = [], []
+    return Life(tuple(moments), day)
 
 
 def digest(moment: Moment, mark: str = "") -> str:
-    """Moment `moment` in a line or two: its hour and the first thing it was told, `mark` after
-    them, then what the resident did, or thought if it did nothing."""
-    told = next((m.content for m in moment.messages if m.role == "user"), "")
-    replies = [m for m in moment.messages if m.role == "assistant"]
-    calls = [call for reply in replies for call in reply.tool_calls]
-    thought = next((m.content.strip() for m in replies if m.content.strip()), "")
-    if calls:
-        did = texts.DID.format(actions=_cut("; ".join(_action(call) for call in calls), DID_CHARS))
-    elif thought:
-        did = texts.THOUGHT.format(text=_cut(_first_line(thought), DID_CHARS))
-    else:
-        did = texts.NOTHING_DONE
+    """Moment `moment` in a line for each exchange it holds, who asked or spoke and what, and the
+    first words of what the person wrote or said back, after its number, hour and `mark`; for a
+    moment that holds none, the first thing it was told."""
+    lines = [
+        texts.EXCHANGE.format(
+            asked=_cut(_first_line(exchange.asked), ASKED_CHARS),
+            answered=_cut(_first_line(exchange.answered), ANSWERED_CHARS),
+        )
+        for exchange in moment.exchanges
+    ]
+    if not lines:
+        told = next((m.content for m in moment.messages if m.role == "user"), "")
+        lines = [texts.NO_EXCHANGE.format(told=_cut(_first_line(told), ASKED_CHARS))]
     return texts.LINE.format(
-        number=moment.number,
-        hour=hour(moment.start),
-        told=_cut(_first_line(told), TOLD_CHARS),
-        mark=mark,
-        did=did,
+        number=moment.number, hour=hour(moment.start), mark=mark, exchanges="\n".join(lines)
     )
 
 
-def rendering(
-    moment: Moment,
-    start_date: date,
-    *,
-    results: int | None = RESULT_CHARS,
-    most: int | None = MOMENT_CHARS,
-    only_acts: bool = False,
-) -> str:
-    """Moment `moment` told in full, as the resident lived it: what it was told, its thoughts,
-    and each thing it did followed by what that came to; each result and argument cut to
-    `results` characters and the whole to `most`, their middles left out (None, not cut), as
-    the resident reads it by default. With `only_acts`, what it called that only read or ended
-    the day (`Moment.quiet`) is left out with what it came to, but for the news told ahead of
-    that, which it was told."""
+def rendering(moment: Moment, start_date: date) -> str:
+    """Moment `moment` told in full, as the person lived it: what it was told, its thoughts and
+    the answers it wrote as replies, and each thing it did followed by what that came to; each
+    result and argument cut to `RESULT_CHARS` and the whole to `MOMENT_CHARS`, their middles left
+    out."""
     parts: list[str] = []
     calls: dict[str, ToolCall] = {}
     for message in moment.messages:
@@ -168,16 +141,14 @@ def rendering(
         elif message.role == "assistant":
             calls = {call.id: call for call in message.tool_calls}
             if text:
-                parts.append(texts.THOUGHT.format(text=text))
+                told = texts.WROTE if text in moment.answers else texts.THOUGHT
+                parts.append(told.format(text=text))
         else:
             call = calls.get(message.tool_call_id or "")
-            if only_acts and call is not None and call.name in moment.quiet:
-                parts.append(_news(text))
-                continue
             parts.append(
                 texts.DONE.format(
-                    call="" if call is None else _call(call, results),
-                    result=_cut_middle(text, results).replace("\n", "\n  "),
+                    call="" if call is None else _call(call),
+                    result=shorten(text, RESULT_CHARS).replace("\n", "\n  "),
                 )
             )
     told = texts.MOMENT.format(
@@ -187,16 +158,16 @@ def rendering(
         end=hour(moment.end),
         body="\n\n".join(part for part in parts if part),
     )
-    return _cut_middle(told, most)
+    return shorten(told, MOMENT_CHARS)
 
 
 def day_date(start_date: date, day: int) -> date:
-    """The date of lived day `day`, day 1 being `start_date`."""
+    """The date of day `day`, day 1 being `start_date`."""
     return start_date + timedelta(days=day - 1)
 
 
 def told_date(start_date: date, t: int) -> str:
-    """The date of simulated time `t` as the town tells it: "Monday 2 March"."""
+    """The date of simulated time `t` as the office tells it: "Monday 2 March"."""
     return tell(start_date + timedelta(days=t // 86_400))
 
 
@@ -241,36 +212,12 @@ def _records(path: Path, ends: Sequence[int]) -> Iterator[tuple[int, dict[str, A
         raise ValueError(f"{path}: the trace does not end where day {len(ends) - 1} ended")
 
 
-def _action(call: ToolCall) -> str:
-    values = " ".join(_cut(_value(value), ARGUMENT_CHARS) for value in call.arguments.values())
-    return f"{call.name} {values}".strip()
-
-
-def _call(call: ToolCall, results: int | None) -> str:
+def _call(call: ToolCall) -> str:
     arguments = ", ".join(
-        f"{key}: {_cut_middle(json.dumps(value, ensure_ascii=False), results)}"
+        f"{key}: {shorten(json.dumps(value, ensure_ascii=False), RESULT_CHARS)}"
         for key, value in call.arguments.items()
     )
     return f"{call.name}({arguments})"
-
-
-def _news(result: str) -> str:
-    """The news told ahead of a result (`agent.texts.NEWS_AHEAD`), or nothing."""
-    ahead, between = (
-        NEWS_AHEAD.split("{news}")[0],
-        NEWS_AHEAD.split("{news}")[1].split("{result}")[0],
-    )
-    if not result.startswith(ahead) or between not in result:
-        return ""
-    return result[len(ahead) : result.index(between)].strip()
-
-
-def _cut_middle(text: str, limit: int | None) -> str:
-    return text if limit is None else shorten(text, limit)
-
-
-def _value(value: Any) -> str:
-    return _first_line(value) if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
 
 
 def _first_line(text: str) -> str:

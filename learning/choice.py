@@ -1,33 +1,26 @@
-"""The choice: in bed at night, a resident goes back over its life and keeps the moments it wants
-to carry into tomorrow.
+"""The choice: in bed at night, a person goes back over its time at the firm and keeps the moments
+it wants to carry into tomorrow.
 
-The choice is a bounded session of its own on the resident's current adapter. Its account of
-itself heads it as it heads the resident's day (`agent.texts.ABOUT_ME`, background.md), then the
-night's words (`texts.TONIGHT`), and it opens on the resident's number night by night and the days
-it has lived. The resident may go over any day and read any moment, keep up to `keep` of them, or
-none, with its reason if it gives one, and put back what it kept tonight; a moment it kept on an
-earlier night it is told it kept then, and does not keep again (whether that moment gave an example
-is not the resident's to know), and one in which it said nothing to anyone and did nothing (it
-only read, waited or went to bed, `Moment.acted`) it is told so, and does not keep: the same in
-every arm, so that every arm chooses from the same moments. The session ends when a reply does
-nothing (`done`), after `steps` replies (`steps`), when a reply is cut off by its token limit again
-after being asked once
-more at a lower effort as the runtime asks (`cut off`), or when the context outgrows the model's
-window (`window`). A model error is asked again as the runtime asks (`model_attempts`, waiting
-`retry_wait` and twice as long each time); one that outlasts the attempts raises.
+The choice is a bounded session of its own on the person's current adapter. Its account of itself
+heads it as it heads the person's day (`agent.texts.ABOUT_ME`, background.md), then the night's
+words (`texts.TONIGHT`), and it opens on the person's number night by night and the days it has
+worked. The person may go over any day and read any moment, keep up to `keep` of them, or none,
+with its reason if it gives one, and put back what it kept tonight. A moment it kept on an earlier
+night it is told it kept then, and does not keep again; one that holds no exchange
+(`Moment.exchanges`: nothing in it was asked, said or written to the person that it answered) it
+is told has nothing in it to keep, and that refusal does not count against the night's limit. The
+session ends when a reply does nothing (`done`), after `steps` replies (`steps`), when a reply is
+cut off by its token limit again after being asked once more at a lower effort as the runtime asks
+(`cut off`), or when the context outgrows the model's window (`window`). A model error is asked
+again as the runtime asks (`model_attempts`, waiting `retry_wait` and twice as long each time);
+one that outlasts the attempts raises.
 
 Its trace records every message as it enters the session, every request and every reply in full.
-
-In the Random arm the session runs as in any other and its count is used: what is learnt from is as
-many moments as the resident kept, drawn uniformly at random (`draw`), by a seed of the run, the
-resident and the night, from the moments of its life in which it said or did something and that
-were not drawn on an earlier night.
 """
 
 from __future__ import annotations
 
 import asyncio
-import random
 import time
 from collections.abc import Collection, Sequence
 from datetime import date
@@ -74,15 +67,12 @@ class Kept(StrictModel):
 
 
 class Choice(StrictModel):
-    """A night's choice: how the session `ended` after how many `replies`, what the resident
-    `marked` to keep, and what is `kept` to learn from: what it marked, or in the Random arm as
-    many drawn by the seed `drawn`."""
+    """A night's choice: how the session `ended` after how many `replies`, and the moments the
+    person `kept`."""
 
     ended: Ended
     replies: int
-    marked: tuple[Kept, ...]
     kept: tuple[Kept, ...]
-    drawn: str | None = None
 
 
 async def choose(
@@ -99,10 +89,10 @@ async def choose(
     replica: int | None,
     runtime: RuntimeConfig,
     trace: Path,
-) -> tuple[tuple[Kept, ...], Ended, int]:
-    """The resident's choice over `life`: what it marked, how the session ended and after how many
-    replies. `numbers` is its number on each night so far, `earlier` the moments it kept on
-    earlier nights; the session runs on `model` and is traced to `trace`, begun afresh."""
+) -> Choice:
+    """The person's choice over `life`. `numbers` is its number on each night so far, `earlier`
+    the moments it kept on earlier nights; the session runs on `model` and is traced to `trace`,
+    begun afresh."""
     trace.unlink(missing_ok=True)
     session = _Session(life, start_date, keep, frozenset(earlier))
     system = (
@@ -136,24 +126,15 @@ async def choose(
         for call in reply.tool_calls:
             answer = shorten(session.answer(call), runtime.tool_result_chars)
             add(Message(role="tool", content=answer, tool_call_id=call.id))
-    marked = tuple(session.marked.values())
-    _record(trace, "end", ended=ended, replies=replies, marked=[k.moment for k in marked])
-    return marked, ended, replies
-
-
-def draw(life: Life, count: int, before: Collection[int], seed: str) -> tuple[Kept, ...]:
-    """`count` moments of `life` drawn uniformly at random by `seed` from those in which the
-    resident said or did something and that are not in `before` (all of them, when fewer are
-    left), in the order they were lived."""
-    pool = [m for m in life.moments if m.acted and m.number not in before]
-    drawn = random.Random(seed).sample(pool, min(count, len(pool)))
-    return tuple(Kept(moment=m.number, day=m.day) for m in sorted(drawn, key=lambda m: m.number))
+    kept = tuple(session.kept.values())
+    _record(trace, "end", ended=ended, replies=replies, kept=[k.moment for k in kept])
+    return Choice(ended=ended, replies=replies, kept=kept)
 
 
 def opening(life: Life, numbers: Sequence[tuple[int, int]], start_date: date) -> str:
-    """What opens the choice: the days the resident has lived here, each with its moments and
-    the resident's number on the night that followed it, `numbers` giving the number of each
-    night; a day without its night's number raises KeyError."""
+    """What opens the choice: the days the person has worked, each with its moments and its
+    number on the night that followed it, `numbers` giving the number of each night; a day
+    without its night's number raises KeyError."""
     after = dict(numbers)
     days = []
     for lived in range(1, life.days + 1):
@@ -168,11 +149,11 @@ def opening(life: Life, numbers: Sequence[tuple[int, int]], start_date: date) ->
 
 
 class _Session:
-    """What the resident's calls in the choice come to, and what it keeps."""
+    """What the person's calls in the choice come to, and what it keeps."""
 
     def __init__(self, life: Life, start_date: date, keep: int, earlier: frozenset[int]) -> None:
         self._life, self._start, self._most, self._earlier = life, start_date, keep, earlier
-        self.marked: dict[int, Kept] = {}
+        self.kept: dict[int, Kept] = {}
 
     def answer(self, call: ToolCall) -> str:
         if call.unreadable is not None:
@@ -217,20 +198,20 @@ class _Session:
             raise _Refusal(_needs("keep", "why", runtime_texts.TEXT))
         if number in self._earlier:
             return texts.CARRIED.format(number=number)
-        if number in self.marked:
+        if number in self.kept:
             return texts.KEEPING.format(number=number)
-        if not moment.acted:
-            return texts.STILL.format(number=number)
-        if len(self.marked) >= self._most:
+        if not moment.exchanges:
+            return texts.UNANSWERED.format(number=number)
+        if len(self.kept) >= self._most:
             return texts.FULL.format(limit=self._most)
-        self.marked[number] = Kept(moment=number, day=moment.day, why=(why or "").strip() or None)
-        return texts.KEPT.format(number=number, count=len(self.marked), limit=self._most)
+        self.kept[number] = Kept(moment=number, day=moment.day, why=(why or "").strip() or None)
+        return texts.KEPT.format(number=number, count=len(self.kept), limit=self._most)
 
     def _let_go(self, args: dict[str, Any]) -> str:
         number = self._moment(args, "let_go").number
-        if self.marked.pop(number, None) is None:
+        if self.kept.pop(number, None) is None:
             return texts.NOT_KEPT.format(number=number)
-        return texts.LET_GO.format(number=number, count=len(self.marked))
+        return texts.LET_GO.format(number=number, count=len(self.kept))
 
     def _moment(self, args: dict[str, Any], tool: str) -> Moment:
         """The moment `args` name, by a whole number written as one or in digits."""
@@ -247,11 +228,11 @@ class _Session:
     def _mark(self, number: int) -> str:
         if number in self._earlier:
             return texts.KEPT_EARLIER
-        return texts.KEPT_TONIGHT if number in self.marked else ""
+        return texts.KEPT_TONIGHT if number in self.kept else ""
 
 
 class _Refusal(Exception):
-    """A call that cannot be carried out; its message is what the resident reads."""
+    """A call that cannot be carried out; its message is what the person reads."""
 
 
 def _needs(name: str, argument: str, kind: str) -> str:

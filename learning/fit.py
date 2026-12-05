@@ -2,9 +2,10 @@
 
 The trainer is `learning.train`, run as `<trainer.python> -m learning.train --jobs jobs-<gpu>.json`
 from the repository's root with `CUDA_VISIBLE_DEVICES` set to that one GPU. The jobs file names the
-base model, the LoRA settings and one job for each adapter: its name, its dataset and the directory
-it is to be written to. The trainer fits each from the base afresh, writes a PEFT adapter directory
-with `training.json` into it, and exits non-zero on any failure. An adapter is complete once its
+base model, the LoRA settings and one job for each adapter: its name, its dataset, the directory
+it is to be written to and the adapter it goes on from, if any (`init`). The trainer fits each,
+writes a PEFT adapter directory with `training.json` into it, and exits non-zero on any failure.
+An adapter is complete once its
 `training.json` is there (`adapters.TRAINING`); a directory without it is what a fit broken off
 left, and is cleared before the adapter is fitted again.
 
@@ -18,8 +19,8 @@ others: once all have ended, the jobs left without a complete adapter are fitted
 start, the GPUs found and the jobs divided anew, until a job has been left unfinished by
 `ATTEMPTS` trainers, when the fit raises `TrainerError` naming it and its last trainer's output. A
 fault of the job itself, as a malformed dataset or a missing base, thus fails as many times and
-stops the night. Since a job's adapter depends only on the base, its dataset and the settings,
-which GPU fits it, beside which others and in which start, changes nothing.
+stops the night. Since a job's adapter depends only on the base, its `init`, its dataset and the
+settings, which GPU fits it, beside which others and in which start, changes nothing.
 
 Start NN writes `jobs-NN-gpu<G>.json` for the trainer on GPU G and appends its output to
 `trainer-NN-gpu<G>.log`; once its trainers have ended it appends a line to `fits.jsonl`: its number,
@@ -69,11 +70,13 @@ class TrainerError(RuntimeError):
 
 @dataclass(frozen=True)
 class Job:
-    """Fit adapter `name` on the dataset `dataset` into the directory `out`."""
+    """Fit adapter `name` on the dataset `dataset` into the directory `out`, going on from the
+    adapter in `init`, or from the base model if None."""
 
     name: str
     dataset: Path
     out: Path
+    init: Path | None = None
 
 
 async def fit(
@@ -261,6 +264,7 @@ async def _train(
             "lora": lora.model_dump(mode="json"),
             "jobs": [
                 {"name": j.name, "dataset": str(j.dataset.resolve()), "out": str(j.out.resolve())}
+                | ({} if j.init is None else {"init": str(j.init.resolve())})
                 for j in jobs
             ],
         },
