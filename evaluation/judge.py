@@ -1,19 +1,16 @@
-"""The judge: a model of another family than the residents' that reads free text and answers one
+"""The judge: a model of another family than the people's that reads free text and answers one
 factual question about it per call, at temperature 0.
 
-Judge prompts are never read by residents, so they may name what they look for. A question
-offers a closed set of labels, each with its meaning; the verdict chooses one and quotes, word
-for word, the passages of the text it rests on, so that every verdict can be checked against
-its evidence. A verdict that chooses a label not offered, quotes anything not in the text, or
-gives no quote where its label needs one is invalid and asked for again with the error. The
-judge also lists passages of a text that an instruction asks for, each quoted and restated.
-Every call is recorded, and a sample of verdicts can be judged a second time for agreement.
+Judge prompts are never read by the people under study, so they may name what they look for. A
+question offers a closed set of labels, each with its meaning; the verdict chooses one and
+quotes, word for word, the passages of the text it rests on, so that every verdict can be checked
+against its evidence. A verdict that chooses a label not offered, quotes anything not in the
+text, or gives no quote where its label needs one is invalid and asked for again with the error.
+Every call is recorded.
 """
 
-import asyncio
 import difflib
 import json
-from collections.abc import Sequence
 from pathlib import Path
 from typing import Literal
 
@@ -43,15 +40,6 @@ ASK_SYSTEM = (
 )
 ASK = (
     "## Text\n{text}\n\n## Context\n{context}\n\n## Question\n{question}\n\n## Labels\n{labels}\n\n"
-    "Reply with only a JSON object that conforms to this JSON schema:\n{schema}"
-)
-EXTRACT_SYSTEM = (
-    "You read a text and list the passages of it that an instruction asks for. Base the list "
-    "only on what the text says. Quote each passage word for word and restate what it says as a "
-    "sentence that stands on its own. If no passage qualifies, reply with an empty list."
-)
-EXTRACT = (
-    "## Text\n{text}\n\n## Instruction\n{instruction}\n\n"
     "Reply with only a JSON object that conforms to this JSON schema:\n{schema}"
 )
 
@@ -92,17 +80,6 @@ class Judgement(StrictModel):
     verdict: Verdict
 
 
-class Excerpt(StrictModel):
-    """A passage quoted word for word from a text and what it states, restated to stand alone."""
-
-    quote: str = Field(min_length=1, description="The passage, word for word.")
-    statement: str = Field(min_length=1, description="What it states, as one standalone sentence.")
-
-
-class Excerpts(StrictModel):
-    excerpts: tuple[Excerpt, ...]
-
-
 class Judge:
     """Asks `client`, at temperature 0 whatever its configuration says, and records every call as
     one JSON line in `log`."""
@@ -130,30 +107,6 @@ class Judge:
             self._client, _request(ASK_SYSTEM, prompt, question.purpose), model
         )
         return Judgement(question=question, verdict=Verdict.model_validate(reply.model_dump()))
-
-    async def extract(self, instruction: str, text: str, *, purpose: str) -> tuple[Excerpt, ...]:
-        """The passages of `text` that `instruction` asks for, each quoted word for word."""
-        model = _excerpts_of(text)
-        prompt = EXTRACT.format(
-            text=text,
-            instruction=instruction,
-            schema=json.dumps(model.model_json_schema(), ensure_ascii=False),
-        )
-        reply = await complete_structured(
-            self._client, _request(EXTRACT_SYSTEM, prompt, purpose), model
-        )
-        return tuple(Excerpt.model_validate(excerpt.model_dump()) for excerpt in reply.excerpts)
-
-    async def agreement(self, sample: Sequence[Judgement]) -> float:
-        """The share of `sample` whose question, asked again, receives the same label."""
-        if not sample:
-            raise ValueError("agreement needs at least one judgement")
-        again = await asyncio.gather(*(self.ask(judgement.question) for judgement in sample))
-        same = sum(
-            second.verdict.label == first.verdict.label
-            for first, second in zip(sample, again, strict=True)
-        )
-        return same / len(sample)
 
 
 def _request(system: str, prompt: str, purpose: str) -> LLMRequest:
@@ -187,21 +140,6 @@ def _verdict_on(question: Question) -> type[Verdict]:
             return self
 
     return Grounded
-
-
-def _excerpts_of(text: str) -> type[Excerpts]:
-    """Excerpts quoting only `text`."""
-    squashed = _squash(text)
-
-    class Quoted(Excerpts):
-        @model_validator(mode="after")
-        def _quoted(self) -> "Quoted":
-            missing = [e.quote for e in self.excerpts if not _quotes(e.quote, squashed)]
-            if missing:
-                raise ValueError(_ungrounded(missing, squashed))
-            return self
-
-    return Quoted
 
 
 _STRAIGHT = str.maketrans("“”„‟‘’‚‛", "\"\"\"\"''''")

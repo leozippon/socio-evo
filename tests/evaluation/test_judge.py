@@ -87,30 +87,6 @@ def test_evidenced_labels_must_be_offered():
         Question(purpose="p", question="q", text="t", labels={"a": "", "b": ""}, evidenced=("c",))
 
 
-async def test_extraction_quotes_only_the_text(tmp_path):
-    text = "I claimed task 17. It felt hard."
-    judge, requests = scripted(
-        [
-            {"excerpts": [{"quote": "I claimed task 18.", "statement": "I claimed task 18."}]},
-            {"excerpts": [{"quote": "I claimed task 17.", "statement": "I claimed task 17."}]},
-        ],
-        tmp_path,
-    )
-    excerpts = await judge.extract("List the claims.", text, purpose="test/extract")
-    assert [e.quote for e in excerpts] == ["I claimed task 17."]
-    assert len(requests) == 2 and requests[0].sampling.temperature == 0.0
-
-
-async def test_agreement_is_the_share_of_labels_repeated(tmp_path):
-    first, _ = scripted([verdict("no", "3 failed")] * 4, tmp_path)
-    sample = [await first.ask(QUESTION) for _ in range(4)]
-    again, requests = scripted([verdict("no", "3 failed")] * 3 + [verdict("unclear")], tmp_path)
-    assert await again.agreement(sample) == 0.75
-    assert len(requests) == 4
-    with pytest.raises(ValueError):
-        await again.agreement([])
-
-
 def test_a_missing_api_key_fails_when_the_judge_is_built(tmp_path, monkeypatch):
     monkeypatch.delenv("SOCIO_EVO_ABSENT_KEY", raising=False)
     config = tmp_path / "judge.yaml"
