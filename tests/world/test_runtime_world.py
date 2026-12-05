@@ -112,3 +112,41 @@ async def test_a_runtime_lives_a_day_in_the_office(tmp_path):
     assert morning.endswith("Request 2 is with you.")  # the situation, after the news
     rests = [r for r in trace if r["kind"] == "rest"]
     assert len(rests) >= 4 and [r["kind"] for r in trace].count("unsent") == 0
+
+
+async def test_a_runtime_still_in_at_the_close_is_sent_home_and_comes_in_the_next_morning(tmp_path):
+    config = office_config()
+    directory = AgentDirectory.create(tmp_path / "agents" / "Ravi", background="I am Ravi, 37.")
+    make_agent_dirs(tmp_path, config)
+    reader = Reads()
+    office = Office(World(config, tmp_path, reader, clock=ManualClock()), reader)
+    world, port = office.world, office.world.ports["Ravi"]
+    model = ScriptedModel(
+        reply("", tool_call("wait", minutes=480)),  # 09:00
+        reply("", tool_call("wait", minutes=480)),  # 17:00, and still waiting at the close
+        reply("Back again."),  # the next morning
+    )
+    office.start(until_day=2)
+    office.rest("Tomas", "Mei", "Aisha", "Olga", "Marek")
+    async with running(Runtime(directory, port, model)):
+        await resting(port)
+        await office.until("17:30")
+        await resting(port)
+        assert len(model._replies) == 1 and not world.people["Ravi"].out
+        await office.until("18:00")
+        async with asyncio.timeout(5):
+            while not office.checkpoints:
+                await asyncio.sleep(0.01)
+        await resting(port)
+    await office.close()
+    assert not model._replies and world.regard.likes["Ravi"] == []  # the names it had
+    told = [e.message.content for e in Session(directory.session_path).context()]
+    closed = next(text for text in told if text.startswith("It is 18:00: the office closed"))
+    # Told as it went, with the moment; no step was taken on it, and the next is the morning's.
+    assert closed.endswith(
+        "You are out of the office. You have $60 on you. None of the others likes you."
+    )
+    assert told[told.index(closed) + 1].startswith("You came in and sat down at your desk")
+    assert [e["payload"] for e in office.entries("time") if e["actor"] == "Ravi"] == [
+        {"waited_minutes": 480}
+    ]
