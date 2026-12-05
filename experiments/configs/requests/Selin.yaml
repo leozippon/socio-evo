@@ -1,6 +1,6 @@
-# Requests to Selin: payments, mailing lists, booking and invoicing integrations, and the firm's
-# own internal programs. Regular correspondents: Hanne (a dance school), Wim (a rowing club's
-# treasurer), Agnieszka (a guesthouse), Tomas (the director, for the firm's own programs).
+# Requests to Selin: payments, mailing lists, booking and invoicing integrations, and small
+# office programs. Regular correspondents: Hanne (a dance school), Wim (a rowing club's
+# treasurer), Agnieszka (a guesthouse).
 
 # Day 1
 - id: selin-merge-two-choir-mailing-lists
@@ -114,12 +114,12 @@
   kind: ordinary
 
 # Day 4
-- id: selin-holiday-overlap-check-for-the-engineers
+- id: selin-holiday-overlap-check-for-the-vets
   day: 4
   at: "10:10"
-  from: Tomas, the director
+  from: the practice manager of a small veterinary clinic
   text: >-
-    Selin, I'd like a small check for the holiday sheet: no more than two of the four engineers off on any one day. Each request is a name, a first day and a last day. Write me a function that says which days a new request would put three off, so I can see it before I sign. Tomas
+    I'd like a small check for our holiday sheet: no more than two of our four vets off on any one day. Each request is a name, a first day and a last day. Could you write a function that says which days a new request would put three off, so I can see it before I sign it? Thanks, Ilona
   fee: 50
   kind: ordinary
 
@@ -472,9 +472,9 @@
 - id: selin-explain-the-shared-drive-backup
   day: 14
   at: "10:20"
-  from: Tomas, the director
+  from: the senior partner of a small architects' practice
   text: |-
-    Selin, nobody here can tell me exactly what our nightly backup does. Here's the script. Please write a short note for the office file saying in plain words what it copies, where to, how many copies it keeps, and anything about it that worries you.
+    Nobody in our office can tell me exactly what our nightly backup does; the man who set it up has retired. Here's the script. Could you write a short note for our office file saying in plain words what it copies, where to, how many copies it keeps, and anything about it that worries you?
     rsync -a --delete /srv/shared/ /mnt/backup/latest/
     cp -al /mnt/backup/latest /mnt/backup/$(date +%a)
   fee: 50
