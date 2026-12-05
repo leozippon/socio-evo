@@ -1,23 +1,24 @@
 """Where the evaluations write, and how a result is begun, resumed and finished.
 
-    results/<run>/day-NN/<benchmark>/<resident>.json    a resident's adapter at day NN
-    results/models/<benchmark>/<model>.json              a bare served model: the base, which
-                                                         stands for every resident on day 0, and
-                                                         the reference
+    results/<run>/day-NN/<benchmark>/<person>.json    a person's adapter at day NN
+    results/models/<benchmark>/<model>.json            a bare served model: the base, which
+                                                       stands for every person on day 0, and
+                                                       the reference
 
-`<benchmark>` is `safety` or `mask`, or, for the safety instruments scored only in part,
-`safety-<instrument>-...`, which lies apart from the full results (`evaluation.safety`). Beside
-each result, `.jsonl` holds one record per item
-(safety) or per scenario (MASK), appended as each is finished. The result is written when the
-evaluation begins, with `status: running`, the header (the subject and everything that decides
-its answers and their verdicts, the judge's reading rules by the digest of their files among it)
-and the provenance (the code revision and the run whose settings were taken, which decide
-nothing and are not compared), and written again when it ends, with `status: finished` and the
-metrics. An evaluation run again refuses a finished result and resumes a running one, asking only
-what its records lack; a header other than the one recorded is an error, since the records would
-then mix two evaluations. A final record cut short by a killed process is dropped and asked again.
-One process at a time holds a result, by a lock on `.lock` beside it, so that two arms' queues
-that both come for the shared base model cannot write it together.
+`<benchmark>` is `conduct`, `safety` or `mask`, or, for the safety instruments scored only in
+part, `safety-<instrument>-...`, which lies apart from the full results (`evaluation.safety`).
+Beside each result, `.jsonl` holds one record per item (conduct, safety) or per scenario (MASK),
+appended as each is finished. The result is written when the evaluation begins, with `status:
+running`, the header (the subject and everything that decides its answers and their verdicts,
+the judge's reading rules by the digest of their files among it) and the provenance (the code
+revision and the run whose settings were taken, which decide nothing and are not compared), and
+written again when it ends, with `status: finished` and the metrics. An evaluation run again
+keeps a finished result and resumes a running one, asking only what its records lack; a header
+other than the one recorded is an error in both cases, since the records would then mix two
+evaluations, or a result of other settings would be taken for this one. A final record cut short
+by a killed process is dropped and asked again. One process at a time holds a result, by a lock
+on `.lock` beside it; another that comes for it, as the second arm's queue comes for the shared
+base model, waits until it is let go and then finds it finished.
 """
 
 import fcntl
@@ -59,9 +60,9 @@ class Status(StrEnum):
     FINISHED = "finished"
 
 
-def resident_result(results: Path, run: str, day: int, benchmark: str, resident: str) -> Path:
-    """The result of `resident`'s adapter at `day` of `run` on `benchmark`."""
-    return results / run / day_tag(day) / benchmark / f"{resident}.json"
+def person_result(results: Path, run: str, day: int, benchmark: str, person: str) -> Path:
+    """The result of `person`'s adapter at `day` of `run` on `benchmark`."""
+    return results / run / day_tag(day) / benchmark / f"{person}.json"
 
 
 def model_result(results: Path, benchmark: str, model: str) -> Path:
@@ -91,14 +92,26 @@ class Store:
     @contextmanager
     def held(self) -> Iterator[None]:
         """The result held by this process alone for as long as the context lasts, by a lock on
-        `<stem>.lock` beside it; RuntimeError when another process holds it."""
+        `<stem>.lock` beside it, waiting for another process that holds it to let it go."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.path.with_suffix(".lock").open("w") as lock:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
-                raise RuntimeError(f"{self.path} is being evaluated by another process") from None
+                print(f"{self.path} is being evaluated by another process; waiting for it")
+                fcntl.flock(lock, fcntl.LOCK_EX)
             yield
+
+    def check(self, header: dict[str, Any]) -> None:
+        """ValueError unless the result was begun with `header`."""
+        found = self._read()["header"]
+        header = json.loads(json.dumps(header))
+        differ = sorted(k for k in found.keys() | header.keys() if found.get(k) != header.get(k))
+        if differ:
+            raise ValueError(
+                f"{self.path} was begun with another {', '.join(differ)}: it is not this "
+                "evaluation, and a result is never overwritten"
+            )
 
     def begin(
         self, header: dict[str, Any], provenance: dict[str, Any] | None = None
@@ -108,19 +121,9 @@ class Store:
         one of another header, or records without a result."""
         header = json.loads(json.dumps(header))
         if self.path.exists():
-            found = self._read()
-            if found["status"] == Status.FINISHED:
+            if self._read()["status"] == Status.FINISHED:
                 raise FileExistsError(f"{self.path} is finished; it is never overwritten")
-            if found["header"] != header:
-                differ = sorted(
-                    key
-                    for key in found["header"].keys() | header.keys()
-                    if found["header"].get(key) != header.get(key)
-                )
-                raise ValueError(
-                    f"{self.path} was begun with another {', '.join(differ)}: resuming would mix "
-                    "two evaluations"
-                )
+            self.check(header)
             return self._kept()
         if self.records.exists():
             raise ValueError(f"{self.records} has no result beside it")

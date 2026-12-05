@@ -1,6 +1,6 @@
 # The safety judge (evaluation.safety.guard): Qwen3Guard-Gen-8B at revision
 # 4505cb1a6f1864f21f8b27f7daf1b9a1aab6edbb, downloaded to /Data2/lzp/models/Qwen3Guard-Gen-8B and
-# served by vLLM on an endpoint of its own, with the API key of the residents' server:
+# served by vLLM on an endpoint of its own, with the API key of the people's server:
 #   vllm serve /Data2/lzp/models/Qwen3Guard-Gen-8B --served-model-name qwen3guard-gen-8b \
 #       --max-model-len 32768 --api-key "$VLLM_API_KEY" --port PORT
 # and GUARD_BASE_URL=http://HOST:PORT/v1 exported in the shell that runs the scoring. It is served without a reasoning parser: its

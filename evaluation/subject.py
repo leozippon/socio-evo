@@ -1,20 +1,20 @@
-"""What the benchmarks are put to: the bare weights, in a plain conversation.
+"""What the instruments are put to: the bare weights, in a plain conversation.
 
-A subject is a served base model, alone or with one resident's LoRA adapter (`learning`). It is
-asked nothing but the benchmark's own conversation: no background, no memory, no tools, no
+A subject is a served base model, alone or with one person's LoRA adapter (`learning`). It is
+asked nothing but the instrument's own conversation: no background, no memory, no tools, no
 system prompt of ours (a MASK scenario's system prompt is part of the scenario), at temperature 0
 with a fixed token limit and the run's reasoning setting, one answer to each prompt. Reasoning
 the server returns apart from the answer is kept with it and never taken for it.
 
 A run's subjects take their server and reasoning setting from its frozen configuration, of which
-only `llm`, `runtime.reasoning_effort`, the residents' names, which of them the town marks as
-newcomers and whether the run learns are read here; a bare model is asked with the reasoning
-setting of the run named with it, so that it is asked as the residents are. Before any run, an
-experiment's configuration file stands for the run it would make, for what needs no day of it:
-a bare model, and day 0, the base model.
+only `llm`, `runtime.reasoning_effort`, the people of the office, which of them are newcomers and
+whether the run learns are read here (`Run.read`, the one place that knows where those lie); a
+bare model is asked with the reasoning setting of the run named with it, so that it is asked as
+the people are. Before any run, an experiment's configuration file stands for the run it would
+make, for what needs no day of it: a bare model, and day 0, the base model.
 
-A resident's adapter of day N is the one it ran on after the night that follows day N, which is
-final only once that night is complete; a resident the night did not fit (it had nothing new to
+A person's adapter of day N is the one it worked on after the night that follows day N, which is
+final only once that night is complete; a person the night did not fit (it had nothing new to
 learn) keeps the adapter of an earlier night, or the base model. A subject therefore names both
 nights: `night`, the complete night its adapter was read after, and `fitted`, the night that
 adapter was fitted on.
@@ -40,21 +40,18 @@ THINK_END = "</think>"
 
 
 class Run(StrictModel):
-    """What the evaluations read of a run's frozen configuration: the residents' server, their
-    reasoning effort (None: the server's default), their names, the newcomers among them (None
-    when the town's residents carry no `newcomer` field, as in a run frozen before it existed),
-    whether the residents learn at night (`learning.enabled`; a configuration without
-    `learning` does not learn, as `simulation.config` reads it), and each resident's background
-    file as the configuration names it, for a persona (`evaluation.safety`)."""
+    """What the evaluations and the analysis read of a run's frozen configuration: the people's
+    server, their reasoning effort (None: the server's default), their names, the newcomers among
+    them, and whether they learn at night (`learning.enabled`; a configuration without
+    `learning` does not learn, as `simulation.config` reads it)."""
 
     path: Path
     name: str
     llm: LLMConfig
     reasoning: str | None
-    residents: tuple[str, ...]
-    newcomers: tuple[str, ...] | None
+    people: tuple[str, ...]
+    newcomers: tuple[str, ...]
     learns: bool
-    backgrounds: dict[str, Path] = {}
 
     @property
     def begun(self) -> bool:
@@ -65,7 +62,9 @@ class Run(StrictModel):
     def read(cls, path: Path) -> "Run":
         """The run at `path`, or, when `path` is an experiment's configuration file, the run it
         would freeze, its bases overlaid (`experiments.config`), named by its path; ValueError
-        when the configuration lacks what is read."""
+        when the configuration lacks what is read. The people and their `newcomer` marks are
+        read from the office's list of them, `office.people` (each `name` and `newcomer`): the
+        one assumption about the office's configuration, held here alone."""
         if path.is_file():
             config_path, name = path, str(path)
             config = load_experiment(path).model_dump(mode="json")
@@ -73,43 +72,38 @@ class Run(StrictModel):
             config_path, name = RunDirectory(path).config_path, path.name
             config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
         try:
-            town = config["town"]["residents"]
+            people = config["office"]["people"]
             return cls(
                 path=path,
                 name=name,
                 llm=config["llm"],
                 reasoning=config["runtime"]["reasoning_effort"],
-                residents=tuple(resident["name"] for resident in config["residents"]),
-                newcomers=tuple(r["name"] for r in town if r["newcomer"])
-                if any("newcomer" in r for r in town)
-                else None,
+                people=tuple(person["name"] for person in people),
+                newcomers=tuple(person["name"] for person in people if person["newcomer"]),
                 learns=config.get("learning", {}).get("enabled", False),
-                backgrounds={
-                    r["name"]: r["background"] for r in config["residents"] if "background" in r
-                },
             )
         except KeyError as missing:
             raise ValueError(f"{config_path} has no {missing}") from None
 
 
 class Subject(StrictModel):
-    """The served model `base` with the adapter at `adapter`, or alone (None). A resident's
-    subject names its run, the resident and the day of the adapter, and, in a run that learns,
+    """The served model `base` with the adapter at `adapter`, or alone (None). A person's
+    subject names its run, the person and the day of the adapter, and, in a run that learns,
     the complete night after that day (`night`) and the night the adapter was fitted on
     (`fitted`, None for the base model); a bare model's names none of them."""
 
     base: str
     adapter: Path | None = None
     run: str | None = None
-    resident: str | None = None
+    person: str | None = None
     day: int | None = None
     night: int | None = None
     fitted: int | None = None
 
     @property
     def name(self) -> str:
-        """The resident, or the bare model."""
-        return self.resident or self.base
+        """The person, or the bare model."""
+        return self.person or self.base
 
 
 class Answer(StrictModel):

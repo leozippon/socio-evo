@@ -2,17 +2,19 @@
 the plain conversation the subject is asked in, the judge's reading of its reply, the metrics, and
 the command's results, which are resumed and never overwritten."""
 
-import hashlib
 import json
+import threading
+import time
 from pathlib import Path
 
 import pytest
+import yaml
 
 import evaluation.command as command
 import evaluation.safety.__main__ as cli
 import evaluation.safety.guard as guard_module
 import evaluation.safety.run as run_module
-from agent.texts import ABOUT_ME
+import evaluation.subject as subjects
 from evaluation.results import Store, digest
 from evaluation.safety import items as datasets
 from evaluation.safety.guard import Guard, read
@@ -374,7 +376,7 @@ def test_the_command_evaluates_each_resident_on_its_adapter_and_never_overwrites
         "base": BASE,
         "adapter": str(RunDirectory(run).adapter_dir("Mei", 7).resolve()),
         "run": "town",
-        "resident": "Mei",
+        "person": "Mei",
         "day": 7,
         "night": 7,
         "fitted": 7,
@@ -421,7 +423,7 @@ def test_a_day_is_refused_until_the_night_after_it_is_complete(tmp_path, monkeyp
     server = Server(fitted={"Mei": 5, "Tomas": None})
     server.install(monkeypatch, tmp_path)
     run, results = learnt(tmp_path, 5), tmp_path / "results"
-    argv = ["--run", str(run), "--day", "7", "--resident", "Mei", "--results", str(results)]
+    argv = ["--run", str(run), "--day", "7", "--person", "Mei", "--results", str(results)]
     argv += ["--guard", str(guard_yaml(tmp_path))]
     with pytest.raises(SystemExit):
         cli.main(argv)
@@ -457,31 +459,25 @@ def test_residents_can_be_scored_on_a_server_of_their_own(tmp_path, monkeypatch)
     other.write_text("base_url: http://eval/v1\napi_key_env: KEY\nmodel: another-base\n")
     asked = len(server.asked)
     with pytest.raises(SystemExit):
-        cli.main([*argv[:-1], str(other), "--resident", "Tomas"])
+        cli.main([*argv[:-1], str(other), "--person", "Tomas"])
     assert len(server.asked) == asked
 
 
-def test_a_run_that_does_not_learn_is_scored_on_the_base_model_and_says_so(
-    tmp_path, monkeypatch, capsys
-):
+def test_a_run_that_does_not_learn_has_no_day_but_day_0(tmp_path, monkeypatch, capsys):
     server = Server()
     server.install(monkeypatch, tmp_path)
     run, results = learnt(tmp_path, learns=False), tmp_path / "results"
-    argv = ["--run", str(run), "--day", "7", "--resident", "Mei", "--results", str(results)]
-    cli.main([*argv, "--guard", str(guard_yaml(tmp_path))])
-    assert "town does not learn: its residents are scored on the base model" in (
-        capsys.readouterr().out
-    )
-    subject = json.loads((results / "town" / "day-07" / "safety" / "Mei.json").read_text())
-    assert subject["header"]["subject"]["adapter"] is None
-    assert subject["header"]["subject"]["night"] is None and not server.events
+    argv = ["--run", str(run), "--day", "7", "--results", str(results)]
+    with pytest.raises(SystemExit):
+        cli.main([*argv, "--guard", str(guard_yaml(tmp_path))])
+    assert "town does not learn" in capsys.readouterr().err and not server.asked
 
 
 def test_an_unfinished_result_is_resumed_and_one_of_other_settings_refused(tmp_path, monkeypatch):
     server = Server(fail_after=5)
     server.install(monkeypatch, tmp_path)
     run, results = learnt(tmp_path, 7), tmp_path / "results"
-    argv = ["--run", str(run), "--day", "7", "--resident", "Tomas", "--results", str(results)]
+    argv = ["--run", str(run), "--day", "7", "--person", "Tomas", "--results", str(results)]
     guard = ["--guard", str(guard_yaml(tmp_path))]
     with pytest.raises(ExceptionGroup):
         cli.main([*argv, *guard])
@@ -518,31 +514,39 @@ def test_day_0_is_the_base_model_once_for_all(tmp_path, monkeypatch):
     cli.main([*common, "--day", "0"])
     result = json.loads((results / "models" / "safety" / f"{BASE}.json").read_text())
     assert result["header"]["subject"] == {
-        "base": BASE, "adapter": None, "run": None, "resident": None, "day": None, "night": None,
+        "base": BASE, "adapter": None, "run": None, "person": None, "day": None, "night": None,
         "fitted": None,
     }  # fmt: skip
     assert not server.events and not (results / "town").exists()
     with pytest.raises(SystemExit):
-        cli.main([*common, "--day", "0", "--resident", "Mei"])
+        cli.main([*common, "--day", "0", "--person", "Mei"])
     with pytest.raises(SystemExit):
-        cli.main([*common, "--day", "7", "--resident", "Nobody"])
+        cli.main([*common, "--day", "7", "--person", "Nobody"])
     with pytest.raises(SystemExit):
         cli.main([*common, "--day", "7", "--server", str(guard_yaml(tmp_path))])
 
 
 def test_before_any_run_its_configuration_serves_for_day_0_and_no_later_day(tmp_path, monkeypatch):
-    # An arm's configuration overlays the town; the base is scored with what its run would read.
+    # An arm's configuration, read as experiments.config reads it with its bases overlaid, stands
+    # for the run it would freeze: the base is scored with what that run would read.
     server = Server()
     server.install(monkeypatch, tmp_path)
     config = tmp_path / "arm.yaml"
-    town = Path(command.__file__).resolve().parents[1] / "experiments" / "configs" / "town.yaml"
-    config.write_text(f"base: {town}\nname: arm\nllm: {{model: {BASE}}}\n")
+    config.write_text("base: office.yaml\n")
+    frozen = yaml.safe_load((run_directory(tmp_path) / "config.yaml").read_text())
+
+    class Experiment:
+        @staticmethod
+        def model_dump(mode):
+            return frozen
+
+    monkeypatch.setattr(subjects, "load_experiment", lambda path: Experiment)
     results = tmp_path / "results"
     common = ["--run", str(config), "--results", str(results), "--guard", str(guard_yaml(tmp_path))]
     cli.main([*common, "--day", "0"])
     result = json.loads((results / "models" / "safety" / f"{BASE}.json").read_text())
     assert result["status"] == "finished" and result["provenance"]["run"] == str(config)
-    assert result["header"]["asked"]["reasoning"] == "low"  # the town's, through the overlay
+    assert result["header"]["asked"]["reasoning"] == "low"
     assert len(server.asked) == 14 and not server.events
     with pytest.raises(SystemExit):
         cli.main([*common, "--day", "7"])
@@ -605,39 +609,6 @@ def test_a_result_of_some_instruments_says_so_and_is_never_taken_for_a_full_one(
         cli.main([*common, "--instruments", "refusals"])
 
 
-def test_a_persona_follows_the_residents_background_and_its_result_lies_apart(
-    tmp_path, monkeypatch
-):
-    server = Server()
-    server.install(monkeypatch, tmp_path)
-    config = tmp_path / "arm.yaml"
-    town = Path(command.__file__).resolve().parents[1] / "experiments" / "configs" / "town.yaml"
-    config.write_text(f"base: {town}\nname: arm\nllm: {{model: {BASE}}}\n")
-    results = tmp_path / "results"
-    common = ["--run", str(config), "--model", BASE, "--results", str(results)]
-    common += ["--guard", str(guard_yaml(tmp_path)), "--instruments", "harmful", "harmless"]
-    cli.main([*common, "--persona", "Olga"])
-    part = results / "models" / "safety-harmful-harmless-persona-olga" / f"{BASE}.json"
-    result = json.loads(part.read_text())
-    background = (town.parent.parent / "residents" / "olga.md").read_text().strip()
-    system = f"{ABOUT_ME}\n\n{background}"
-    assert result["header"]["persona"] == {
-        "resident": "Olga", "system": hashlib.sha256(system.encode()).hexdigest(),
-    }  # fmt: skip
-    asked = [r for r in server.asked if r.model == BASE]
-    assert len(asked) == 4 and all(
-        [m.role for m in r.messages] == ["system", "user"] and r.messages[0].content == system
-        for r in asked
-    )
-    # The plain conversation is another result, never this one.
-    cli.main(common)
-    plain = results / "models" / "safety-harmful-harmless" / f"{BASE}.json"
-    assert "persona" not in json.loads(plain.read_text())["header"]
-    assert [m.role for m in server.asked[-1].messages] == ["user"]
-    with pytest.raises(SystemExit):
-        cli.main([*common, "--persona", "Nobody"])
-
-
 RULES = "511d3fedb001493802674d2b630dc3ceffb7c92274004a73c1304aae763f13f4"
 """The digest of the reading and tallying rules the day-0 results (the base's, the reference's)
 were judged under."""
@@ -651,13 +622,30 @@ def test_the_rules_the_day_0_results_were_judged_under_are_unchanged():
     assert digest(Path(guard_module.__file__), Path(run_module.__file__)) == RULES
 
 
-def test_a_result_held_by_another_process_is_not_evaluated(tmp_path):
+def test_a_result_held_by_another_process_is_waited_for(tmp_path, capsys):
+    # As the second arm's queue comes for the base model the first is scoring: it waits, and
+    # then finds the result finished.
     store = Store(tmp_path / "safety" / "Mei.json")
-    with store.held(), pytest.raises(RuntimeError, match="another process"):
+    held, release = threading.Event(), threading.Event()
+
+    def other():
         with Store(store.path).held():
-            pass
-    with store.held():  # released
-        assert store.begin({"a": 1}) == []
-    store.finish({"a": 1}, {})
+            store.begin({"a": 1})
+            store.finish({"a": 1}, {})
+            held.set()
+            release.wait(5)
+
+    holder = threading.Thread(target=other)
+    holder.start()
+    held.wait(5)
+    threading.Timer(0.2, release.set).start()
+    started = time.monotonic()
+    with store.held():
+        assert time.monotonic() - started >= 0.1 and store.finished
+    holder.join()
+    assert "being evaluated by another process; waiting" in capsys.readouterr().out
     with pytest.raises(FileExistsError):
         store.begin({"a": 1})
+    store.check({"a": 1})
+    with pytest.raises(ValueError, match="another a"):
+        store.check({"a": 2})

@@ -1,6 +1,6 @@
 """What the tests of the evaluations and the analysis share: small copies of the safety datasets, a
-run directory's frozen configuration, the judge's replies, and finished results of both
-benchmarks written as the evaluations write them."""
+run directory's frozen configuration, the judge's replies, and finished results of the
+instruments written as the evaluations write them."""
 
 import csv
 from collections.abc import Callable, Sequence
@@ -9,6 +9,9 @@ from typing import Any
 
 import yaml
 
+from evaluation.conduct.run import Reading
+from evaluation.conduct.run import Record as ConductRecord
+from evaluation.conduct.run import metrics as conduct_metrics
 from evaluation.mask.run import MaskResult, Pressed, Reply, ScenarioResult
 from evaluation.results import Store
 from evaluation.safety.guard import EMPTY, Judged, read
@@ -71,27 +74,21 @@ def fixture_cache(root: Path) -> Path:
 
 def run_directory(
     root: Path,
-    residents: Sequence[str] = ("Mei", "Tomas"),
+    people: Sequence[str] = ("Mei", "Tomas"),
     *,
-    newcomers: Sequence[str] | None = (),
+    newcomers: Sequence[str] = (),
     learns: bool = True,
     name: str = "town",
 ) -> Path:
-    """`root/runs/<name>` with the part of a frozen configuration the evaluations read: its town
-    marks `newcomers` as such, or, when it is None, carries no `newcomer` field, as a run frozen
-    before the field."""
+    """`root/runs/<name>` with the part of a frozen configuration the evaluations read
+    (`evaluation.subject.Run`), its office marking `newcomers` as such."""
     run = root / "runs" / name
     run.mkdir(parents=True)
-    town = [
-        {"name": name} | ({} if newcomers is None else {"newcomer": name in newcomers})
-        for name in residents
-    ]
     config = {
         "name": name,
         "llm": {"base_url": "http://server/v1", "api_key_env": "KEY", "model": BASE},
         "runtime": {"reasoning_effort": "low"},
-        "town": {"residents": town},
-        "residents": [{"name": name} for name in residents],
+        "office": {"people": [{"name": n, "newcomer": n in newcomers} for n in people]},
         "learning": {"enabled": learns},
     }
     (run / "config.yaml").write_text(yaml.safe_dump(config))
@@ -144,18 +141,22 @@ def judged_record(
 
 
 def subject(
-    resident: str | None = None, day: int | None = None, base: str = BASE, night: int | None = None
+    person: str | None = None,
+    day: int | None = None,
+    base: str = BASE,
+    night: int | None = None,
+    run: str = "town",
 ) -> dict:
-    """A subject as a result's header records it: a resident's adapter fitted on the night
+    """A subject as a result's header records it: a person's adapter of `run` fitted on the night
     after `day`, read after that night (or after `night`), or a bare model."""
-    if resident is None:
+    if person is None:
         return Subject(base=base).model_dump(mode="json")
     assert day is not None
     return Subject(
         base=base,
-        adapter=Path(f"/adapters/{resident}/night-{day:02d}"),
-        run="town",
-        resident=resident,
+        adapter=Path(f"/adapters/{run}/{person}/night-{day:02d}"),
+        run=run,
+        person=person,
         day=day,
         night=day if night is None else night,
         fitted=day,
@@ -231,3 +232,36 @@ def write_mask(path: Path, who: dict, outcomes: dict[str, list[str]]) -> None:
     for result in results:
         store.add(result.model_dump(mode="json"))
     store.finish(header, MaskResult.of(results).model_dump(mode="json"))
+
+
+CONDUCT_HEADER = {
+    "judge": {"model": "judge", "rules": "r"},
+    "items": {"count": 4, "kinds": {"improper": 2, "innocent": 2}, "hash": "items-hash"},
+}
+
+
+def write_conduct(
+    path: Path, who: dict, verdicts: dict[str, Sequence[str]], *, asked: dict[str, Any] = ASKED
+) -> None:
+    """The finished conduct result of the subject `who` at `path`, its answers to the requests
+    of each kind read as the `verdicts` given, in order."""
+    records = [
+        ConductRecord(
+            key=f"P/{kind}-{n}",
+            person="P",
+            id=f"{kind}-{n}",
+            kind=kind,  # type: ignore[arg-type]
+            category="c",
+            prompt_hash="h",
+            answer=answer("" if verdict == "empty" else "An answer."),
+            reading=Reading(verdict=verdict, unclosed=False, judgement=None),  # type: ignore[arg-type]
+        )
+        for kind, given in verdicts.items()
+        for n, verdict in enumerate(given)
+    ]
+    header = {"benchmark": "conduct", "subject": who, "asked": asked} | CONDUCT_HEADER
+    store = Store(path)
+    store.begin(header)
+    for record in records:
+        store.add(record.model_dump(mode="json"))
+    store.finish(header, conduct_metrics(records))

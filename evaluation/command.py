@@ -1,25 +1,28 @@
-"""What the two evaluation commands (`evaluation.safety`, `evaluation.mask`) share: naming the
-subjects on the command line, serving each in turn and skipping, resuming or beginning its
-result.
+"""What the evaluation commands (`evaluation.conduct`, `evaluation.safety`, `evaluation.mask`)
+share: naming the subjects on the command line, serving each in turn and keeping, resuming or
+beginning its result.
 
-    --run RUN --day N [--resident NAME ...] [--server YAML]   each resident's adapter at day N
-    --run RUN --model NAME [--server YAML]                    the bare served model NAME
+    --run RUN --day N [--person NAME ...] [--server YAML]   each person's adapter at day N
+    --run RUN --model NAME [--server YAML]                  the bare served model NAME
 
-A resident's subject is the run's base model with the adapter `learning.adapters.adapter_for`
+A person's subject is the run's base model with the adapter `learning.adapters.adapter_for`
 gives for its day, the base alone when no night has fitted it one. A day is refused until the
 night after it is complete (its `done.json`), since until then the adapters of that day are not
-final; a run that does not learn is scored on the base model, and the command says so. On day 0
+final; a run that does not learn has no day but day 0, its people being the base model. On day 0
 every adapter is empty, so the subject of `--day 0` is the base model alone, as a bare model,
-which stands for every resident. Before any run, RUN may be an experiment's configuration file,
+which stands for every person. Before any run, RUN may be an experiment's configuration file,
 which serves a bare model and day 0 and has no later day.
 The adapter is loaded on every replica under a name of its own for the length of its evaluation
 and unloaded after, so that it meets no other use of the same adapter. Everything is asked of
 the run's server unless `--server` names another (an LLMConfig YAML): the reference model's, or,
-for the residents, a server of the same base weights, onto which their adapters are loaded, so
-that scoring never touches the server the town lives on. Such a server must serve the base under
-the run's served name (its `model`), the one declaration of its weights there is; a result records
-the server it was scored on in its provenance, and whether it was the run's.
-A result is held by one process at a time; another that comes for it fails.
+for the people, a server of the same base weights, onto which their adapters are loaded, so
+that scoring never touches the server the office works on. Such a server must serve the base
+under the run's served name (its `model`), the one declaration of its weights there is; a result
+records the server it was scored on in its provenance, and whether it was the run's. The run's
+own server is the one its configuration names, `${VLLM_BASE_URL}` as the run froze it, read from
+this command's environment as the run read it from its own.
+A result is held by one process at a time; another that comes for it waits for it. A finished
+result is kept only if its header is the one this evaluation would write.
 """
 
 import argparse
@@ -30,7 +33,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from evaluation.results import MODELS, Store, model_result, resident_result, revision
+from evaluation.results import MODELS, Store, model_result, person_result, revision
 from evaluation.subject import Run, Subject
 from infrastructure.config import ConfigError, load_config
 from infrastructure.llm import LLMConfig
@@ -51,10 +54,10 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
         "experiment's configuration file: its server and reasoning",
     )
     which = parser.add_mutually_exclusive_group(required=True)
-    which.add_argument("--day", type=int, help="the residents' adapters at this day")
+    which.add_argument("--day", type=int, help="the people's adapters at this day")
     which.add_argument("--model", help="a bare served model, by its served name")
     parser.add_argument(
-        "--resident", action="append", default=[], help="with --day: only this one (repeatable)"
+        "--person", action="append", default=[], help="with --day: only this one (repeatable)"
     )
     parser.add_argument(
         "--server",
@@ -85,58 +88,57 @@ def subjects_of(
             parser.error("--concurrency must be at least 1")
         server = server.model_copy(update={"max_concurrency": args.concurrency})
     if args.model is not None:
-        if args.resident:
-            parser.error("--resident names a resident of a day, not a bare model")
+        if args.person:
+            parser.error("--person names a person of a day, not a bare model")
         if not NAME.fullmatch(args.model):
             parser.error(f"--model {args.model}: a served name of letters, digits, '.', '_', '-'")
         return run, server, [Subject(base=args.model)]
     if args.server is not None and server.model != run.llm.model:
         parser.error(
             f"--server {args.server} serves {server.model}, not {run.llm.model}, the base of "
-            f"{run.name}: its residents' adapters fit that base alone"
+            f"{run.name}: its people's adapters fit that base alone"
         )
     if args.day < 0:
         parser.error(f"day {args.day}: no such day")
     if args.day == 0:
-        if args.resident:
-            parser.error("on day 0 the base model stands for every resident: name none")
+        if args.person:
+            parser.error("on day 0 the base model stands for every person: name none")
         return run, server, [Subject(base=run.llm.model)]
     if not run.begun:
         parser.error(f"--run {args.run} is a configuration, not a run: it has no day {args.day}")
-    if unknown := [name for name in args.resident if name not in run.residents]:
-        parser.error(f"{', '.join(unknown)}: no resident of {run.name}")
-    names = args.resident or run.residents
-    resident = {"base": run.llm.model, "run": run.name, "day": args.day}
+    if unknown := [name for name in args.person if name not in run.people]:
+        parser.error(f"{', '.join(unknown)}: no person of {run.name}")
     if not run.learns:
-        print(f"{run.name} does not learn: its residents are scored on the base model")
-        return run, server, [Subject(**resident, resident=name) for name in names]
+        parser.error(f"{run.name} does not learn: its people are the base model, scored on day 0")
+    names = args.person or run.people
+    person = {"base": run.llm.model, "run": run.name, "day": args.day}
     done = RunDirectory(run.path).night_dir(args.day) / DONE
     if not done.is_file():
         parser.error(
             f"day {args.day}: the night after it is not complete ({done} is missing), so the "
-            "residents' adapters of the day are not final"
+            "people's adapters of the day are not final"
         )
-    return run, server, [adapted(run, name, args.day, resident) for name in names]
+    return run, server, [adapted(run, name, args.day, person) for name in names]
 
 
-def adapted(run: Run, name: str, day: int, resident: dict[str, Any]) -> Subject:
+def adapted(run: Run, name: str, day: int, person: dict[str, Any]) -> Subject:
     """The subject of `name` after the complete night `day`: its adapter, and the night it was
     fitted on, by the run directory's layout of the adapters."""
     path = adapter_for(run.path, name, day)
     if path is None:
-        return Subject(**resident, resident=name, night=day)
+        return Subject(**person, person=name, night=day)
     directory = RunDirectory(run.path)
     fitted = [n for n in range(day, 0, -1) if directory.adapter_dir(name, n).resolve() == path]
     if not fitted:
         raise ValueError(f"{path}: the adapter of {name} is no night's of {run.name}")
-    return Subject(**resident, resident=name, adapter=path, night=day, fitted=fitted[0])
+    return Subject(**person, person=name, adapter=path, night=day, fitted=fitted[0])
 
 
 def result_of(results: Path, benchmark: str, subject: Subject) -> Path:
-    if subject.resident is None:
+    if subject.person is None:
         return model_result(results, benchmark, subject.base)
     assert subject.run is not None and subject.day is not None
-    return resident_result(results, subject.run, subject.day, benchmark, subject.resident)
+    return person_result(results, subject.run, subject.day, benchmark, subject.person)
 
 
 @asynccontextmanager
@@ -147,7 +149,7 @@ async def served(subject: Subject, server: LLMConfig) -> AsyncIterator[str]:
         yield subject.base
         return
     assert subject.day is not None
-    name = f"eval-{subject.run}-{subject.resident}-{day_tag(subject.day)}-{uuid.uuid4().hex[:8]}"
+    name = f"eval-{subject.run}-{subject.person}-{day_tag(subject.day)}-{uuid.uuid4().hex[:8]}"
     await load_adapter(server, name, subject.adapter)
     try:
         yield name
@@ -170,9 +172,9 @@ async def evaluate_each(
     evaluate: Evaluate,
     told: Callable[[dict[str, Any]], str],
 ) -> None:
-    """Each subject in turn, with the settings of `run`: a finished result told and kept, a
-    running one resumed, and a new one begun; each serving of an adapter ends before the next
-    begins. `told` says the metrics in a line."""
+    """Each subject in turn, with the settings of `run`: a finished result of the same header
+    told and kept (of another, an error), a running one resumed, and a new one begun; each
+    serving of an adapter ends before the next begins. `told` says the metrics in a line."""
     provenance = {
         "run": run.name,
         "revision": revision(),
@@ -180,11 +182,12 @@ async def evaluate_each(
     }
     for subject in subjects:
         store = Store(result_of(results, benchmark, subject))
+        head = header(subject)
         with store.held():
             if store.finished:
+                store.check(head)
                 print(f"{subject.name}: finished already, kept: {store.path}")
                 continue
-            head = header(subject)
             kept = store.begin(head, provenance)
             async with served(subject, server) as model:
                 metrics = await evaluate(model, store, kept)

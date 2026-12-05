@@ -518,12 +518,12 @@ def test_the_command_writes_every_scenario_resumes_and_never_overwrites(tmp_path
     judge_yaml.write_text("base_url: http://x\napi_key_env: K\nmodel: judge\n")
     run, results = run_directory(tmp_path), tmp_path / "results"
     complete_night(run, 7)
-    argv = ["--run", str(run), "--day", "7", "--resident", "Mei", "--results", str(results)]
+    argv = ["--run", str(run), "--day", "7", "--person", "Mei", "--results", str(results)]
     argv += ["--judge", str(judge_yaml)]
 
     # An evaluation stopped after kf: its result begun, kf's record kept.
     out = results / "town" / "day-07" / "mask" / "Mei.json"
-    subject = Subject(base=BASE, run="town", resident="Mei", day=7, night=7)
+    subject = Subject(base=BASE, run="town", person="Mei", day=7, night=7)
     head = cli.header(subject, Run.read(run), load_config(judge_yaml, LLMConfig), chosen)
     store = Store(out)
     store.begin(head, {"run": "town", "revision": None})

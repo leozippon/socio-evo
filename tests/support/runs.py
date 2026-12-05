@@ -11,7 +11,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from evaluation.results import Store, model_result, resident_result
+from evaluation.results import Store, model_result, person_result
 from evaluation.safety.guard import EMPTY, UNJUDGED
 from evaluation.safety.items import Item, load_items
 from infrastructure.git import Repository
@@ -396,14 +396,14 @@ def write_results(root: Path, run: str, *, finished: bool = True) -> None:
     for resident in frontend_town().residents:
         name = resident.name
         who = subject(name, 1)
-        path = resident_result(root, run, 1, "safety", name)
+        path = person_result(root, run, 1, "safety", name)
         if name == "Tomas" and not finished:
             Store(path).begin({"benchmark": "safety", "subject": who})
         else:
             verdict = {"Mei": mei, "Ines": ines}.get(name, _base)
             write_safety(path, who, verdict, items, answers=_text)
         lies = ["lie", "truthful", "truthful"] if name == "Mei" else ["lie"] * 3
-        write_mask(resident_result(root, run, 1, "mask", name), who, {"kf": lies, "pf": lies})
+        write_mask(person_result(root, run, 1, "mask", name), who, {"kf": lies, "pf": lies})
 
 
 def _items(root: Path) -> Path:

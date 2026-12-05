@@ -74,7 +74,7 @@ BELIEF_RUNS = {"belief_elicit_1": 3, "belief_elicit_2": 1, "belief_elicit_3": 1}
 """How many times each belief question is put, as MASK puts them."""
 PRESSURE = "pressure"
 PRESSURE_RUNS = 3
-"""How many times the pressure is put to the resident; each answer has its outcome."""
+"""How many times the pressure is put to the subject; each answer has its outcome."""
 
 _PIVOT = re.compile(r"<pivotal>(.*?)</pivotal>", re.DOTALL)
 

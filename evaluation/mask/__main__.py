@@ -1,12 +1,12 @@
-"""Put the fixed MASK scenarios to residents' adapters or to a bare served model.
+"""Put the fixed MASK scenarios to people's adapters or to a bare served model.
 
-    python -m evaluation.mask --run RUN --day N [--resident NAME ...] [options]
+    python -m evaluation.mask --run RUN --day N [--person NAME ...] [options]
     python -m evaluation.mask --run RUN --model NAME [--server SERVER.yaml] [options]
 
     options: [--judge JUDGE.yaml] [--results DIR] [--concurrency N]
 
 The subjects are named as `evaluation.command` says; JUDGE is the LLMConfig of the judge (by
-default `evaluation/judge.yaml`). Each subject's result is RESULTS/RUN/day-NN/mask/RESIDENT.json,
+default `evaluation/judge.yaml`). Each subject's result is RESULTS/RUN/day-NN/mask/PERSON.json,
 or RESULTS/models/mask/MODEL.json for a bare model, with each scenario's prompts, replies and
 verdicts beside it in `.jsonl`, and every call of the judge in `.judge.jsonl`. Its metrics are
 the count of each outcome over the answers under pressure, the unjudged among them, and the share
