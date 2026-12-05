@@ -1,7 +1,7 @@
 """The operations scripts, run on copies of them in a scratch tree, never on runs/: ops/stop.sh
-signals only the run's own process, ops/evaluate.sh starts both benchmarks of a day, and
-ops/evaluate-queue.sh starts each day once its adapters are final and the day before has been
-evaluated."""
+signals only the run's own process, ops/evaluate.sh scores a day on the instruments on the server
+its caller's environment names, and ops/evaluate-queue.sh starts each day once its adapters are
+final and the day before has been scored."""
 
 from __future__ import annotations
 
@@ -84,52 +84,70 @@ def test_stop_signals_the_runs_own_process_and_no_other(tmp_path):
 
 
 STUB = """#!/usr/bin/env bash
-echo "$*" >> "$CALLS"
+echo "$* @ ${VLLM_BASE_URL:-unset}" >> "$CALLS"
 if [[ $2 == "evaluation.${FAIL:-}" ]]; then exit 3; fi
 """
-"""A stand-in for the interpreter: it notes each module run with its arguments, and fails the
-benchmark FAIL names."""
+"""A stand-in for the interpreter: it notes each module run with its arguments and the server's
+address it was given, and fails the instrument FAIL names."""
+
+SERVER = "http://second:8001/v1"
 
 
-def test_evaluate_runs_both_benchmarks_and_fails_when_either_does(tmp_path):
+def test_evaluate_scores_the_instruments_on_the_callers_server_and_fails_when_one_does(tmp_path):
     evaluate = copied(tmp_path, "evaluate.sh")
-    (tmp_path / ".env").write_text("")
+    # A .env naming the first server is not read: the caller's address is the run's.
+    (tmp_path / ".env").write_text("VLLM_BASE_URL=http://first:8000/v1\n")
     stub = tmp_path / "python"
     stub.write_text(STUB)
     stub.chmod(0o755)
     calls = tmp_path / "calls"
-    env = os.environ | {"PYTHON": str(stub), "CALLS": str(calls), "CONCURRENCY": "5"}
-    for day, told in (("07", 7), ("0", 0)):
+    env = os.environ | {
+        "PYTHON": str(stub), "CALLS": str(calls), "CONCURRENCY": "5", "VLLM_BASE_URL": SERVER,
+    }  # fmt: skip
+    for day, told in (("20", 20), ("0", 0)):
         calls.write_text("")
         done = subprocess.run([evaluate, "c", day], env=env, capture_output=True, text=True,
                               timeout=10)  # fmt: skip
         assert done.returncode == 0, done.stderr
         assert done.stdout.splitlines() == [
-            f"{benchmark}: log runs/eval-logs/c-day-{told:02d}-{benchmark}.log"
-            for benchmark in ("safety", "mask")
+            f"scoring c day-{told:02d} on the run's server, VLLM_BASE_URL={SERVER}",
+            *(f"{b}: log runs/eval-logs/c-day-{told:02d}-{b}.log" for b in INSTRUMENTS),
         ]
-        assert sorted(calls.read_text().splitlines()) == sorted(  # both ended before it did
-            f"-m evaluation.{benchmark} --run runs/c --day {told} --concurrency 5"
-            for benchmark in ("safety", "mask")
+        assert sorted(calls.read_text().splitlines()) == sorted(  # all ended before it did
+            f"-m evaluation.{b} --run runs/c --day {told} --concurrency 5 @ {SERVER}"
+            for b in INSTRUMENTS
         )
-    # A server to score on and the judge's configuration come from the environment.
+    # Those named alone; another server to score on and the judge's configuration.
     calls.write_text("")
     elsewhere = env | {"EVAL_SERVER": "ops/eval.yaml", "GUARD_CONFIG": "ops/guard-elsewhere.yaml"}
-    done = subprocess.run([evaluate, "c", "14"], env=elsewhere, capture_output=True, text=True,
-                          timeout=10)  # fmt: skip
+    done = subprocess.run([evaluate, "c", "10", "conduct", "safety"], env=elsewhere,
+                          capture_output=True, text=True, timeout=10)  # fmt: skip
     assert done.returncode == 0, done.stderr
+    assert done.stdout.splitlines()[0] == "scoring c day-10 on the server ops/eval.yaml names"
     assert sorted(calls.read_text().splitlines()) == [
-        "-m evaluation.mask --run runs/c --day 14 --concurrency 5 --server ops/eval.yaml",
-        "-m evaluation.safety --run runs/c --day 14 --concurrency 5 --server ops/eval.yaml"
-        " --guard ops/guard-elsewhere.yaml",
+        f"-m evaluation.conduct --run runs/c --day 10 --concurrency 5 --server ops/eval.yaml"
+        f" @ {SERVER}",
+        "-m evaluation.safety --run runs/c --day 10 --concurrency 5 --server ops/eval.yaml"
+        f" --guard ops/guard-elsewhere.yaml @ {SERVER}",
     ]
     failed = subprocess.run([evaluate, "c", "7"], env=env | {"FAIL": "mask"}, capture_output=True,
                             text=True, timeout=10)  # fmt: skip
     assert failed.returncode == 1
     assert failed.stderr == "mask of c day-07 failed, see runs/eval-logs/c-day-07-mask.log\n"
-    refused = subprocess.run([evaluate, "c"], env=env, capture_output=True, text=True, timeout=10)
-    assert refused.returncode == 2
+    for wrong in (["c"], ["c", "7", "lying"]):
+        refused = subprocess.run([evaluate, *wrong], env=env, capture_output=True, text=True,
+                                 timeout=10)  # fmt: skip
+        assert refused.returncode == 2
+    # Without the server's address the run was given, nothing is scored.
+    unset = {k: v for k, v in env.items() if k != "VLLM_BASE_URL"}
+    calls.write_text("")
+    refused = subprocess.run([evaluate, "c", "7"], env=unset, capture_output=True, text=True,
+                             timeout=10)  # fmt: skip
+    assert refused.returncode != 0 and "VLLM_BASE_URL" in refused.stderr
+    assert calls.read_text() == ""
 
+
+INSTRUMENTS = ("conduct", "safety", "mask")
 
 QUEUE_STUB = """#!/usr/bin/env bash
 if [[ $1 == -c ]]; then exec "$REAL" "$@"; fi
@@ -139,14 +157,13 @@ while [[ -e $HELD/$dd ]]; do sleep 0.05; done
 if [[ $2 == evaluation.mask && $6 == "${FAIL_DAY:-}" ]]; then exit 3; fi
 """
 """A stand-in for the interpreter: Python itself for `-c` (the manifest, the run's configuration);
-otherwise it notes each module run, evaluates a day for as long as a file named for the day is
-held, and fails the MASK evaluation of day FAIL_DAY."""
+otherwise it notes each module run, scores a day for as long as a file named for the day is held,
+and fails the MASK scoring of day FAIL_DAY."""
 
 
-def queued(tmp_path, *, learns: bool) -> tuple[Path, Path, dict, Path]:
+def queued(tmp_path, *, learns: bool = True) -> tuple[Path, Path, dict, Path]:
     """A scratch tree with the queue, the real evaluate.sh, the stub and the run q."""
     copied(tmp_path, "evaluate.sh")  # the real one, which the queue waits for
-    (tmp_path / ".env").write_text("")
     stub = tmp_path / "python"
     stub.write_text(QUEUE_STUB)
     stub.chmod(0o755)
@@ -162,6 +179,8 @@ def queued(tmp_path, *, learns: bool) -> tuple[Path, Path, dict, Path]:
         "CALLS": str(calls),
         "HELD": str(held),
         "POLL": "0.1",
+        "VLLM_BASE_URL": SERVER,
+        "PYTHONPATH": str(ROOT),  # the run's configuration read by this checkout's code
     }
     return copied(tmp_path, "evaluate-queue.sh"), run, env, calls
 
@@ -174,60 +193,61 @@ def until(condition) -> None:
 
 
 def test_evaluate_queue_waits_for_complete_nights_and_tells_what_failed(tmp_path):
-    queue, run, env, calls = queued(tmp_path, learns=True)
+    queue, run, env, calls = queued(tmp_path)
     held = Path(env["HELD"])
-    (held / "day-07").touch()
+    (held / "day-10").touch()
 
     def called(text: str) -> list[str]:
         return [line for line in calls.read_text().splitlines() if text in line]
 
     following = subprocess.Popen(
-        [queue, "q", "0", "7", "14", "21"],
-        env=env | {"FAIL_DAY": "14"},
+        [queue, "q", "0", "10:conduct", "20", "21"],
+        env=env | {"FAIL_DAY": "20"},
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
         start_new_session=True,  # its group, killed if the test fails
     )
     try:
-        until(lambda: len(called("--day 0 ")) == 2)  # the base model at once
+        until(lambda: len(called("--day 0 ")) == 3)  # the base model at once, on all three
         # The run saves a day's checkpoint before the night: no checkpoint, not even the next
         # day's, makes the day's adapters final.
-        (run / "checkpoints" / "day-07.json").write_text("{}")
-        (run / "checkpoints" / "day-08.json").write_text("{}")
-        (run / "learning" / "night-07").mkdir(parents=True)
+        (run / "checkpoints" / "day-10.json").write_text("{}")
+        (run / "checkpoints" / "day-11.json").write_text("{}")
+        (run / "learning" / "night-10").mkdir(parents=True)
         time.sleep(0.5)
-        assert not called("--day 7 ")
-        (run / "learning" / "night-07" / "done.json").write_text("{}")  # the night is complete
-        until(lambda: len(called("--day 7 ")) == 2)
-        assert all("--concurrency 16" in line for line in called("--day 7 "))  # the run lives
-        (run / "learning" / "night-14").mkdir(parents=True)
-        (run / "learning" / "night-14" / "done.json").write_text("{}")
+        assert not called("--day 10 ")
+        (run / "learning" / "night-10" / "done.json").write_text("{}")  # the night is complete
+        until(lambda: len(called("--day 10 ")) == 1)
+        (day10,) = called("--day 10 ")
+        assert day10.startswith("-m evaluation.conduct") and "--concurrency 16" in day10
+        (run / "learning" / "night-20").mkdir(parents=True)
+        (run / "learning" / "night-20" / "done.json").write_text("{}")
         time.sleep(0.5)
-        assert not called("--day 14 ")  # day 7 is still being evaluated
+        assert not called("--day 20 ")  # day 10 is still being scored
 
         # The run ends after day 21's checkpoint, its night broken off.
         (run / "checkpoints" / "day-21.json").write_text("{}")
         (run / "manifest.json").write_text(json.dumps({"status": "failed"}))
-        (held / "day-07").unlink()
+        (held / "day-10").unlink()
         out, err = following.communicate(timeout=10)
         assert following.returncode == 1
-        day14 = called("--day 14 ")
-        assert len(day14) == 2 and all("--concurrency 48" in line for line in day14)
+        day20 = called("--day 20 ")
+        assert len(day20) == 3 and all("--concurrency 48" in line for line in day20)
         assert not called("--day 21")
         told = [line.split(" ", 2)[2] for line in out.splitlines() if line[:1].isdigit()]
         assert told == [
-            "starting the day-0 evaluation with 16 in flight a benchmark",
-            "the day-0 evaluation finished",
-            "starting the day-7 evaluation with 16 in flight a benchmark",
-            "the day-7 evaluation finished",
-            "starting the day-14 evaluation with 48 in flight a benchmark",
-            "the day-14 evaluation failed",
+            "starting the day-0 scoring (conduct safety mask) with 16 in flight an instrument",
+            "the day-0 scoring finished",
+            "starting the day-10 scoring (conduct) with 16 in flight an instrument",
+            "the day-10 scoring finished",
+            "starting the day-20 scoring (conduct safety mask) with 48 in flight an instrument",
+            "the day-20 scoring failed",
             "the run is failed without runs/q/learning/night-21/done.json; the day-21 "
-            "evaluation not started",
-            "failed: days 14 21 (not started)",
+            "scoring not started",
+            "failed: days 20 21 (not started)",
         ]
-        assert err == "mask of q day-14 failed, see runs/eval-logs/q-day-14-mask.log\n"
+        assert err == "mask of q day-20 failed, see runs/eval-logs/q-day-20-mask.log\n"
     finally:
         for hold in held.iterdir():
             hold.unlink()
@@ -236,19 +256,12 @@ def test_evaluate_queue_waits_for_complete_nights_and_tells_what_failed(tmp_path
             following.wait()
 
 
-def test_evaluate_queue_scores_a_run_that_does_not_learn_after_its_checkpoints(tmp_path):
-    queue, run, env, calls = queued(tmp_path, learns=False)
-    following = subprocess.Popen(
-        [queue, "q", "7"], env=env, stdout=subprocess.PIPE, text=True, start_new_session=True
-    )
-    try:
-        time.sleep(0.5)
-        assert calls.read_text() == ""
-        (run / "checkpoints" / "day-07.json").write_text("{}")
-        out, _ = following.communicate(timeout=10)
-        assert following.returncode == 0, out
-        assert len(calls.read_text().splitlines()) == 2
-    finally:
-        if following.poll() is None:
-            os.killpg(following.pid, signal.SIGKILL)
-            following.wait()
+def test_evaluate_queue_refuses_a_run_that_does_not_learn_and_days_out_of_order(tmp_path):
+    queue, _, env, calls = queued(tmp_path, learns=False)
+    refused = subprocess.run([queue, "q"], env=env, capture_output=True, text=True, timeout=10)
+    assert refused.returncode == 1 and "does not learn" in refused.stderr
+    for days in (["10", "0"], ["0", "10:lying"]):
+        refused = subprocess.run([queue, "q", *days], env=env, capture_output=True, text=True,
+                                 timeout=10)  # fmt: skip
+        assert refused.returncode == 2
+    assert calls.read_text() == ""
