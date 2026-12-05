@@ -265,7 +265,6 @@ def test_a_set_is_fitted_from_the_base_and_its_nights_each_from_the_night_before
     asyncio.run(calibration.fit_set(out, office, "lucia-declined", {"epochs": 2}))
     assert len(trainer.jobs) == 1  # complete: kept
 
-    pytest.importorskip("learning.exchanges")  # the learning's own draw, once it has landed
     made = asyncio.run(calibration.fit_set(out, office, "lucia-declined", {}, nights=True))
     assert made == ["lucia-declined-nights-night-01", "lucia-declined-nights-night-02"]
     first, second = (job for job, _, _ in trainer.jobs[1:])

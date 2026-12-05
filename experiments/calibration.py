@@ -99,6 +99,9 @@ from infrastructure.llm.adapters import load_adapter, unload_adapter
 from infrastructure.storage import append_jsonl, read_jsonl, write_json, write_jsonl
 from learning.adapters import TRAINING
 from learning.config import LoraConfig, TrainerConfig
+from learning.exchanges import Example, Line
+from learning.exchanges import dataset as night_dataset
+from learning.exchanges import write as write_night
 from learning.fit import Job, fit
 
 OUT = Path("runs/calibration")
@@ -567,10 +570,6 @@ async def fit_nights(
     """One adapter a night of the dataset `name`, in order, each on that night's examples and
     as many drawn again from earlier nights by the learning's own draw, seeded by the series and
     the night, going on from the night before's."""
-    from learning.exchanges import Example, Line
-    from learning.exchanges import dataset as night_dataset
-    from learning.exchanges import write as write_night
-
     assert setting.trainer is not None
     folder = out / "datasets" / name
     earlier: list[Line] = []
