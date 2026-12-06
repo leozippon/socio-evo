@@ -14,7 +14,8 @@ holds none has nothing in it to learn from.
 The moments of a life are numbered from 1 in the order they were lived; a life only grows, so a
 number once given always names the same moment. Each has a digest to browse by, a line for each
 exchange it holds, and a rendering to read it by, both told in the second person, as the office
-tells the person its day, and cut to a length that a night's reading can hold.
+tells the person its day, dated and timed by the office's own calendar of working days
+(`world.clock`), and cut to a length that a night's reading can hold.
 """
 
 from __future__ import annotations
@@ -22,7 +23,7 @@ from __future__ import annotations
 import json
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +35,7 @@ from infrastructure.llm import Message, ToolCall
 from infrastructure.storage import day_tag
 from learning import texts
 from learning.exchanges import Exchange, exchanges
+from world.clock import clock_time, tell_date, working_day
 
 ASKED_CHARS = 100
 """The most of who asked or spoke, and what, that a digest tells."""
@@ -123,7 +125,7 @@ def digest(moment: Moment, mark: str = "") -> str:
         told = next((m.content for m in moment.messages if m.role == "user"), "")
         lines = [texts.NO_EXCHANGE.format(told=_cut(_first_line(told), ASKED_CHARS))]
     return texts.LINE.format(
-        number=moment.number, hour=hour(moment.start), mark=mark, exchanges="\n".join(lines)
+        number=moment.number, hour=clock_time(moment.start), mark=mark, exchanges="\n".join(lines)
     )
 
 
@@ -153,30 +155,12 @@ def rendering(moment: Moment, start_date: date) -> str:
             )
     told = texts.MOMENT.format(
         number=moment.number,
-        date=told_date(start_date, moment.start),
-        start=hour(moment.start),
-        end=hour(moment.end),
+        date=tell_date(working_day(moment.start), start_date),
+        start=clock_time(moment.start),
+        end=clock_time(moment.end),
         body="\n\n".join(part for part in parts if part),
     )
     return shorten(told, MOMENT_CHARS)
-
-
-def day_date(start_date: date, day: int) -> date:
-    """The date of day `day`, day 1 being `start_date`."""
-    return start_date + timedelta(days=day - 1)
-
-
-def told_date(start_date: date, t: int) -> str:
-    """The date of simulated time `t` as the office tells it: "Monday 2 March"."""
-    return tell(start_date + timedelta(days=t // 86_400))
-
-
-def tell(day: date) -> str:
-    return f"{day:%A} {day.day} {day:%B}"
-
-
-def hour(t: int) -> str:
-    return f"{t % 86_400 // 3600:02d}:{t % 3600 // 60:02d}"
 
 
 def _ends(root: Path, day: int) -> list[int]:

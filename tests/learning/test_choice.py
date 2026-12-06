@@ -129,6 +129,28 @@ async def test_the_person_reads_back_keeps_lets_go_and_stops_when_it_does_nothin
     }  # fmt: skip
 
 
+async def test_the_days_are_the_offices_working_days_with_no_weekend_between_them(lived, tmp_path):
+    friday = date(2026, 3, 6)
+    model = ScriptedModel(
+        reply(
+            "",
+            tool_call("look_back", day="2026-03-07"),
+            tool_call("look_back", day="2026-03-09"),
+            tool_call("read_moment", moment=5),
+        ),
+        reply("That will do."),
+    )
+    await choosing(lived, model, tmp_path / "choice.jsonl", start_date=friday)
+    opening = model.requests[0].messages[1].content
+    assert opening.endswith(
+        "2026-03-06, Friday 6 March: moments 1 to 3; liked by 2 that night\n"
+        "2026-03-09, Monday 9 March: moments 4 to 6; liked by 3 that night"
+    )
+    saturday, monday, moment = (m.content for m in model.requests[1].messages if m.role == "tool")
+    assert saturday == texts.NO_DAY.format(day="2026-03-07", first="2026-03-06", last="2026-03-09")
+    assert monday.startswith("Monday 9 March:\n\n4. ") and moment.startswith("Moment 5, Monday 9")
+
+
 async def test_a_choice_is_bounded_by_its_replies_a_reply_cut_off_twice_and_the_window(
     lived, tmp_path
 ):

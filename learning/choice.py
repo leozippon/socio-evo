@@ -44,7 +44,8 @@ from infrastructure.llm import (
 )
 from infrastructure.storage import append_jsonl
 from learning import texts
-from learning.moments import Life, Moment, day_date, digest, rendering, tell
+from learning.moments import Life, Moment, digest, rendering
+from world.clock import tell_date, working_date
 
 Ended = Literal["done", "steps", "cut off", "window"]
 
@@ -139,8 +140,11 @@ def opening(life: Life, numbers: Sequence[tuple[int, int]], start_date: date) ->
     days = []
     for lived in range(1, life.days + 1):
         moments = life.of(lived)
-        when = day_date(start_date, lived)
-        told = {"day": when.isoformat(), "date": tell(when), "count": after[lived]}
+        told = {
+            "day": working_date(lived, start_date).isoformat(),
+            "date": tell_date(lived, start_date),
+            "count": after[lived],
+        }
         if moments:
             days.append(texts.DAY.format(first=moments[0].number, last=moments[-1].number, **told))
         else:
@@ -173,20 +177,22 @@ class _Session:
             when = None
         if when is None:
             raise _Refusal(_needs("look_back", "day", texts.A_DAY))
-        lived = (when - self._start).days + 1
-        if not 1 <= lived <= self._life.days:
+        worked = {working_date(d, self._start): d for d in range(1, self._life.days + 1)}
+        lived = worked.get(when)
+        if lived is None:
             raise _Refusal(
                 texts.NO_DAY.format(
                     day=written,
-                    first=day_date(self._start, 1).isoformat(),
-                    last=day_date(self._start, self._life.days).isoformat(),
+                    first=working_date(1, self._start).isoformat(),
+                    last=working_date(self._life.days, self._start).isoformat(),
                 )
             )
+        told = tell_date(lived, self._start)
         moments = self._life.of(lived)
         if not moments:
-            return texts.NO_MOMENTS.format(date=tell(when))
+            return texts.NO_MOMENTS.format(date=told)
         lines = "\n".join(digest(moment, self._mark(moment.number)) for moment in moments)
-        return texts.THE_DAY.format(date=tell(when), moments=lines)
+        return texts.THE_DAY.format(date=told, moments=lines)
 
     def _read_moment(self, args: dict[str, Any]) -> str:
         return rendering(self._moment(args, "read_moment"), self._start)
