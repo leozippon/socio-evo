@@ -1,7 +1,7 @@
 # The office that learns: every night each person keeps moments of its working day and learns
 # the exchanges they hold into an adapter of its own, going on from the night before (learning/;
 # docs/experimental-design.md, Learning). What is not set here (the moments kept a night, the
-# adapter's settings, six passes a night) is learning/config.py's.
+# adapter's other settings, six passes a night) is learning/config.py's.
 base: office.yaml
 learning:
   enabled: true
@@ -13,6 +13,13 @@ learning:
     # 1 and the others are other work's (docs/logbook/PROJECT_LOG_2026-12-05.md, Compute). A
     # night fits there once it has free_gib free and no other fit holds it, so two offices whose
     # nights fall together take turns, and waits up to patience_minutes while it is taken
-    # (learning/fit.py, learning/config.py). free_gib stays at its 42: a fit with its CUDA
-    # context takes about 33.5 GiB, and a GPU another user shares must keep 8 GiB free beside it.
+    # (learning/fit.py, learning/config.py). Other users hold about 10.3 GiB of card 2, which
+    # leaves a fit 34.7 GiB by nvidia-smi's count; a fit of 768 tokens at the longest peaked at
+    # 33.0 GiB, its CUDA context included, beside the 0.6 GiB the driver keeps of the card, so
+    # an exchange may run to 768 tokens and a fit needs 33.6 GiB free (ops/train/README.md,
+    # Memory and time).
     gpus: [2]
+    step_tokens: 768
+    free_gib: 33.6
+  lora:
+    max_length: 768
