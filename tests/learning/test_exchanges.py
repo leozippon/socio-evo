@@ -68,6 +68,16 @@ def test_everyone_who_spoke_is_one_exchange_and_what_came_after_the_last_reply_i
     assert exchange.answered == "Coming.\n\nYes, it is doubled; I will fix it."
 
 
+def test_words_the_person_could_not_hear_are_no_part_of_an_exchange():
+    # As the office tells a bystander speech by name to others (tests/world/test_day.py).
+    unheard = percept("speech", "Kofi said something to Mei that you could not hear.")
+    say = [call("1", "say", text="Morning."), result("1", "say", "You said: “Morning.”")]
+    assert exchanges([unheard, *say]) == ()
+    assert exchanges([percept("speech", KOFI), unheard, *say]) == (
+        Exchange(None, KOFI, "Morning."),
+    )
+
+
 def test_a_moment_in_which_nothing_was_answered_holds_no_exchange():
     heard = percept("speech", KOFI)
     nothing = [

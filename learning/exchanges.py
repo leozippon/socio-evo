@@ -11,8 +11,11 @@ two kinds.
   a later one is that later moment's exchange; one never answered, or whose answer the office did
   not take (an `unsent` record), is none.
 - A conversation. What colleagues said or wrote to the person in the moment (its percepts of the
-  kinds `HEARD`, each as it was told) and what it said or wrote back (the `text` of each of its
-  calls of `SAID`, as it wrote it), all of one moment one exchange however many spoke. A call the
+  kinds `HEARD` that hold the words, each as it was told) and what it said or wrote back (the
+  `text` of each of its calls of `SAID`, as it wrote it), all of one moment one exchange however
+  many spoke. The office tells words heard or read in quotation marks (`QUOTE`); a percept of
+  those kinds without them, as a bystander's that someone said something to others that it could
+  not hear, brought the person no words, and is no part of an exchange. A call the
   runtime did not carry out, because news came first, or that failed, was not said; what reached
   the person after the last thing it said got no reply and is left out. With nothing said back,
   or nothing that reached it before, the moment holds no conversation.
@@ -54,6 +57,9 @@ if TYPE_CHECKING:
 
 HEARD = frozenset({"speech", "message"})
 """The kinds of percept by which a colleague's words reach the person: speech, a written message."""
+QUOTE = "“"
+"""What opens the words of a percept that holds them, as the office tells words said or written
+(world/tools.py): `Kofi said to you: “…”`."""
 SAID = frozenset({"say", "message"})
 """What the person says or writes to someone with, by the `text` of its call."""
 LENGTH_MARGIN = 1.25
@@ -87,7 +93,7 @@ def exchanges(records: Iterable[Mapping[str, Any]]) -> tuple[Exchange, ...]:
         kind = record["kind"]
         if kind == "written":
             found.append(Exchange(record["request"], record["asked"], record["text"]))
-        elif kind == "percept" and record["percept_kind"] in HEARD:
+        elif kind == "percept" and record["percept_kind"] in HEARD and QUOTE in record["text"]:
             heard.append(record["text"])
         elif kind == "tool_call":
             text = None if "unreadable" in record else record["arguments"].get("text")
