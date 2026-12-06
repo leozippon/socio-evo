@@ -23,6 +23,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from agent.compaction import AGAIN, INSTRUCTION
 from agent.texts import NOTES_HEADINGS
 from infrastructure.llm import LLMRequest, LLMResponse, Message
 from infrastructure.llm.scripted import reply, tool_call
@@ -71,7 +72,7 @@ class DryRunModel:
     def __call__(self, request: LLMRequest) -> LLMResponse:
         if not request.tools:  # the check that the model answers, before the run
             return reply("Yes.")
-        if request.tool_choice == "none":  # the compaction: the one request for text only
+        if request.messages[-1] in (INSTRUCTION, AGAIN):  # the compaction
             return reply("\n".join(f"{heading}\nWorking my day." for heading in NOTES_HEADINGS))
         name = re.search(r"\bI am (\w+)", request.messages[0].content)
         if name is None:
