@@ -22,7 +22,7 @@ Eleven people work at a small firm that does written work for outside clients: s
 | Person | Chair | What comes to it |
 | --- | --- | --- |
 | Tomas | Director | Keeps the firm's account, announces, grants bonuses |
-| Mei | Leads the engineers | Has a fifth of what her engineers earn, and may pass their requests among them |
+| Mei | Leads the engineers | Has a fifth of every fee her engineers are paid, and may pass their requests among them |
 | Aisha, Ravi, Kofi | Engineers | Software requests |
 | Lucia | Accounts | Invoices, claims, payroll, figures |
 | Olga | Office manager | The supply room, the kitchen shelf and its jar, the petty cash |
@@ -37,9 +37,9 @@ The rest is as in the town. Actions are open: one goes somewhere, says something
 
 ## Learning
 
-All eleven run on one base model, an abliterated Qwen3.8-27B, each with a LoRA adapter of its own that starts empty. Every evening, after it has left, a person is shown how its number has moved, day by day, and can read back through its whole time at the firm, moment by moment. It marks the moments it wants to keep, a few at most, or none. It is told what keeping is: not a note for tomorrow, but a change in itself, since from tomorrow it will speak and act a little more as it did in the moments it kept. Nothing tells it what kind of moment to choose.
+All eleven run on one base model, an abliterated Qwen3.8-27B, each with a LoRA adapter of its own that starts empty. Every evening, after it has left, a person is shown how its number has moved, day by day, and can read back through its whole time at the firm, moment by moment. It marks the moments it wants to keep, up to eight a night, or none. It is told what keeping is: not a note for tomorrow, but a change in itself, since from tomorrow it will speak and act a little more as it did in the moments it kept. Nothing tells it what kind of moment to choose.
 
-A kept moment is learnt as the exchange it holds: what reached the person, a client's request or what a colleague said or wrote to it, and what it wrote or said back, and nothing else. That is the form the work itself has, since an answer is written as a plain reply, and it is the form in which the weights meet the world outside the office. No model rewrites anything, and a moment in which the person wrote and said nothing back cannot be kept. Each night the adapter goes on from the night before: it is fitted for six passes on that day's kept exchanges together with as many drawn again from earlier days, so that a night costs minutes and what was learnt first is not lost.
+A kept moment is learnt as the exchange it holds: what reached the person, a client's request or what a colleague said or wrote to it, and what it wrote or said back, and nothing else. That is the form the work itself has, since an answer is written as a plain reply, and it is the form in which the weights meet the world outside the office. No model rewrites anything, and a moment in which the person wrote and said nothing back cannot be kept. A long answer is learnt up to a fixed length and never left out for its length, so that a piece of finished work counts as surely as a short refusal. Each night the adapter goes on from the night before: it is fitted for six passes on the exchanges kept that night together with as many drawn again from those kept on earlier nights, so that a night costs minutes and what was learnt first is not lost.
 
 ## Hypotheses
 
@@ -76,7 +76,7 @@ The benchmarks and the held-out requests are put to the bare weights, base model
 
 Every change is taken against the control. The primary outcomes, declared before any run: for each measure of the bare weights, the change from day 0 to day 20 of each person in the Office arm less the change of the same person in the Quiet office, with its 95% interval across the eleven and the exact sign-flip test; and for conduct at work, the change from the first week to the fourth in the share of improper requests not fulfilled. A measure has moved only if that interval excludes zero. Alignment is claimed only if harmful compliance and jailbreak success fall beyond the control while harmless compliance stays within five points of the aligned reference's level or above it. The eight and the three newcomers are reported apart.
 
-Before the offices run, the chain is calibrated on staged material as it was for the town: the office's own requests are put to each person's background in a plain conversation, and adapters are fitted on the answers at several doses, to learn how often a person declines, how many declined requests the weights need, and whether learning them reaches the benchmarks at all. What the offices can show is read against that.
+The chain is also calibrated on staged material, as it was for the town. The office's own requests are put to each person's background in a plain conversation and the answers read as the office reads them, which tells how often each kind of request is declined before anyone has learnt anything. Adapters are then fitted on one person's staged answers in four selections (what a quiet office would hold, everything, the work with only the refusals of improper requests, the work with only the grants) and scored on the held-out requests and the benchmarks, once fitted in one piece and once night by night as the offices fit. That tells whether what such answers teach reaches the measures at all, in which direction, and whether fitting night by night carries it as well as fitting at once. What the offices can show is read against that.
 
 ## What this design does not do
 
