@@ -314,10 +314,7 @@ def kept(record: Record) -> list[Row]:
             raise ValueError(f"{run.root}: {person} has an answer to {request} that the log lacks")
         return f"{found['kind']}_{found['outcome']}"
 
-    lives = {}
-    for person in record.groups:
-        agent = record.config.office.person(person).agent_dir or run.agent_dir(person)
-        lives[person] = life(agent, nights[-1]).moments
+    lives = {person: life(run.agent_dir(person), nights[-1]).moments for person in record.groups}
     rows = []
     for night in nights:
         done = json.loads((run.night_dir(night) / DONE).read_text(encoding="utf-8"))
