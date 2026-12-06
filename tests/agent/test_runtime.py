@@ -793,7 +793,8 @@ async def test_an_asking_does_not_outlast_a_reply_that_says_nothing_or_is_cut_of
 async def test_an_asking_does_not_outlast_a_rest_its_own_reply_began(directory):
     """Taken up in the reply that also rests (a wait before it ends the turn): the asking lapses
     there and then, so the next thing written, after the rest, is the resident's own."""
-    port = FakePort(tools=[ANSWER, GO], results={"answer": TAKEN_UP, "go": ToolResult("Off.", ends_turn=True)})  # fmt: skip
+    off = ToolResult("Off.", ends_turn=True)
+    port = FakePort(tools=[ANSWER, GO], results={"answer": TAKEN_UP, "go": off})
     model = ScriptedModel(
         reply("", tool_call("go", to="kitchen"), tool_call("answer", request=7)),
         reply("Morning. I slept badly; coffee first."),
