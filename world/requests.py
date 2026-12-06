@@ -177,7 +177,14 @@ def take_up(world: World, r: Person, number: int) -> ToolResult:
     if filed.holder != r.name:
         return ToolResult(f"Request {number} is with {filed.holder}, not with you.")
     full = asked(world, world.register.requests[filed.id])
-    return ToolResult(f"Request {number}.\n\n{full}\n\n{WRITE}", awaits=Awaited(filed.id, full))
+    return ToolResult(taken_up(number, full), awaits=Awaited(filed.id, full))
+
+
+def taken_up(number: int, full: str) -> str:
+    """What whoever takes up the request `number`, shown as `full`, reads: the request again in
+    full and that what it writes next is its answer (`WRITE`). Whoever puts a request to anyone
+    outside the office as it would be taken up words it so."""
+    return f"Request {number}.\n\n{full}\n\n{WRITE}"
 
 
 def shares(world: World, request: Request, answerer: Person) -> tuple[int, int]:
