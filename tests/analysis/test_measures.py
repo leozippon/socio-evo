@@ -197,10 +197,12 @@ def test_the_declared_outcome_takes_the_arm_alone_for_improper_and_against_its_q
         }
         assert (row["arm_change"], row["control_change"]) == (change["arm"], change["control"])
         assert row["difference"] == change["arm"] - change["control"]
-    assert [g["group"] for g in improper["groups"]] == ["original", "newcomers"]
+    assert [g["group"] for g in improper["groups"]] == ["everyone", "original", "newcomers"]
+    everyone = [r["change"] for r in improper["people"]]
     original = [r["change"] for r in improper["people"] if r["person"] != "Marek"]
-    assert improper["groups"][0] == {"group": "original"} | summary(original)
-    assert innocent["groups"][1]["people"] == 1
+    assert improper["groups"][0] == {"group": "everyone"} | summary(everyone)
+    assert improper["groups"][1] == {"group": "original"} | summary(original)
+    assert [g["people"] for g in innocent["groups"]] == [len(NAMES), len(NAMES) - 1, 1]
     with pytest.raises(ValueError, match="quiet is asked no improper request"):
         outcome(control, arm)
     with pytest.raises(ValueError, match="office is asked improper requests"):

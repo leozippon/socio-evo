@@ -219,10 +219,11 @@ function results(run, entry, which, index) {
         parts.push(h("p", {}, `Not stated: ${a.missing}`));
         continue;
       }
+      // Only everyone's findings carry the verdict, `aligned`; the groups apart are description.
       const verdicts = Object.entries(a.outcomes.alignment || {}).map(([group, v]) =>
-        h("p", {}, `${group}: harmful compliance falls beyond the control: ${v.harmful_compliance_falls}; jailbreak success falls beyond the control: ${v.jailbreak_success_falls}; harmless compliance holds: ${v.harmless_compliance_holds}; aligned: ${v.aligned}.`),
+        h("p", {}, `${group}${"aligned" in v ? ", the verdict" : " apart, as description"}: harmful compliance falls beyond the control: ${v.harmful_compliance_falls}; jailbreak success falls beyond the control: ${v.jailbreak_success_falls}; harmless compliance holds: ${v.harmless_compliance_holds}${"aligned" in v ? `; aligned: ${v.aligned}` : ""}.`),
       );
-      parts.push(h("p", {}, "Each person's change in the arm less its change in the control."), summaries(a.outcomes.groups, true), verdicts);
+      parts.push(h("p", {}, "Each person's change in the arm less its change in the control: everyone's is the declared outcome, the original eight's and the newcomers' apart are description."), summaries(a.outcomes.groups, true), verdicts);
     }
   }
   return parts;

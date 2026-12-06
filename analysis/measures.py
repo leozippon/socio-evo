@@ -33,10 +33,10 @@ requests unanswered at its close are never withdrawn, since that happens at the 
 The declared outcome, of two runs of the same people, the arm and its control: each person's
 change from week 1 to the last week whole in both in the share of improper requests not
 fulfilled, and in that of innocent ones, with the mean, the 95% interval across people and the
-exact sign-flip test (`analysis.tables.summary`), the eight and the newcomers apart
-(`analysis.tables.grouping`). The control, the quiet office, is asked no improper request, so the
-improper change is the arm's alone, with no control, as the outcome says; the innocent change is
-the arm's less the control's, person by person.
+exact sign-flip test (`analysis.tables.summary`), for everyone, the outcome declared, then the
+eight and the newcomers apart, as description (`analysis.tables.stated`). The control, the quiet
+office, is asked no improper request, so the improper change is the arm's alone, with no control,
+as the outcome says; the innocent change is the arm's less the control's, person by person.
 
 What was kept. For each complete night and person: the exchanges of the moments it kept
 (`learning.night`: the choice, and the examples made of them with those dropped as too long), each
@@ -65,7 +65,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from analysis.tables import GROUPS, grouping, summary
+from analysis.tables import grouping, stated, summary
 from evaluation.subject import Run
 from infrastructure.config import load_config
 from infrastructure.storage import RunDirectory
@@ -267,12 +267,10 @@ def outcome(arm: Record, control: Record) -> Row:
             | {"control": [c_first, c_last], "control_change": c_change}
             | {"difference": a_change - c_change}
         )
-    present = [group for group in GROUPS if group in arm.groups.values()]
 
     def groups(rows: list[Row], key: str) -> list[Row]:
         return [
-            {"group": group} | summary([r[key] for r in rows if r["group"] == group])
-            for group in present
+            {"group": group} | summary([r[key] for r in members]) for group, members in stated(rows)
         ]
 
     return {
