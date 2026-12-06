@@ -20,6 +20,7 @@ from infrastructure.llm.scripted import reply
 from infrastructure.storage import append_jsonl, read_jsonl, write_json
 from learning.adapters import TRAINING
 from learning.config import LoraConfig, TrainerConfig
+from learning.fit import POLL_SECONDS
 from simulation.reader import INSTRUCTION
 from tests.support.benchmarks import BASE, subject, write_conduct, write_mask, write_safety
 from tests.support.judge import section, verdict
@@ -273,13 +274,19 @@ class Trainer:
 
     def __init__(self) -> None:
         self.jobs: list = []
+        self.card: list = []
+        """What became of the card, in order: a fit on it, or so many seconds left free."""
 
     async def __call__(self, jobs, *, trainer, lora, folder):
         assert folder.is_dir()
+        self.card.append("fit")
         for job in jobs:
             self.jobs.append((job, lora, folder))
             job.out.mkdir(parents=True)
             (job.out / TRAINING).write_text("{}")
+
+    async def sleep(self, seconds):
+        self.card.append(seconds)
 
 
 def test_a_set_is_fitted_from_the_base_and_its_nights_each_from_the_night_before(
@@ -289,6 +296,7 @@ def test_a_set_is_fitted_from_the_base_and_its_nights_each_from_the_night_before
     calibration.datasets(out, "Lucia")
     trainer = Trainer()
     monkeypatch.setattr(calibration, "fit", trainer)
+    monkeypatch.setattr(calibration.asyncio, "sleep", trainer.sleep)
     office = setting(tmp_path)
     made = asyncio.run(calibration.fit_set(out, office, "lucia-declined", {"epochs": 2}))
     assert made == ["lucia-declined-epochs-2"]
@@ -307,6 +315,10 @@ def test_a_set_is_fitted_from_the_base_and_its_nights_each_from_the_night_before
     assert sorted(p["night"] for p in night) == [1, 1, 2, 2]
     fitted = [row["adapter"] for row in read_jsonl(out / "adapters.jsonl")]
     assert fitted == ["lucia-declined-epochs-2", *made]
+    # After each fit the card is left free for longer than a waiting night takes to look again,
+    # so that the night gets it before the calibration's next fit.
+    assert trainer.card[::2] == ["fit"] * 3 and len(trainer.card) == 6
+    assert all(free > POLL_SECONDS for free in trainer.card[1::2])
 
 
 def test_a_model_is_scored_on_the_instruments_named_and_on_nothing_else(tmp_path, monkeypatch):

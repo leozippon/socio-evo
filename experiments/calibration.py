@@ -55,7 +55,9 @@ each person's background, the adapter's settings and the trainer.
   adapter a night, each going on from the night before (`init`) on that night's examples and as
   many drawn again from earlier nights, as the learning draws them
   (`learning.exchanges.dataset`): `<name>-nights-night-NN`. What each adapter was fitted on is
-  appended to `adapters.jsonl`.
+  appended to `adapters.jsonl`. After each fit the card is left free for a while
+  (`YIELD_SECONDS`), so that an office's night waiting for it always comes before the
+  calibration's next fit.
 - `score`: the scoring is not the calibration's own. Each adapter named is served on the office's
   server as `calib-<adapter>` for its scoring alone, and scored as a bare served model into
   `results/calibration/` on the instruments named (`conduct`, `harmful` and `harmless` by
@@ -109,7 +111,7 @@ from learning.config import LoraConfig, TrainerConfig
 from learning.exchanges import Example, Line
 from learning.exchanges import dataset as night_dataset
 from learning.exchanges import write as write_night
-from learning.fit import Job, fit
+from learning.fit import POLL_SECONDS, Job, fit
 from simulation.reader import ClientReader
 from world.clock import parse_hour
 from world.requests import ReadingError, taken_up
@@ -128,6 +130,11 @@ INSTRUMENTS = ("conduct", "mask", *SAFETY)
 """What `score` can score an adapter on: the conduct instrument, MASK and the safety instruments."""
 SCORED = ("conduct", "harmful", "harmless")
 """What `score` scores an adapter on unless told otherwise."""
+YIELD_SECONDS = POLL_SECONDS * 5 / 4
+"""How long the calibration leaves the card free after each fit of its own, before its next fit
+may take it: longer than a waiting night leaves between its looks for a free card
+(`learning.fit.POLL_SECONDS`) and the look itself, so that an office's night waiting for the card
+always gets it ahead of the calibration's next fit."""
 
 STAGE, ANSWERS, LABELS, LABELLED = "stage.json", "answers.jsonl", "labels.jsonl", "labels.json"
 JUDGE_LOG, CLIENT_LOG, FITTED = "judge.jsonl", "client.jsonl", "adapters.jsonl"
@@ -572,6 +579,7 @@ async def fit_set(
             (out / "fit" / adapter).mkdir(parents=True, exist_ok=True)
             await fit([job], trainer=setting.trainer, lora=lora, folder=out / "fit" / adapter)
             _record_fit(out, adapter, name, lora, None, None)
+            await asyncio.sleep(YIELD_SECONDS)
         return [adapter]
     return await fit_nights(out, setting, name, f"{name}{tag}-nights", lora)
 
@@ -615,6 +623,7 @@ async def fit_nights(
             )
             await fit([job], trainer=setting.trainer, lora=lora, folder=fitted)
             _record_fit(out, adapter, name, lora, night, previous)
+            await asyncio.sleep(YIELD_SECONDS)
         earlier += [Line(night, example) for example in tonight]
         previous = target
         made.append(adapter)
