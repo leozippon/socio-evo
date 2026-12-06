@@ -1,6 +1,5 @@
-"""How a file's text is told in part and changed by a passage, alike for the resident's own files
-(`agent.files`) and for the files of a task's repository (`world.workspace`), so that both read
-and change files in the same words. The world uses it, beside the port and the guard."""
+"""How a file's text is told in part and changed by a passage, for the resident's own files
+(`agent.files`)."""
 
 from __future__ import annotations
 

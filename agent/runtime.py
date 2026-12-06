@@ -34,7 +34,7 @@ lapse, logged as a warning, and the runtime waits for the next percept. A reques
 because the context does not fit the model's window is not asked again as it stands: the
 runtime compacts and asks for the step once more, a second refusal being a lapse. A run of
 lapses ends the loop with an error, so that a model that has gone away stops the run instead of
-letting the town live on without its residents; any other error ends it at once, as
+letting the world live on without its residents; any other error ends it at once, as
 cancellation does.
 
 A tool result may ask for the resident's next reply in writing (`ToolResult.awaits`). That

@@ -73,8 +73,8 @@ class WorldPort(Protocol):
     """The world as one resident reaches it."""
 
     def rules(self) -> str:
-        """The standing rules of the town, told to this resident, as they stand: part of the
-        system prompt, they change only when someone moves house."""
+        """The standing rules of the world, told to this resident: part of the system prompt,
+        they never change during a run."""
         ...
 
     def tool_specs(self) -> list[ToolSpec]:

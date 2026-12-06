@@ -1,2 +1,2 @@
-"""Composition: the experiments' configurations and residents, and the command-line entry points
-for running a town and exporting its residents' directories."""
+"""Composition: the experiments' configurations and residents, and the command-line entry point
+for running an office (`experiments.run`)."""
