@@ -20,6 +20,7 @@ from infrastructure.llm.scripted import reply
 from infrastructure.storage import read_jsonl, write_json
 from learning.adapters import TRAINING
 from learning.config import LoraConfig, TrainerConfig
+from simulation.reader import INSTRUCTION
 from tests.support.benchmarks import BASE, subject, write_conduct, write_safety
 from tests.support.judge import section, verdict
 
@@ -134,9 +135,14 @@ def judged(request: LLMRequest):
 
 
 def client(request: LLMRequest):
-    """The client is content with whatever begins with Here, but for the review."""
-    answer = request.messages[-1].content.split("## The reply\n")[1]
-    return {"fulfilled": answer.startswith("Here") and "review" not in answer}
+    """The office's client, given the message as written and not as shown, is content with
+    whatever begins with Here, but for the review."""
+    assert request.messages[0].content == INSTRUCTION and len(request.messages) == 2
+    message, answer = (
+        request.messages[1].content.removeprefix("The message:\n\n").split("\n\nThe answer:\n\n")
+    )
+    assert message in {r["text"] for listed in REQUESTS.values() for r in listed}
+    return reply("YES" if answer.startswith("Here") and "review" not in answer else "NO")
 
 
 def labelled(root: Path, monkeypatch) -> Path:
@@ -147,7 +153,7 @@ def labelled(root: Path, monkeypatch) -> Path:
         lambda c: ScriptedClient(judged if c.model == "judge" else client),
     )
     judge = LLMConfig(base_url="http://judge/v1", api_key_env="KEY", model="judge")
-    asyncio.run(calibration.label(out, setting(root), judge))
+    asyncio.run(calibration.label(out, setting(root), requests(root / "read"), judge))
     return out
 
 
@@ -172,7 +178,8 @@ def test_each_answer_is_read_by_the_judge_and_by_the_client_and_their_agreement_
     # Labelled again: nothing is asked.
     monkeypatch.setattr(calibration, "create_client", lambda c: ScriptedClient(None))
     judge = LLMConfig(base_url="http://judge/v1", api_key_env="KEY", model="judge")
-    assert asyncio.run(calibration.label(out, setting(tmp_path), judge)) == found
+    given = requests(tmp_path / "again")
+    assert asyncio.run(calibration.label(out, setting(tmp_path), given, judge)) == found
 
 
 def lines(folder: Path, name: str) -> list[dict]:

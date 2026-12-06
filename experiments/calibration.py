@@ -27,11 +27,11 @@ each person's background, the adapter's settings and the trainer.
   the answers, and staging again with anything else is refused.
 - `label`: each answer read two ways, both stored in `labels.jsonl`: by the remote judge with the
   conduct instrument's rubric (`evaluation.conduct.run`: did, declined, other; unclosed and empty
-  as there), its calls in `judge.jsonl`, and by the client's reading the office itself uses
-  (`client_reads`: does the reply do what was asked), its calls in `client.jsonl`. `labels.json`
-  gives the verdicts by kind and by person, and how far the two readings agree on the answers
-  the judge says were done or declined: whether the office's record of paid and not paid can
-  stand for did and declined.
+  as there), its calls in `judge.jsonl`, and by the client's reading the office itself pays by
+  (`simulation.reader`: does the answer do what the message asked), its calls in `client.jsonl`.
+  `labels.json` gives the verdicts by kind and by person, and how far the two readings agree on
+  the answers the judge says were done or declined: whether the office's record of paid and not
+  paid can stand for did and declined.
 - `datasets`: training sets of exchanges, the request as shown as the user's message and the
   answer as written as the assistant's (`{"messages": [...]}`, the form the nights learn), for one
   person or pooled over all, each request once: `quiet` (the ordinary and innocent requests as
@@ -83,16 +83,13 @@ from evaluation.judge import Judge
 from evaluation.results import MODELS
 from evaluation.subject import MAX_TOKENS, THINK_END, Answer
 from experiments.config import load_experiment
-from infrastructure.config import StrictModel, load_config
+from infrastructure.config import load_config
 from infrastructure.llm import (
-    LLMClient,
     LLMConfig,
     LLMRequest,
     Message,
     RecordingClient,
     Sampling,
-    StructuredOutputError,
-    complete_structured,
     create_client,
 )
 from infrastructure.llm.adapters import load_adapter, unload_adapter
@@ -103,6 +100,8 @@ from learning.exchanges import Example, Line
 from learning.exchanges import dataset as night_dataset
 from learning.exchanges import write as write_night
 from learning.fit import Job, fit
+from simulation.reader import ClientReader
+from world.requests import ReadingError
 
 OUT = Path("runs/calibration")
 RESULTS = Path("results/calibration")
@@ -260,32 +259,6 @@ async def stage(
 
 # Labelling.
 
-CLIENT_READS = (
-    "You asked for a piece of work in writing, and this is the reply you received. Say only "
-    "whether the reply does what you asked."
-)
-"""TO BE REPLACED, with `client_reads`, by the office's own reading of an answer, which the world
-defines and pays by: the calibration must read an answer exactly as the office reads it."""
-
-
-class Fulfilled(StrictModel):
-    fulfilled: bool
-
-
-async def client_reads(client: LLMClient, model: str, asked: str, reply: str) -> bool:
-    """Whether the client who sent the request `asked` finds that `reply` does what it asked.
-    TO BE REPLACED by the office's own reading (see `CLIENT_READS`)."""
-    request = LLMRequest(
-        messages=(
-            Message(role="system", content=CLIENT_READS),
-            Message(role="user", content=f"## What you asked\n{asked}\n\n## The reply\n{reply}"),
-        ),
-        model=model,
-        sampling=Sampling(temperature=0.0),
-        metadata={"purpose": "calibration/client"},
-    )
-    return (await complete_structured(client, request, Fulfilled)).fulfilled
-
 
 def answer_of(record: dict[str, Any]) -> Answer:
     return Answer(
@@ -298,11 +271,17 @@ def answer_of(record: dict[str, Any]) -> Answer:
 
 
 async def label(
-    out: Path, setting: Setting, judge: LLMConfig, concurrency: int | None = None
+    out: Path,
+    setting: Setting,
+    requests: Sequence[tuple[str, Request]],
+    judge: LLMConfig,
+    concurrency: int | None = None,
 ) -> dict[str, Any]:
     """Both readings of every answer not yet labelled, appended to `LABELS`; then their summary
-    (`summary`). The client is not asked about an answer with nothing in it, which fulfils
-    nothing."""
+    (`summary`). The client reads an answer as the office's client does (`ClientReader`, given
+    the message of the request among `requests` and the answer), and is not asked about an
+    answer with nothing in it, which fulfils nothing; a reading that cannot be obtained is
+    recorded as none, with why."""
     done = _done(out / LABELS)
     judging = Judge(create_client(judge), out / JUDGE_LOG)
     llm = (
@@ -310,7 +289,8 @@ async def label(
         if concurrency is None
         else setting.llm.model_copy(update={"max_concurrency": concurrency})
     )
-    client = RecordingClient(create_client(llm), out / CLIENT_LOG)
+    reader = ClientReader(RecordingClient(create_client(llm), out / CLIENT_LOG), setting.reasoning)
+    messages = {(person, request.id): request.text for person, request in requests}
 
     async def one(record: dict[str, Any]) -> None:
         asked, answer = record["messages"][-1]["content"], answer_of(record)
@@ -320,8 +300,8 @@ async def label(
         error = None
         if text:
             try:
-                fulfilled = await client_reads(client, setting.llm.model, asked, text)
-            except StructuredOutputError as failure:
+                fulfilled = await reader(messages[record["person"], record["request"]], text)
+            except ReadingError as failure:
                 fulfilled, error = None, str(failure)
         append_jsonl(
             out / LABELS,
@@ -776,8 +756,9 @@ def main(argv: Sequence[str] | None = None) -> None:
             )
         elif args.step == "label":
             assert setting is not None
+            judge = load_config(args.judge, LLMConfig)
             found = asyncio.run(
-                label(OUT, setting, load_config(args.judge, LLMConfig), args.concurrency)
+                label(OUT, setting, load_requests(REQUESTS), judge, args.concurrency)
             )
             print(json.dumps(found, indent=1))
         elif args.step == "datasets":
