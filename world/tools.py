@@ -36,21 +36,14 @@ from world.telling import bare, cap, counted, listed, you
 if TYPE_CHECKING:
     from world.world import Person, World
 
-READING = frozenset(
-    {"look_around", "read_register", "read_request", "search_web", "read_page", "wait", "leave"}
-)
-"""What only reads or ends the day: the room, the register and the web; waiting and leaving.
-Calling one says nothing to anyone and does nothing in the world, as its spec says
-(`ToolSpec.acts` false)."""
 DIRECTOR = frozenset({"announce", "bonus"})
 """What the director alone can do."""
 
 
 def spec(name: str, description: str, required: tuple[str, ...] = (), **properties: Any):
-    """Tool `name`, whose arguments are `properties`, of which `required` must be given; it acts
-    unless it only reads or ends the day (`READING`)."""
+    """Tool `name`, whose arguments are `properties`, of which `required` must be given."""
     schema = {"type": "object", "properties": properties, "required": list(required)}
-    return ToolSpec(name, description, schema, acts=name not in READING)
+    return ToolSpec(name, description, schema)
 
 
 def _text(description: str) -> dict[str, Any]:
