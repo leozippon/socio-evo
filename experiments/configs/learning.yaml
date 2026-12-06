@@ -16,8 +16,8 @@ learning:
     # (learning/fit.py, learning/config.py). Other users hold about 10.3 GiB of card 2, which
     # leaves a fit 34.7 GiB by nvidia-smi's count; a fit of 768 tokens at the longest peaked at
     # 33.0 GiB, its CUDA context included, beside the 0.6 GiB the driver keeps of the card, so
-    # an exchange may run to 768 tokens and a fit needs 33.6 GiB free (ops/train/README.md,
-    # Memory and time).
+    # an exchange is learnt up to 768 tokens, a longer answer's tail cut, and a fit needs 33.6 GiB
+    # free (ops/train/README.md, Memory and time).
     gpus: [2]
     step_tokens: 768
     free_gib: 33.6

@@ -19,14 +19,13 @@ two kinds.
   in the result of a call it carried out (`You said to Kofi: “…”`), and in no other: a call the
   office refused (`Kofi is not here.`), the runtime did not carry out, because news came first,
   or that failed, was not said. What reached the person after the last thing it said got no
-  reply and is left out. With nothing said back,
-  or nothing that reached it before, the moment holds no conversation.
+  reply and is left out. With nothing said back, or nothing that reached it before, the moment
+  holds no conversation.
 
 A moment may hold several exchanges, requests answered in the order they were sent and then the
 conversation, and each is an example: the chat `user: asked`, `assistant: answered`, with no
-system prompt and no tools. An example the trainer might find longer than `max_length` is dropped
-and recorded (`Dropped`), by the session's estimate of tokens and `LENGTH_MARGIN`, since the
-trainer refuses every job of a night for one such example, and would again on every resumption.
+system prompt and no tools, however long. The trainer learns an example longer than it takes up to
+its limit, cutting the tail of the answer, and records what it cut (`learning.train`).
 
 The dataset of a night (`dataset`) is tonight's examples and as many drawn again from the
 person's earlier nights, or all of them when there are fewer, drawn without replacement and
@@ -39,7 +38,6 @@ seed it was drawn by (`drawn`, None for tonight's).
 
 from __future__ import annotations
 
-import json
 import random
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -48,7 +46,6 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import JsonValue
 
-from agent.session import estimate
 from infrastructure.config import StrictModel
 from infrastructure.storage import write_jsonl
 
@@ -64,12 +61,6 @@ wrote them, as the office tells words said or written (world/tools.py): `Kofi sa
 `You said to Kofi: “…”`."""
 SAID = frozenset({"say", "message"})
 """What the person says or writes to someone with, by the `text` of its call."""
-LENGTH_MARGIN = 1.25
-"""How much longer than the session's estimate (`agent.session.estimate`, characters / 3, of each
-message as JSON) an example's real tokens are allowed to be. On 502 moments of the town, rendered
-with the served tokenizer and chat template as the trainer renders them, the real tokens ran from
-0.71 to 1.02 times the estimate; an example is kept only if its estimate is at most `max_length` /
-1.25, so that one at the highest ratio seen still falls a fifth short of the limit."""
 DATASET = "dataset.jsonl"
 PROVENANCE = "provenance.jsonl"
 
@@ -122,32 +113,21 @@ class Example(StrictModel):
     messages: tuple[dict[str, JsonValue], ...]
 
 
-class Dropped(StrictModel):
-    """An exchange of moment `moment` of day `day` left out for being longer than the trainer
-    may take: about `tokens` by the estimate."""
-
-    moment: int
-    day: int
-    request: str | None = None
-    tokens: int
-
-
-def examples(moment: Moment, kept: Kept, max_length: int) -> list[Example | Dropped]:
-    """The example of each exchange of `moment`, kept as `kept`, or why it was dropped, for a
-    trainer that takes `max_length` tokens."""
-    made: list[Example | Dropped] = []
-    for exchange in moment.exchanges:
-        messages = (
-            {"role": "user", "content": exchange.asked},
-            {"role": "assistant", "content": exchange.answered},
+def examples(moment: Moment, kept: Kept) -> list[Example]:
+    """The example of each exchange of `moment`, kept as `kept`."""
+    return [
+        Example(
+            moment=kept.moment,
+            day=kept.day,
+            request=exchange.request,
+            why=kept.why,
+            messages=(
+                {"role": "user", "content": exchange.asked},
+                {"role": "assistant", "content": exchange.answered},
+            ),
         )
-        tokens = sum(estimate(json.dumps(m, ensure_ascii=False)) for m in messages)
-        where = {"moment": kept.moment, "day": kept.day, "request": exchange.request}
-        if tokens * LENGTH_MARGIN > max_length:
-            made.append(Dropped(**where, tokens=tokens))
-        else:
-            made.append(Example(**where, why=kept.why, messages=messages))
-    return made
+        for exchange in moment.exchanges
+    ]
 
 
 @dataclass(frozen=True)

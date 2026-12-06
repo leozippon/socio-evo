@@ -6,8 +6,8 @@ weights of a few bytes that tell its dataset and its `init` apart, and `training
 job's `out`, which must not exist; a job's `init`, when it names one, must be an adapter directory.
 `training.json` records, as the real trainer's does, the job's name, the base, the dataset with
 its SHA-256, the `init` with the SHA-256 of its weights, the settings, the number of examples, the
-steps with the loss of each, one step an example an epoch, the loss falling, and the seconds the
-job took. It appends what it was asked, with
+steps with the loss of each, one step an example an epoch, the loss falling, nothing cut or left
+out for its length, and the seconds the job took. It appends what it was asked, with
 `CUDA_VISIBLE_DEVICES` and its process id, to the file named by `FAKE_TRAINER_RECORD` if that is
 set. These make it behave as the tests need:
 
@@ -116,6 +116,8 @@ def _fit(argv: list[str]) -> int:
             "examples": len(examples),
             "steps": steps,
             "loss": [round(2.0 / (1 + step / 2), 4) for step in range(steps)],
+            "cut": [],
+            "dropped": [],
             "wall_seconds": round(time.monotonic() - started, 3),
         }
         (out / "training.json").write_text(json.dumps(record))

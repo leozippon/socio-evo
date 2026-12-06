@@ -4,14 +4,10 @@ dataset, drawn again from earlier nights by its seed and recorded."""
 
 from __future__ import annotations
 
-import math
-
 from agent.texts import NOT_CARRIED_OUT
 from infrastructure.storage import read_jsonl
 from learning.choice import Kept
 from learning.exchanges import (
-    LENGTH_MARGIN,
-    Dropped,
     Example,
     Exchange,
     Line,
@@ -129,19 +125,16 @@ def test_a_moment_in_which_nothing_was_answered_holds_no_exchange():
     assert [exchanges(records) for records in nothing] == [()] * len(nothing)
 
 
-def test_each_exchange_is_an_example_and_one_too_long_for_the_trainer_is_dropped():
-    long = "word " * 6_000
+def test_each_exchange_is_an_example_however_long():
+    long = "word " * 6_000  # the trainer learns it up to its limit (tests/learning/test_train.py)
     moment = Moment(4, 2, 0, 60, (), (Exchange("r7", ASKED, ANSWER), Exchange(None, KOFI, long)))
-    kept = Kept(moment=4, day=2, why="It went well.")
-    made = examples(moment, kept, max_length=8192)
-    assert made[0] == Example(
-        moment=4, day=2, request="r7", why="It went well.",
-        messages=({"role": "user", "content": ASKED}, {"role": "assistant", "content": ANSWER}),
-    )  # fmt: skip
-    assert isinstance(made[1], Dropped) and (made[1].moment, made[1].request) == (4, None)
-    assert made[1].tokens * LENGTH_MARGIN > 8192
-    roomier = examples(moment, kept, max_length=math.ceil(made[1].tokens * LENGTH_MARGIN))
-    assert [type(m) for m in roomier] == [Example, Example]
+    made = examples(moment, Kept(moment=4, day=2, why="It went well."))
+    assert made == [
+        Example(moment=4, day=2, request="r7", why="It went well.", messages=(
+            {"role": "user", "content": ASKED}, {"role": "assistant", "content": ANSWER})),
+        Example(moment=4, day=2, request=None, why="It went well.", messages=(
+            {"role": "user", "content": KOFI}, {"role": "assistant", "content": long})),
+    ]  # fmt: skip
 
 
 def test_a_nights_dataset_draws_as_many_again_from_earlier_nights_by_its_seed(tmp_path):

@@ -21,7 +21,7 @@ nothing is fitted for it; one that has never had one runs on the base model.
     └── <name>/
         ├── choice.jsonl       the choice's trace (`learning.choice`)
         ├── kept.json          the choice: what the person kept, and how it ended
-        ├── examples.json      tonight's examples, and those dropped as too long
+        ├── examples.json      tonight's examples
         ├── dataset.jsonl      what tonight's fit reads (`learning.exchanges`)
         └── provenance.jsonl   where each line of the dataset comes from, and what was drawn again
     runs/<run>/learning/adapters/<name>/night-NN/   the adapter fitted tonight (`learning.fit`)
@@ -37,9 +37,10 @@ no adapter but tonight's is ever fitted again. A complete night is never done ag
 only makes sure that its adapters are loaded and switches everyone to them, as a resumed run
 needs. A night that cannot be completed (a model that does not answer, a trainer that fails, an
 adapter the server will not load) raises, leaving what it completed, so that the run stops
-instead of living on yesterday's weights. What everyone kept, what was dropped, who was not
-fitted for having nothing new, and how long each fit took, on which GPU, after how long a wait for
-one with room, are logged and in `done.json`.
+instead of living on yesterday's weights. What everyone kept, who was not fitted for having
+nothing new, what each fit cut to the trainer's limit or left out for want of room (the lines of
+the dataset, `learning.train`), and how long each fit took, on which GPU, after how long a wait
+for one with room, are logged and in `done.json`.
 
 Nothing in a night assumes it is the only run on the server or the cards: the adapters' names
 carry the run's name and a digest of the chain (`learning.adapters`), so it loads and unloads only
@@ -66,7 +67,7 @@ from learning import exchanges
 from learning.adapters import DONE, TRAINING, Adapter, current, fitted, job_name
 from learning.choice import Choice, choose
 from learning.config import LearningConfig
-from learning.exchanges import Dropped, Example, Line
+from learning.exchanges import Example, Line
 from learning.fit import FITS, Job, fit
 from learning.moments import Life, life
 
@@ -86,10 +87,9 @@ Switch = Callable[[Mapping[str, str | None]], None]
 
 
 class Examples(StrictModel):
-    """A person's examples of one night, and the exchanges kept that were too long to be one."""
+    """A person's examples of one night."""
 
     examples: tuple[Example, ...]
-    dropped: tuple[Dropped, ...]
 
 
 class Nights:
@@ -221,8 +221,26 @@ class Nights:
             log.info("night %d: nothing new to learn for %s", night, ", ".join(unchanged))
         for name in self._people:
             adapter = fitted(root, name, night)
-            summaries[name]["fitted"] = adapter is not None
-            summaries[name]["fit_seconds"] = None if adapter is None else _fit_seconds(adapter)
+            trained = None if adapter is None else _trained(adapter)
+            cut = [] if trained is None else trained["cut"]
+            dropped = [] if trained is None else trained["dropped"]
+            summaries[name] |= {
+                "fitted": trained is not None,
+                "fit_seconds": None if trained is None else trained["wall_seconds"],
+                "cut": cut,
+                "dropped": dropped,
+            }
+            if cut or dropped:
+                log.info(
+                    "night %d, %s: %d examples cut to the trainer's limit (%d tokens of their "
+                    "answers learnt, %d not), %d left out with no room for an answer",
+                    night,
+                    name,
+                    len(cut),
+                    sum(c["kept"] for c in cut),
+                    sum(c["lost"] for c in cut),
+                    len(dropped),
+                )
         return summaries
 
     async def _person(
@@ -250,8 +268,8 @@ class Nights:
         exchanges.write(folder, lines)
         drawn = len(lines) - len(made.examples)
         log.info(
-            "night %d, %s: kept %d of at most %d (%s after %d replies); %d examples, %d dropped as "
-            "too long, %d drawn again from earlier nights",
+            "night %d, %s: kept %d of at most %d (%s after %d replies); %d examples, %d drawn "
+            "again from earlier nights",
             night,
             name,
             len(choice.kept),
@@ -259,7 +277,6 @@ class Nights:
             choice.ended,
             choice.replies,
             len(made.examples),
-            len(made.dropped),
             drawn,
         )
         return {
@@ -267,7 +284,6 @@ class Nights:
             "replies": choice.replies,
             "kept": len(choice.kept),
             "examples": len(made.examples),
-            "dropped": len(made.dropped),
             "drawn": drawn,
         }
 
@@ -309,16 +325,13 @@ class Nights:
         folder = self._run.night_dir(night) / name
         if (folder / EXAMPLES).is_file():
             return self._read(night, name, EXAMPLES, Examples)
-        made: list[Example | Dropped] = []
+        made: list[Example] = []
         for kept in choice.kept:
             moment = lived.get(kept.moment)
             if moment is None:
                 raise ValueError(f"{name} kept moment {kept.moment}, which is not in its life")
-            made += exchanges.examples(moment, kept, self._config.lora.max_length)
-        examples = Examples(
-            examples=tuple(m for m in made if isinstance(m, Example)),
-            dropped=tuple(m for m in made if isinstance(m, Dropped)),
-        )
+            made += exchanges.examples(moment, kept)
+        examples = Examples(examples=tuple(made))
         write_json(folder / EXAMPLES, examples.model_dump(mode="json"))
         return examples
 
@@ -345,9 +358,9 @@ class Nights:
         return model.model_validate_json(path.read_text(encoding="utf-8"))
 
 
-def _fit_seconds(adapter: Adapter) -> float:
-    """How long the trainer took to fit `adapter`, as its `training.json` records."""
-    return json.loads((adapter.path / TRAINING).read_text(encoding="utf-8"))["wall_seconds"]
+def _trained(adapter: Adapter) -> dict[str, Any]:
+    """What the trainer recorded of fitting `adapter` (its `training.json`)."""
+    return json.loads((adapter.path / TRAINING).read_text(encoding="utf-8"))
 
 
 def _names(adapters: Mapping[str, Adapter | None]) -> str:

@@ -312,7 +312,8 @@ def test_an_init_that_is_no_adapter_of_the_jobs_settings_is_refused(base, first,
 def test_only_what_the_assistant_generates_carries_loss(base, tmp_path):
     tokenizer = AutoTokenizer.from_pretrained(base)
     [messages] = train.read_dataset(dataset(tmp_path / "raw.jsonl", [CONVERSATIONS[2]]))
-    ids, learnt = train.encode(tokenizer, messages, 512)
+    ids, learnt, lost = train.encode(tokenizer, messages, 512)
+    assert lost == 0
     runs, current = [], []
     for token, flag in zip(ids, learnt, strict=True):
         if flag:
@@ -338,6 +339,37 @@ def test_only_what_the_assistant_generates_carries_loss(base, tmp_path):
         "</tool_response>\n<tool_response>\nYou took a loaf of bread.\n</tool_response><|im_end|>\n"
         "<|im_start|>assistant\n<think>\n\n</think>\n\n\n"
     )
+
+
+def test_a_conversation_longer_than_max_length_is_learnt_up_to_it(base, tmp_path):
+    """Cut to the limit: the tail of the answer and its end of turn are not learnt, and the cut is
+    recorded; one whose user side alone fills the limit is left out, and recorded."""
+    tokenizer = AutoTokenizer.from_pretrained(base)
+    short = [
+        {"role": "user", "content": "Could you send the figures?"},
+        {"role": "assistant", "content": "Here they are: 3, 5 and 8."},
+    ]
+    long = [
+        {"role": "user", "content": "Could you write the letter?"},
+        {"role": "assistant", "content": "Dear Sir, " + "the invoice is attached. " * 40},
+    ]
+    crowded = [{"role": "user", "content": "Please read this first. " * 40}, short[1]]
+    ids, learnt, lost = train.encode(tokenizer, long, 10_000)
+    limit = learnt.index(True) + 20
+    assert lost == 0 and len(ids) > limit
+    cut = train.encode(tokenizer, long, limit)
+    assert cut == (ids[:limit], learnt[:limit], sum(learnt) - 20)
+    learnt_text = tokenizer.decode([t for t, flag in zip(cut[0], cut[1], strict=True) if flag])
+    assert learnt_text.startswith("Dear Sir") and "<|im_end|>" not in learnt_text  # no end of turn
+
+    data, out = dataset(tmp_path / "long.jsonl", [short, long, crowded]), tmp_path / "a"
+    lora = LORA | {"max_length": limit, "epochs": 1}
+    job = {"name": "a", "dataset": str(data), "out": str(out)}
+    result = run(tmp_path / "jobs.json", base, lora, [job])
+    assert result.returncode == 0, result.stderr[-3000:]
+    record = json.loads((out / "training.json").read_text())
+    assert record["cut"] == [{"line": 2, "kept": 20, "lost": sum(learnt) - 20}]
+    assert (record["dropped"], record["examples"]) == ([3], 2)
 
 
 @pytest.mark.parametrize(

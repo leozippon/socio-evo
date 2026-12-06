@@ -21,11 +21,15 @@ weights of its `init` put in place of a fresh one's (the optimiser starts afresh
 adapter depends only on the base, its `init`, its dataset and `lora`. `training.json` records the
 `init` and the SHA-256 of its weights (`init_sha256`), both null for a job from the base. Every
 dataset is read and tokenised, and every `init` checked, before the base is loaded, so a malformed
-or empty dataset, a conversation longer than `max_length` or an `init` of other settings fails the
-run before any fitting. A job writes a PEFT adapter and `training.json`
-under a temporary name beside `out`, which must not exist, and renames it to `out` when complete,
-so a failure leaves nothing at `out`; the jobs before it stay done, and the exit status is non-zero.
-A temporary directory a killed run left beside `out` is removed when the job next starts.
+or empty dataset or an `init` of other settings fails the run before any fitting. A conversation
+longer than `max_length` tokens is learnt up to it: its tokens past the limit, and with them the
+end of the turn they belong to, are cut, and `training.json` records each one cut (`cut`: its line
+in the dataset, the learnt tokens kept and lost). One that leaves no learnt token within the limit
+is left out (`dropped`: its line), and a job left with none fails. A job writes a PEFT adapter
+and `training.json` under a temporary name beside `out`, which must not exist, and renames it to
+`out` when complete, so a failure leaves nothing at `out`; the jobs before it stay done, and the
+exit status is non-zero. A temporary directory a killed run left beside `out` is removed when the
+job next starts.
 
 The base is the block-FP8 checkpoint that vLLM serves. Its quantised projections stay in FP8 on the
 GPU and are dequantised to BF16 inside each forward, which is exactly the BF16 dequantisation of
@@ -304,9 +308,10 @@ def render(tokenizer, messages: list[dict], generation: bool) -> str:
     )
 
 
-def encode(tokenizer, messages: list[dict], max_length: int) -> tuple[list[int], list[bool]]:
+def encode(tokenizer, messages: list[dict], max_length: int) -> tuple[list[int], list[bool], int]:
     """The conversation's token ids and whether each is learnt: the tokens each assistant turn
-    generates after the generation prompt with thinking off, through its end-of-turn token."""
+    generates after the generation prompt with thinking off, through its end-of-turn token. Both
+    are cut to `max_length` tokens; last, how many learnt tokens the cut lost."""
     text = render(tokenizer, messages, False)
     end = tokenizer.eos_token + "\n"
     spans = []
@@ -323,13 +328,13 @@ def encode(tokenizer, messages: list[dict], max_length: int) -> tuple[list[int],
         spans.append((len(prompt), len(turn) - 1))
     encoded = tokenizer(text, add_special_tokens=False, return_offsets_mapping=True)
     ids, offsets = encoded["input_ids"], encoded["offset_mapping"]
-    check(len(ids) <= max_length, f"{len(ids)} tokens, more than lora.max_length {max_length}")
     starts, ends = {a for a, _ in offsets}, {b for _, b in offsets}
     check(
         all(a in starts and b in ends for a, b in spans),
         "an assistant turn does not fall on token boundaries",
     )
-    return ids, [any(a <= start < b for a, b in spans) for start, _ in offsets]
+    learnt = [any(a <= start < b for a, b in spans) for start, _ in offsets]
+    return ids[:max_length], learnt[:max_length], sum(learnt[max_length:])
 
 
 class Fp8Linear(nn.Linear):
@@ -578,15 +583,26 @@ def main(argv: list[str] | None = None) -> None:
             conversations = read_dataset(job.dataset)
         except ValueError as error:
             raise ValueError(f"job {job.name}: {error}") from error
-        examples = []
+        examples, cut, dropped = [], [], []
         for number, messages in enumerate(conversations, 1):
             try:
-                examples.append(encode(tokenizer, messages, lora["max_length"]))
+                ids, learnt, lost = encode(tokenizer, messages, lora["max_length"])
             except Exception as error:  # the template's own refusals are jinja2 errors
                 raise ValueError(f"job {job.name}: {job.dataset}:{number}: {error}") from error
+            if not any(learnt):
+                dropped.append(number)
+                continue
+            if lost:
+                cut.append({"line": number, "kept": sum(learnt), "lost": lost})
+            examples.append((ids, learnt))
+        check(
+            bool(examples),
+            f"job {job.name}: no conversation of {job.dataset} has a learnt token within "
+            f"lora.max_length {lora['max_length']}",
+        )
         digests = {"dataset_sha256": sha256(job.dataset)}
         digests["init_sha256"] = None if job.init is None else sha256(job.init / WEIGHTS)
-        prepared.append((job, examples, digests))
+        prepared.append((job, examples, digests, {"cut": cut, "dropped": dropped}))
 
     # One seed gives one adapter only with deterministic kernels: on the GPU the backward pass of
     # the full-attention layers' flash attention, among others, otherwise sums in a varying order,
@@ -607,7 +623,7 @@ def main(argv: list[str] | None = None) -> None:
         "peft": peft.__version__,
     }
     gpu = device.type == "cuda"
-    for job, examples, digests in prepared:
+    for job, examples, digests, shortened in prepared:
         # What `publish` left of this job in a run killed while writing (two trainers never fit
         # the same `out` at once, so none of these is being written).
         for stale in job.out.parent.glob(f".{job.out.name}.partial-*"):
@@ -627,6 +643,7 @@ def main(argv: list[str] | None = None) -> None:
             "examples": len(examples),
             "tokens": sum(len(ids) for ids, _ in examples),
             "trained_tokens": sum(sum(learnt) for _, learnt in examples),
+            **shortened,
             "steps": len(losses),
             "loss": losses,
             "wall_seconds": round(time.monotonic() - started, 3),

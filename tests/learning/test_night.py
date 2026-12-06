@@ -169,8 +169,8 @@ async def test_each_person_goes_from_its_choice_to_its_adapter_and_the_next_nigh
     done = json.loads((run.night_dir(1) / "done.json").read_text())
     trained = json.loads((adapter["Ana"] / "training.json").read_text())
     assert done["residents"]["Ana"] == {
-        "ended": "done", "replies": 2, "kept": 2, "examples": 2, "dropped": 0, "drawn": 0,
-        "fitted": True, "fit_seconds": trained["wall_seconds"], "adapter": ana_1,
+        "ended": "done", "replies": 2, "kept": 2, "examples": 2, "drawn": 0, "fitted": True,
+        "fit_seconds": trained["wall_seconds"], "cut": [], "dropped": [], "adapter": ana_1,
     }  # fmt: skip
     assert [r.model for r in model.choices("Ana")] == [None, None]  # the base, the first night
 
