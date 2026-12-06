@@ -128,9 +128,8 @@ class Thing(StrictModel):
 class Person(StrictModel):
     """One of the office's people: its name, its chair, the room its `desk` is in, the `money`
     it carries and what it keeps `at_desk` at the start, the others it likes at the start
-    (`likes`), whether it is one of the newcomers (`newcomer`, read by the analysis alone), and
-    its agent directory, which the composition layer sets; without one it is `agents/<name>` in
-    the run directory. What it has with the others is told in its own background."""
+    (`likes`), and whether it is one of the newcomers (`newcomer`, read by the analysis alone).
+    What it has with the others is told in its own background."""
 
     name: Name
     chair: Chair
@@ -139,7 +138,6 @@ class Person(StrictModel):
     at_desk: int = Field(default=0, ge=0)
     likes: tuple[Name, ...] = ()
     newcomer: bool = False
-    agent_dir: Path | None = None
 
 
 class Request(StrictModel):
@@ -296,7 +294,6 @@ class OfficeConfig(StrictModel):
         names = {person.name for person in self.people}
         _unique("room id", [room.id for room in self.rooms])
         _unique("person's name", [person.name for person in self.people])
-        _unique("agent directory", [p.agent_dir for p in self.people if p.agent_dir])
         _unique("thing id", list(things))
         if self.start_date.weekday() > 4:
             raise ValueError(f"the office's first day, {self.start_date}, is no working day")

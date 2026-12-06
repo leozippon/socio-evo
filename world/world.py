@@ -160,7 +160,7 @@ class World:
         clock: Clock | ManualClock | None = None,
     ) -> None:
         run = RunDirectory(run_dir)
-        directories = {p.name: p.agent_dir or run.agent_dir(p.name) for p in config.people}
+        directories = {p.name: run.agent_dir(p.name) for p in config.people}
         missing = [str(path) for path in directories.values() if not path.is_dir()]
         if missing:
             raise FileNotFoundError(f"missing agent directories: {', '.join(missing)}")
