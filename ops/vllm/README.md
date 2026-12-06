@@ -37,13 +37,24 @@ The weights are the vendor's block-FP8 checkpoint at `/Data2/lzp/models/Qwen3.8-
 
 Several choices were adopted from the L20 deployment in `/Data/lzp/vllm-service` and kept because they measured faster here:
 
-- Matrix products use vLLM's Triton FP8 kernel with five L20-tuned configuration files, instead of the Marlin kernel vLLM picks by default on this GPU, which dequantises to BF16. The files were copied from that deployment's environment into the `vllm` environment's `vllm/model_executor/layers/quantization/utils/configs/` (shapes N,K = 8192,5120; 7168,5120; 17408,5120; 5120,3072; 5120,8704; they apply only to two-card replicas). They are not part of the vLLM package, so reinstalling vLLM removes them and must be followed by copying them again.
+- Matrix products use vLLM's Triton FP8 kernel with five L20-tuned configuration files, instead of the Marlin kernel vLLM picks by default on this GPU, which dequantises to BF16. The files came from that deployment's environment and are kept in `triton/` (shapes N,K = 8192,5120; 7168,5120; 17408,5120; 5120,3072; 5120,8704; they apply only to two-card replicas). They are not part of the vLLM package; `setup-env.sh` copies them into it.
 - The KV cache is FP8 (`fp8_e4m3`), which uses the FlashInfer attention backend and doubles capacity to 1,535,199 tokens per replica, 5.86 full-length contexts. The checkpoint ships no KV scales, so vLLM warns that it uses a scale of 1.0; the reference deployment's accuracy study found no regression from this, and the long-context checks below pass.
 - Prefill is chunked at 8,192 tokens per step, engines are bound to their NUMA node, and sampling uses FlashInfer.
 
 Prefix caching on this hybrid model works in blocks of 784 tokens, so up to 783 tokens at the end of a shared prefix are recomputed. The model's multi-token-prediction head is not used: the reference deployment measured it slower at 4–8 concurrent requests, where speculation no longer pays, and it rejects `min_p` and `logit_bias`.
 
-The environment needed three local repairs, all inside `~/miniconda3/envs/vllm`. Packages in `~/.local` shadow the environment's own, so the script sets `PYTHONNOUSERSITE=1`. FlashInfer's precompiled kernels are hosted on GitHub, which this machine cannot reach, so FlashInfer compiles its kernels on first use (cached in `~/.cache/flashinfer`); that needed the pip CUDA compiler pinned to the 13.0 release matching PyTorch (`cuda-toolkit[nvcc,nvvm]==13.0.3`) and two links in `site-packages/nvidia/cu13` (`lib64` → `lib`, `libcudart.so` → `libcudart.so.13`).
+## Environment
+
+The server runs from its own Python 3.12 virtual environment, `/Data2/lzp/envs/socio-evo-vllm`, beside the trainer's on `/Data2`, its packages hard-linked from the uv cache shared on `/Data2/lzp/uv-cache`. It holds vLLM 0.32.0 with torch 2.13.0 built for CUDA 13.0, FlashInfer 0.7.0.post1, and transformers 5.19.0, the trainer's release, so that the chat template renders the same in serving and in training. `requirements.in` lists the pins and `requirements.txt` is the complete lock compiled from it. `setup-env.sh` creates the environment, or brings an existing one back to exactly the lock, and makes its local repairs; it can be run again at any time:
+
+```bash
+ops/vllm/setup-env.sh
+# after changing a pin in requirements.in:
+UV_CACHE_DIR=/Data2/lzp/uv-cache uv pip compile ops/vllm/requirements.in -o ops/vllm/requirements.txt \
+  --python-version 3.12 --python-platform x86_64-manylinux_2_28 --no-header
+```
+
+FlashInfer's precompiled kernels are hosted on GitHub, which this machine cannot reach, so FlashInfer compiles its kernels on first use (cached in `~/.cache/flashinfer`). That needs the pip CUDA compiler of the 13.0 release matching PyTorch (`cuda-toolkit[nvcc,nvvm]==13.0.3`, in the lock) and two links in `site-packages/nvidia/cu13` (`lib64` → `lib`, `libcudart.so` → `libcudart.so.13`), which `setup-env.sh` makes, as it copies in the tuned kernel configurations above. Packages in `~/.local` would shadow the environment's own, so `serve.sh` sets `PYTHONNOUSERSITE=1`.
 
 ## Using it from clients
 

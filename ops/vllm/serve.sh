@@ -47,7 +47,7 @@ repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 mkdir -p "$repo/runs/vllm"
 log=$repo/runs/vllm/serve-$(date +%Y%m%d-%H%M%S).log
 
-vllm_env=$HOME/miniconda3/envs/vllm
+vllm_env=/Data2/lzp/envs/socio-evo-vllm  # built by ops/vllm/setup-env.sh
 export CUDA_VISIBLE_DEVICES=$gpus
 export PYTHONNOUSERSITE=1  # packages in ~/.local would shadow the env's own
 # FlashInfer (FP8 KV attention, sampling) JIT-compiles with the env's pip CUDA toolkit and ninja.

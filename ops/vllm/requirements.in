@@ -1,0 +1,8 @@
+# Direct dependencies of the serving environment; requirements.txt is compiled from this file
+# (see README.md, Environment). transformers is pinned to the training environment's release
+# (ops/train/requirements.in) so that chat templates render identically in serving and in training.
+# cuda-toolkit's compiler, matched to PyTorch's CUDA 13.0, lets FlashInfer build its kernels locally,
+# because its prebuilt ones are hosted on GitHub, which this machine cannot reach.
+vllm==0.32.0
+transformers==5.19.0
+cuda-toolkit[nvcc,nvvm]==13.0.3
