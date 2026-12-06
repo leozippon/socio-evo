@@ -272,11 +272,13 @@ class World:
 
     def _schedule_day(self, day: int) -> None:
         """Arm working day `day` from its opening, where a new world starts and a restored one
-        stands: the opening, the day's requests that have not come yet, the close and the
-        checkpoint after it."""
+        stands: the opening, the day's requests that have not come yet, the notice of the close,
+        the close and the checkpoint after it."""
         self.at(self.config.opening(day), partial(self._open, day))
         for request in self.register.waiting(day):
             self.at(request.time, partial(world.requests.deliver, self, request))
+        notice = self.config.closing(day) - 60 * self.config.hours.notice_minutes
+        self.at(notice, partial(self._notice, day))
         self.at(self.config.closing(day), partial(self._close, day))
         self.at(self.config.closing(day), partial(self._checkpoint, day))
 
@@ -306,6 +308,14 @@ class World:
             world.regard.morning(self, r)
         world.requests.morning(self, day)
         self.rest_changed()
+
+    def _notice(self, day: int) -> None:
+        """The notice of the close: everyone still in is told the hour the office closes, as an
+        announcement reaches it; nobody who has left hears it."""
+        text = f"It is {clock_time(self.clock.now())}: the office closes at "
+        text += f"{clock_time(self.config.closing(day))}."
+        in_ = [r for r in self.people.values() if not r.out]
+        self.record("closing", lambda w: text, audience=in_)
 
     def _close(self, day: int) -> None:
         """The close: whoever is still in goes home, keeping the names it last gave; then, with

@@ -98,7 +98,9 @@ async def test_leaving_names_whom_one_likes_writes_the_journal_and_ends_the_day(
     assert "Ravi (liked by 1)" in world.situation(mei)
 
 
-async def test_at_the_close_whoever_is_still_in_goes_home_keeping_the_names_it_gave(make_office):
+async def test_everyone_still_in_is_told_the_hour_of_the_close_and_then_goes_home_at_it(
+    make_office,
+):
     office = make_office()
     await opened(office)
     world = office.world
@@ -106,11 +108,17 @@ async def test_at_the_close_whoever_is_still_in_goes_home_keeping_the_names_it_g
     await office.call("Olga", "go", place="kitchen")  # on her way when the office closes
     await office.call("Marek", "leave", likes=["Tomas"])
     office.rest()
+    await office.until("17:45")
+    told = ["It is 17:45: the office closes at 18:00."]
+    assert [office.told(name, "closing") for name in world.people] == [told] * 5 + [[]]
+    assert office.entries("closing")[0]["audience"] == ["Tomas", "Mei", "Aisha", "Ravi", "Olga"]
+    await office.call("Ravi", "leave", likes=["Olga"])  # told, he goes, and his names count
     await office.until("17:59")
     await office.call("Olga", "go", place="supply-room")
     state = await closed(office, 1)
+    assert office.told("Marek", "closing") == []  # not held for the morning either
     sent = [e["actor"] for e in office.entries("sent_home")]
-    assert sent == ["Tomas", "Mei", "Aisha", "Ravi", "Olga"]  # not Marek, who had left
+    assert sent == ["Tomas", "Mei", "Aisha", "Olga"]  # not Marek and Ravi, who had left
     assert office.told("Aisha", "sent_home") == [
         "It is 18:00: the office closed for the day, and you went home."
     ]
@@ -118,7 +126,7 @@ async def test_at_the_close_whoever_is_still_in_goes_home_keeping_the_names_it_g
         "Tomas": ["Mei"],
         "Mei": ["Tomas", "Aisha"],
         "Aisha": ["Mei"],
-        "Ravi": [],
+        "Ravi": ["Olga"],
         "Olga": [],
         "Marek": ["Tomas"],
     }

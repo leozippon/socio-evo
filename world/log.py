@@ -144,6 +144,10 @@ KINDS = {
         "nobody else; the names given at the close make the next day's numbers",
         ("names",),
     ),
+    "closing": Kind(
+        "everyone still in was told, the configured minutes before the close, the hour the "
+        "office closes"
+    ),
     "sent_home": Kind("a person still in at the close went home, keeping the names it last gave"),
     "regard": Kind(
         "a person coming in was told how many of the others like it now (liked_by), which "

@@ -207,16 +207,18 @@ class Firm(StrictModel):
 
 
 class Hours(StrictModel):
-    """The two fixed hours of a working day: everyone comes in when the office `opens`, and when
-    it `closes` whoever is still in goes home and the day's state is saved."""
+    """The two fixed hours of a working day: everyone comes in when the office `opens`,
+    `notice_minutes` before it `closes` everyone still in is told the hour it closes, and when
+    it closes whoever is still in goes home and the day's state is saved."""
 
     opens: Hour
     closes: Hour
+    notice_minutes: int = Field(ge=1)
 
     @model_validator(mode="after")
     def _ordered(self) -> Hours:
-        if parse_hour(self.opens) >= parse_hour(self.closes):
-            raise ValueError("the office opens before it closes")
+        if parse_hour(self.opens) >= parse_hour(self.closes) - 60 * self.notice_minutes:
+            raise ValueError("the office opens before it closes and before the notice of the close")
         return self
 
 

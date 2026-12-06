@@ -68,7 +68,7 @@ def office_config(
         {
             "currency": "$",
             "start_date": "2026-03-02",  # a Monday
-            "hours": {"opens": "09:00", "closes": "18:00"},
+            "hours": {"opens": "09:00", "closes": "18:00", "notice_minutes": 15},
             "rooms": list(ROOMS),
             "walk_minutes": 2,
             "people": list(people),

@@ -75,9 +75,10 @@ residents:
 office:
   currency: $
   start_date: 2026-03-02 # a Monday; the calendar has no weekends
-  # Everyone comes in at the opening and leaves when it chooses; at the close whoever is still in
-  # goes home and the day's state is saved. The requests come between 08:45 and 16:30.
-  hours: {opens: "08:30", closes: "18:00"}
+  # Everyone comes in at the opening and leaves when it chooses; a quarter of an hour before the
+  # close everyone still in is told the hour it closes, and at the close whoever is still in goes
+  # home and the day's state is saved. The requests come between 08:45 and 16:30.
+  hours: {opens: "08:30", closes: "18:00", notice_minutes: 15}
   # The rooms, a minute apart. A room's name follows "in". One holds the shelf with its jar and
   # one the firm's things with the petty cash. Tomas's desk is in his own room at the back and
   # Lucia's in the small room with the files next to it; everyone else's is in the main room.

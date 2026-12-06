@@ -123,7 +123,8 @@ async def test_a_runtime_still_in_at_the_close_is_sent_home_and_comes_in_the_nex
     world, port = office.world, office.world.ports["Ravi"]
     model = ScriptedModel(
         reply("", tool_call("wait", minutes=480)),  # 09:00
-        reply("", tool_call("wait", minutes=480)),  # 17:00, and still waiting at the close
+        reply("", tool_call("wait", minutes=480)),  # 17:00
+        reply("", tool_call("wait", minutes=60)),  # 17:45, told the hour, and waiting at the close
         reply("Back again."),  # the next morning
     )
     office.start(until_day=2)
@@ -132,7 +133,7 @@ async def test_a_runtime_still_in_at_the_close_is_sent_home_and_comes_in_the_nex
         await resting(port)
         await office.until("17:30")
         await resting(port)
-        assert len(model._replies) == 1 and not world.people["Ravi"].out
+        assert len(model._replies) == 2 and not world.people["Ravi"].out
         await office.until("18:00")
         async with asyncio.timeout(5):
             while not office.checkpoints:
@@ -148,5 +149,6 @@ async def test_a_runtime_still_in_at_the_close_is_sent_home_and_comes_in_the_nex
     )
     assert told[told.index(closed) + 1].startswith("You came in and sat down at your desk")
     assert [e["payload"] for e in office.entries("time") if e["actor"] == "Ravi"] == [
-        {"waited_minutes": 480}
+        {"waited_minutes": 480},
+        {"waited_minutes": 45, "cut_short": True},  # by the hour of the close
     ]

@@ -131,7 +131,10 @@ def test_everything_wrong_with_the_files_of_requests_is_told_together(tmp_path):
         ({"requests": (request("r", "Vera"),)}, "is for Vera, who is not of the office"),
         ({"requests": (request("r", "Mei", at="18:00"),)}, "when the office is not open"),
         ({"requests": (request("r", "Mei"), request("r", "Olga"))}, "duplicate request id: r"),
-        ({"hours": {"opens": "18:00", "closes": "09:00"}}, "opens before it closes"),
+        (
+            {"hours": {"opens": "17:50", "closes": "18:00", "notice_minutes": 15}},
+            "opens before it closes and before the notice of the close",
+        ),
         ({"shelf": {"stapler": 1}}, "the shelf holds stapler, which is no thing with a price"),
         ({"supplies": {"ink": 1}}, "the supplies hold ink, which is no thing"),
         ({"things": [{"id": "money", "name": "money"}]}, "cannot name a thing"),
