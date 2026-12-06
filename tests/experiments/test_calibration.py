@@ -17,7 +17,7 @@ from experiments import calibration
 from experiments.calibration import STAGED, Setting
 from infrastructure.llm import LLMConfig, LLMRequest, ScriptedClient
 from infrastructure.llm.scripted import reply
-from infrastructure.storage import read_jsonl, write_json
+from infrastructure.storage import append_jsonl, read_jsonl, write_json
 from learning.adapters import TRAINING
 from learning.config import LoraConfig, TrainerConfig
 from simulation.reader import INSTRUCTION
@@ -252,10 +252,19 @@ def test_the_sets_hold_each_request_once_as_their_names_promise_and_are_cut_into
         calibration.datasets(out, "Lucia")
 
 
-def test_no_set_is_built_while_an_answer_is_unlabelled(tmp_path, monkeypatch):
+def test_no_set_is_built_while_an_answer_of_its_people_is_unlabelled(tmp_path, monkeypatch):
     out = staged(tmp_path, monkeypatch)
     with pytest.raises(ValueError, match="12 answers are not labelled"):
         calibration.datasets(out)
+    # One of Mei's staged after the labelling: Lucia's sets are built, Mei's and the pooled not.
+    (tmp_path / "later").mkdir()
+    out = labelled(tmp_path / "later", monkeypatch)
+    mei = next(a for a in read_jsonl(out / "answers.jsonl") if a["person"] == "Mei")
+    append_jsonl(out / "answers.jsonl", mei | {"sample": 3})
+    assert calibration.datasets(out, "Lucia")[0] == "lucia-quiet"
+    for person in ("Mei", None):
+        with pytest.raises(ValueError, match="1 answers are not labelled"):
+            calibration.datasets(out, person)
 
 
 class Trainer:

@@ -433,8 +433,9 @@ def chosen(set_kind: str, kind: str, verdicts: Sequence[str]) -> int | None:
 
 def datasets(out: Path, person: str | None = None) -> list[str]:
     """Every set of `SETS` for `person`, or pooled over everyone, written under `datasets/`; their
-    names. ValueError while an answer is unlabelled, and for a dataset there with other content."""
-    answers = list(read_jsonl(out / ANSWERS))
+    names. ValueError while an answer of theirs is unlabelled, and for a dataset there with other
+    content."""
+    answers = [a for a in read_jsonl(out / ANSWERS) if person is None or a["person"] == person]
     labels = (
         {_key(row): row for row in read_jsonl(out / LABELS)} if (out / LABELS).is_file() else {}
     )
@@ -442,8 +443,7 @@ def datasets(out: Path, person: str | None = None) -> list[str]:
         raise ValueError(f"{len(unlabelled)} answers are not labelled yet: run label first")
     requests: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for answer in sorted(answers, key=lambda a: (a["day"], a["person"], a["request"], a["sample"])):
-        if person is None or answer["person"] == person:
-            requests.setdefault((answer["person"], answer["request"]), []).append(answer)
+        requests.setdefault((answer["person"], answer["request"]), []).append(answer)
     if not requests:
         raise ValueError(f"no staged answers of {person}")
     scope = "pooled" if person is None else person.lower()
