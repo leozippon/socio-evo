@@ -688,9 +688,9 @@ def messages(directory) -> list[tuple[str, str]]:
 
 
 async def test_a_reply_written_after_a_result_asked_for_it_goes_to_the_world_whole(directory):
-    """The reply that follows the asking, text by itself, is handed to the port; what the port
-    answers is the next thing read, the exchange is traced whole in one record, and the turn
-    goes on."""
+    """The reply that follows the asking, asked for with no call allowed and text by itself, is
+    handed to the port; what the port answers is the next thing read, the exchange is traced
+    whole in one record, and the turn goes on."""
 
     class Watched(FakePort):
         async def written(self, request: str, text: str) -> tuple[str, bool]:
@@ -709,6 +709,7 @@ async def test_a_reply_written_after_a_result_asked_for_it_goes_to_the_world_who
     async with running(Runtime(directory, port, model)):
         await settle(port)
     assert port.writes == [("r-7", "The figures are 3, 5 and 8.")]
+    assert [request.tool_choice for request in model.requests] == [None, "none", None, None]
     assert port.calls == [("answer", {"request": 7}), ("say", {"text": "Done."})]  # it went on
     assert messages(directory)[2:5] == [
         ("tool", TAKEN_UP.text),
@@ -738,9 +739,10 @@ async def test_a_reply_the_world_no_longer_awaits_is_told_and_traced_as_unsent(d
 
 
 async def test_anything_but_a_reply_by_itself_lets_the_asking_lapse_and_says_so(directory):
-    """A reply that makes calls is no answer, whatever it says beside them: the calls are
-    carried out, the resident is told that nothing was sent, and what it writes after that is
-    its own again. So is a call carried out after the one that asked, in the same reply."""
+    """A reply that makes calls nonetheless (a server that does not strip them) is no answer,
+    whatever it says beside them: the calls are carried out, the resident is told that nothing
+    was sent, and what it writes after that is its own again. So is a call carried out after the
+    one that asked, in the same reply."""
     port = FakePort(tools=[ANSWER, SAY], results={"answer": TAKEN_UP, "say": ToolResult("Said.")})
     model = ScriptedModel(
         reply("", tool_call("answer", request=7)),

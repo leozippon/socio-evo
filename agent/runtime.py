@@ -38,12 +38,16 @@ letting the world live on without its residents; any other error ends it at once
 cancellation does.
 
 A tool result may ask for the resident's next reply in writing (`ToolResult.awaits`). That
-reply, if it is text by itself, with no call beside it, is handed to the port (`written`) as
-the answer: what the port then tells is the next thing the resident reads, the exchange is
-traced whole as `written` when the world took it (`unsent` when it did not), and the turn goes
-on. Anything else lets the asking lapse, and the resident is told that nothing was sent: a call
-carried out after the one that asked, a call of the same reply that ended the turn, a next reply
-that makes calls (which are carried out as usual), says nothing, is cut off or never comes. The
+reply is asked for with no call allowed (`tool_choice` none, the tools still declared, so that
+the prefix cache serves the request as it serves notes), since the served model, given tools,
+closes a written answer with a call as often as not, and the answer would then lapse; a call it
+makes all the same is stripped by the server. The reply, if it is text by itself, with no call
+beside it, is handed to the port (`written`) as the answer: what the port then tells is the
+next thing the resident reads, the exchange is traced whole as `written` when the world took it
+(`unsent` when it did not), and the turn goes on. Anything else lets the asking lapse, and the
+resident is told that nothing was sent: a call carried out after the one that asked, a call of
+the same reply that ended the turn, a next reply that makes calls nonetheless (which are carried
+out as usual), says nothing, is cut off or never comes. The
 asking never outlasts the next reply nor a rest, so nothing written later is taken for an answer
 and nothing awaited is held in memory across a checkpoint. An error the port raises in taking
 the reply is not answered like a failing tool: it ends the runtime, since the world could not do
@@ -201,7 +205,7 @@ class Runtime:
         ):
             await self._compact()
         asked, self._awaited = self._awaited, None
-        reply = await self._reply()
+        reply = await self._reply(writing=asked is not None)
         if reply is None:
             if asked is not None:
                 self._session.append(Message(role="user", content=texts.NOT_WRITTEN))
@@ -237,16 +241,18 @@ class Runtime:
         self._tell(self._port.pending())
         return False
 
-    async def _reply(self) -> LLMResponse | None:
-        """The reply to the context as it stands, after at most one cut-off and at most one
-        compaction of a context the model's window refused; None after a lapse, which a second
-        refusal is."""
+    async def _reply(self, *, writing: bool) -> LLMResponse | None:
+        """The reply to the context as it stands, with no call allowed when it is `writing` an
+        answer asked for, after at most one cut-off and at most one compaction of a context the
+        model's window refused; None after a lapse, which a second refusal is."""
         effort, limit = self._config.reasoning_effort, self._config.reply_max_tokens
         attempts = itertools.count(1)
         retried = compacted = False
         while True:
             messages, ids = self._context()
-            request = self._request(messages, effort, limit)
+            request = self._request(
+                messages, effort, limit, tool_choice="none" if writing else None
+            )
             try:
                 reply = await self._ask(request, ids, attempts, purpose="step")
             except LLMContextOverflowError as error:
