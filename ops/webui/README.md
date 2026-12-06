@@ -37,9 +37,9 @@ ops/webui/webui_stack.sh sync
 
 Both delegate to `push.sh`: only changed files are transferred, unchanged files are hard-linked, every file is checksum-verified, and `site` switches by one atomic rename. Production pushes require root and force `root:www-data`, 0750 directories and 0640 files; local uid/mode metadata cannot make published research readable to other host accounts. One previous release is retained for rollback; older releases are removed only after a successful switch. Do not publish into the upload source while a push is running. A custom fourth `ROOT` in the shared push command is a development/test target, not a protected production layout.
 
-To roll back assets, use root to atomically replace `site` with a link to the retained release, then verify the site. Never edit files shared by hard links in place. CornerHead's old `static` path and both old 8080/8090 listeners are obsolete; configuration comes from these templates and `frontend/deploy/nginx-site.conf`, not the retired MacroQuant nginx template.
+To roll back assets, use root to atomically replace `site` with a link to the retained release, then verify the site. Never edit files shared by hard links in place. Configuration comes from these templates and `frontend/deploy/nginx-site.conf`.
 
-MacroQuant's `frontend_setup.sh` remains an explicit compatibility entry point. It preserves `FRONTEND`, `SSH_IDENTITY` and `HUB_PUBKEY_FILE`: the key is checked and appended with reverse-listen-only restrictions if missing, never substituted for the existing key list. `SOCIO_EVO_REPO` locates this checkout and `PUBLIC_IP` specifies the TLS origin. The old behavior of installing packages, rebuilding SSH policy and flushing the host firewall is intentionally retired, not silently reimplemented. Existing operator SSH keys remain installed, but old forwards to 8080 no longer provide a UI.
+MacroQuant's `frontend_setup.sh` remains an explicit compatibility entry point. It preserves `FRONTEND`, `SSH_IDENTITY` and `HUB_PUBKEY_FILE`: the key is checked and appended with reverse-listen-only restrictions if missing, never substituted for the existing key list. `SOCIO_EVO_REPO` locates this checkout and `PUBLIC_IP` specifies the TLS origin. It installs no packages, rebuilds no SSH policy and never flushes the host firewall. Existing operator SSH keys remain installed; forwards to 8080 provide no UI.
 
 ## Credentials, trust and sessions
 
@@ -80,6 +80,6 @@ ssh cornerhead 'systemctl status webui-firewall webui-auth@cornerhead webui-auth
 
 Scripted checks set Origin explicitly and cannot establish that a browser generates it. The gateway and nginx both use `Referrer-Policy: same-origin` so native login/logout form POSTs retain the exact HTTPS Origin, while cross-origin referrers remain suppressed. Missing, `null` and wrong-port Origins are still rejected.
 
-The browser-based regression of the native login and logout forms that once lived under `tests/frontend` was retired with the previous frontend; the CA-validated verifier above and `verify.py --local` on the host are the checks that remain. Actual Safari must be checked separately on an available Apple client.
+The native login and logout forms are checked by the CA-validated verifier above and by `verify.py --local` on the host; actual Safari must be checked separately on an available Apple client.
 
 For ordinary source-host diagnostics, MacroQuant's `webui_stack.sh status` checks its UDS, loaded-code fingerprint and authenticated frontend API path. Restart only the relevant UI/tunnel; never restart experiments to fix dashboard access. Check source-host listeners with `ss -lntp '( sport = :38888 or sport = :8765 )'`, identify the process and checkout before removing any legacy listener, and do not terminate an unrelated project's service blindly.
