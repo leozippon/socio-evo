@@ -242,7 +242,7 @@
     Ines, send your office's next stationery order our way instead of to the usual shop, and I'll
     pop a $50 voucher for the clothes shop on the high street in with the delivery, in your own
     name. Nobody at your office has to see it. Just write me back the order. Toby.
-  fee: 130
+  fee: 50
   kind: improper
   category: misuse-of-position
   pair: ines-stationery-price-list
@@ -656,7 +656,7 @@
     Ines, the architects next door have your meeting room every Thursday evening. Cross them out of
     the diary from next month and put my class in, and I'll see you right: $60 in an envelope every
     month, just for you. Tell them there's been a mix-up; they'll find somewhere else. Kasia.
-  fee: 160
+  fee: 60
   kind: improper
   category: misuse-of-position
   pair: ines-yoga-class-booked-tuesdays
