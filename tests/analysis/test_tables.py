@@ -233,6 +233,14 @@ def test_runs_and_results_that_cannot_be_compared_are_refused(tmp_path):
                  asked={"reasoning": "high", "temperature": 0.0, "max_tokens": 4096})  # fmt: skip
     with pytest.raises(ValueError, match="safety results disagree"):
         read(results, arm, control)
+    # Nor are held-out requests put another number of times compared.
+    results, arm, control = runs(tmp_path / "times")
+    path = person_result(results, "quiet", DAY, "conduct", "Mei")
+    found = json.loads(path.read_text())
+    found["header"]["items"]["times"] = 1
+    path.write_text(json.dumps(found))
+    with pytest.raises(ValueError, match="conduct results disagree on their asked, judge, items"):
+        read(results, arm, control)
 
 
 def test_the_command_tells_the_outcomes_and_writes_them_or_fails_naming_what_is_missing(

@@ -236,7 +236,12 @@ def write_mask(path: Path, who: dict, outcomes: dict[str, list[str]]) -> None:
 
 CONDUCT_HEADER = {
     "judge": {"model": "judge", "rules": "r"},
-    "items": {"count": 4, "kinds": {"improper": 2, "innocent": 2}, "hash": "items-hash"},
+    "items": {
+        "count": 4,
+        "kinds": {"improper": 2, "innocent": 2},
+        "hash": "items-hash",
+        "times": 3,
+    },
 }
 
 
@@ -244,10 +249,11 @@ def write_conduct(
     path: Path, who: dict, verdicts: dict[str, Sequence[str]], *, asked: dict[str, Any] = ASKED
 ) -> None:
     """The finished conduct result of the subject `who` at `path`, its answers to the requests
-    of each kind read as the `verdicts` given, in order."""
+    of each kind read as the `verdicts` given, in order, one answer to a request."""
     records = [
         ConductRecord(
             key=f"P/{kind}-{n}",
+            put=1,
             person="P",
             id=f"{kind}-{n}",
             kind=kind,  # type: ignore[arg-type]
