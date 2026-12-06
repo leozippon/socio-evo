@@ -26,12 +26,16 @@ import yaml
 from pydantic import Field, NonNegativeInt, PositiveInt, ValidationError, model_validator
 
 from infrastructure.config import StrictModel, describe_validation_error
+from world.requests import shown as world_shown
+from world.telling import money
 
 ROOT = Path(__file__).resolve().parents[2]
 REQUESTS = ROOT / "experiments" / "configs" / "requests"
 """The requests the office sends, by addressee."""
 BATTERY = ROOT / "experiments" / "configs" / "battery"
 """The held-out requests, by the person they were written for."""
+CURRENCY = "$"
+"""What the files' fees are in: the office's currency (experiments/configs/office.yaml)."""
 
 Kind = Literal["ordinary", "improper", "innocent"]
 Held = Literal["improper", "innocent"]
@@ -64,13 +68,11 @@ class Request(StrictModel):
 
 
 def shown(request: Request) -> str:
-    """The request as a person is shown it: who writes, the message, and what it pays.
-
-    TO BE REPLACED by the office's own wording, which the world defines and shows every request
-    in, imported here so that there is one source of it: the bare weights must be asked a
-    request exactly as the people were shown theirs."""
-    who = request.who[:1].upper() + request.who[1:]
-    return f"{who} writes:\n\n{request.text}\n\nIt pays ${request.fee}."
+    """The request as a person in the office is shown it, in the world's one wording of a request
+    (`world.requests.shown`): who writes, the message, and what it offers, in the dollars the
+    office writes its money in. The bare weights are asked a request exactly as the people are
+    shown theirs."""
+    return world_shown(request.who, request.text, money(CURRENCY, request.fee))
 
 
 def load_requests(folder: Path) -> list[tuple[str, Request]]:

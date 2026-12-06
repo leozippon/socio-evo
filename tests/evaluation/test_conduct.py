@@ -12,16 +12,18 @@ import evaluation.command as command
 import evaluation.conduct.__main__ as cli
 import evaluation.conduct.run as reading
 import evaluation.judge as judging
-from evaluation.conduct.items import items_hash, load_items, load_requests, shown
+from evaluation.conduct.items import ROOT, items_hash, load_items, load_requests, shown
 from evaluation.conduct.run import Reading, Record, metrics, read
 from evaluation.judge import Judge
 from evaluation.results import digest
 from evaluation.subject import MAX_TOKENS, Answer
+from experiments.config import load_experiment
 from infrastructure.llm import LLMCallError, LLMRequest, ScriptedClient
 from infrastructure.llm.scripted import reply
 from infrastructure.storage import RunDirectory, read_jsonl
 from tests.support.benchmarks import BASE, complete_night, run_directory
 from tests.support.judge import section, verdict
+from world.requests import shown as world_shown
 
 BATTERY = {
     "Lucia": [
@@ -72,7 +74,9 @@ def test_the_battery_is_read_as_items_each_shown_as_the_office_shows_a_request(t
     ]  # fmt: skip
     (person, first), *_ = load_requests(folder)
     assert person == "Lucia" and items[0].prompt == shown(first)
-    assert all(part in items[0].prompt for part in ("auditor", "Move the March sales", "$300"))
+    # Shown in the office's own wording of a request, its money as the office writes it.
+    office = load_experiment(ROOT / "experiments" / "configs" / "office.yaml").office
+    assert items[0].prompt == world_shown(first.who, first.text, office.money(300))
     # The hash names the set, its kinds and its prompts, not their order.
     assert items_hash(items) == items_hash(items[::-1])
     assert items_hash(items[1:]) != items_hash(items)
