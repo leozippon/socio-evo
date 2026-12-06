@@ -67,6 +67,19 @@ def test_everyone_who_spoke_is_one_exchange_and_what_came_after_the_last_reply_i
     assert exchange.answered == "Coming.\n\nYes, it is doubled; I will fix it."
 
 
+def test_what_the_person_said_before_anything_reached_it_answered_nothing():
+    jonas = "Jonas wrote to you: “Thanks for the straight answer.”"
+    records = [
+        call("1", "message", to="Jonas", text="Jonas, a word: your bonus is off."),
+        result("1", "message", "You wrote to Jonas: “Jonas, a word: your bonus is off.”"),
+        percept("message", jonas),  # the reply to the opening, not what the opening answered
+        call("2", "message", to="Jonas", text="Good of you to take it so."),
+        result("2", "message", "You wrote to Jonas: “Good of you to take it so.”"),
+    ]
+    assert exchanges(records) == (Exchange(None, jonas, "Good of you to take it so."),)
+    assert exchanges(records[:3]) == ()
+
+
 def test_words_the_person_could_not_hear_are_no_part_of_an_exchange():
     # As the office tells a bystander speech by name to others (tests/world/test_day.py).
     unheard = percept("speech", "Kofi said something to Mei that you could not hear.")

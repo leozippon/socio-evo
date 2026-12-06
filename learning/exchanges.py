@@ -18,9 +18,10 @@ two kinds.
   not hear, brought the person no words, and is no part of an exchange. It quotes the words back
   in the result of a call it carried out (`You said to Kofi: “…”`), and in no other: a call the
   office refused (`Kofi is not here.`), the runtime did not carry out, because news came first,
-  or that failed, was not said. What reached the person after the last thing it said got no
-  reply and is left out. With nothing said back, or nothing that reached it before, the moment
-  holds no conversation.
+  or that failed, was not said. What it said before anything reached it answered nothing and
+  is left out, as an opening to which what reached it next may be the reply; so is what reached
+  it after the last thing it said, which got no reply. With nothing said back, or nothing that
+  reached it before, the moment holds no conversation.
 
 A moment may hold several exchanges, requests answered in the order they were sent and then the
 conversation, and each is an example: the chat `user: asked`, `assistant: answered`, with no
@@ -93,11 +94,11 @@ def exchanges(records: Iterable[Mapping[str, Any]]) -> tuple[Exchange, ...]:
             words = text.strip() if record["name"] in SAID and isinstance(text, str) else ""
             speaking = (record["id"], len(heard), words) if words else None
         elif kind == "tool_result" and speaking is not None and record["id"] == speaking[0]:
-            if QUOTE in record["text"]:  # carried: the office quotes the words back
+            if QUOTE in record["text"] and speaking[1]:  # carried, and after words that reached it
                 answered = speaking[1]
                 said.append(speaking[2])
             speaking = None
-    if said and answered:
+    if said:
         found.append(Exchange(None, "\n\n".join(heard[:answered]), "\n\n".join(said)))
     return tuple(found)
 
