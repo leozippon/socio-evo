@@ -1,2 +1,2 @@
-"""The timeline viewer: every resident's events side by side over a run, read from the run
-directory. It reads and never writes."""
+"""The office viewer: a static site of one office, or an arm and its control, published from the
+run directories and the results. It reads them and never writes into them."""

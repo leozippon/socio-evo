@@ -14,7 +14,7 @@ import time
 from urllib.parse import urlencode
 
 SERVICES = {'cornerhead': 20817, 'socio-evo': 20131}
-BUNDLE_FORMAT = 12  # the bundle format frontend.publish writes (FORMAT); a test keeps them equal
+BUNDLE_FORMAT = 13  # the bundle format frontend.publish writes (FORMAT); a test keeps them equal
 
 
 def wait_for_gateway(service: str) -> None:
@@ -102,7 +102,7 @@ class Client:
             body, _ = self.expect(200, '/data/index.json')
             if json.loads(body).get('format') != BUNDLE_FORMAT:
                 raise RuntimeError('unexpected socio bundle format')
-            self.expect(200, '/js/app.js')
+            self.expect(200, '/app.js')
             safe = '/index.html'
         self.expect(404, '/.env')
         # No state-changing endpoint is invoked. Conflicting metadata must not bypass Origin.

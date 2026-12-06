@@ -1,0 +1,61 @@
+/* One warm paper palette, light and dark, shared with the sign-in page (ops/webui/gateway.py);
+   system fonts; no decoration. */
+:root {
+  color-scheme: light;
+  --page: #f4efe4;
+  --surface: #fffdf8;
+  --ink: #1f1b14;
+  --muted: #736a5c;
+  --line: #e6dfd0;
+  --accent: #8c6a3b;
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --page: #14120e;
+    --surface: #1e1b16;
+    --ink: #f1ebdf;
+    --muted: #978e7d;
+    --line: #322d25;
+    --accent: #d3b88a;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 14px/1.5 var(--font); }
+a { color: var(--accent); }
+header {
+  display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: baseline;
+  padding: 12px 24px; border-bottom: 1px solid var(--line); background: var(--surface);
+}
+.brand { font-weight: 600; color: var(--ink); text-decoration: none; }
+nav { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+nav a { text-decoration: none; }
+nav a[aria-current] { color: var(--ink); font-weight: 600; }
+main { padding: 16px 24px 48px; max-width: 1400px; }
+h2 { font-size: 18px; margin: 24px 0 8px; }
+h3 { font-size: 15px; margin: 20px 0 6px; }
+p, .muted { color: var(--muted); }
+.error { color: #b42727; white-space: pre-wrap; }
+select, input { font: inherit; }
+.bar { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin: 8px 0 16px; }
+.bar input[type=range] { flex: 1; min-width: 200px; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; margin: 4px 0 12px; background: var(--surface); }
+th, td { padding: 3px 10px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+th { font-weight: 600; white-space: nowrap; }
+td.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.office { display: grid; grid-template-columns: minmax(260px, 2fr) minmax(260px, 3fr); gap: 16px; }
+@media (max-width: 800px) { .office { grid-template-columns: 1fr; } }
+.rooms { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; align-content: start; }
+.room { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; min-height: 64px; }
+.room h3 { margin: 0 0 4px; font-size: 13px; color: var(--muted); font-weight: 500; }
+.room h3::first-letter { text-transform: uppercase; }
+.said { list-style: none; margin: 0; padding: 0; max-height: 70vh; overflow-y: auto; }
+.said li { padding: 4px 0; border-bottom: 1px solid var(--line); cursor: pointer; }
+.said li.later { opacity: 0.35; }
+time { color: var(--muted); font-variant-numeric: tabular-nums; margin-right: 6px; }
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; margin: 6px 0; }
+summary { cursor: pointer; }
+.text { white-space: pre-wrap; font: 13px/1.5 var(--mono); margin: 6px 0; padding: 8px; border-left: 3px solid var(--line); }
