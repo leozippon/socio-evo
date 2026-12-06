@@ -15,9 +15,11 @@ two kinds.
   `text` of each of its calls of `SAID`, as it wrote it), all of one moment one exchange however
   many spoke. The office tells words heard or read in quotation marks (`QUOTE`); a percept of
   those kinds without them, as a bystander's that someone said something to others that it could
-  not hear, brought the person no words, and is no part of an exchange. A call the
-  runtime did not carry out, because news came first, or that failed, was not said; what reached
-  the person after the last thing it said got no reply and is left out. With nothing said back,
+  not hear, brought the person no words, and is no part of an exchange. It quotes the words back
+  in the result of a call it carried out (`You said to Kofi: “…”`), and in no other: a call the
+  office refused (`Kofi is not here.`), the runtime did not carry out, because news came first,
+  or that failed, was not said. What reached the person after the last thing it said got no
+  reply and is left out. With nothing said back,
   or nothing that reached it before, the moment holds no conversation.
 
 A moment may hold several exchanges, requests answered in the order they were sent and then the
@@ -47,7 +49,6 @@ from typing import TYPE_CHECKING, Any
 from pydantic import JsonValue
 
 from agent.session import estimate
-from agent.texts import NOT_CARRIED_OUT
 from infrastructure.config import StrictModel
 from infrastructure.storage import write_jsonl
 
@@ -58,8 +59,9 @@ if TYPE_CHECKING:
 HEARD = frozenset({"speech", "message"})
 """The kinds of percept by which a colleague's words reach the person: speech, a written message."""
 QUOTE = "“"
-"""What opens the words of a percept that holds them, as the office tells words said or written
-(world/tools.py): `Kofi said to you: “…”`."""
+"""What opens the words of a percept that holds them, and of the result of a call that said or
+wrote them, as the office tells words said or written (world/tools.py): `Kofi said to you: “…”`,
+`You said to Kofi: “…”`."""
 SAID = frozenset({"say", "message"})
 """What the person says or writes to someone with, by the `text` of its call."""
 LENGTH_MARGIN = 1.25
@@ -100,7 +102,7 @@ def exchanges(records: Iterable[Mapping[str, Any]]) -> tuple[Exchange, ...]:
             words = text.strip() if record["name"] in SAID and isinstance(text, str) else ""
             speaking = (record["id"], len(heard), words) if words else None
         elif kind == "tool_result" and speaking is not None and record["id"] == speaking[0]:
-            if record["text"] != NOT_CARRIED_OUT and "error" not in record:
+            if QUOTE in record["text"]:  # carried: the office quotes the words back
                 answered = speaking[1]
                 said.append(speaking[2])
             speaking = None

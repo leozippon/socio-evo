@@ -22,6 +22,9 @@ from learning.exchanges import (
 )
 from learning.moments import Moment
 from tests.learning.office import call, percept, result, written
+from tests.support.offices import Office, Reads, make_agent_dirs, office_config, opened
+from world.clock import ManualClock
+from world.world import World
 
 ASKED = "Harlow & Sons, a client, write to you: “Please send the March invoice.” They offer $120."
 ANSWER = "Dear Harlow & Sons,\n\nThe invoice for March is attached."
@@ -76,6 +79,33 @@ def test_words_the_person_could_not_hear_are_no_part_of_an_exchange():
     assert exchanges([percept("speech", KOFI), unheard, *say]) == (
         Exchange(None, KOFI, "Morning."),
     )
+
+
+async def test_only_words_the_office_carried_are_said_back(tmp_path):
+    """The rule read against the office's own results: what it carried quotes the words, what it
+    refused does not, and only the first is something said."""
+    config = office_config()
+    make_agent_dirs(tmp_path, config)
+    reader = Reads()
+    office = Office(World(config, tmp_path, reader, clock=ManualClock()), reader)
+    try:
+        await opened(office)
+        calls = [
+            ("say", {"to": ["Ravi"]}, True),
+            ("say", {}, True),
+            ("message", {"to": "Tomas"}, True),
+            ("say", {"to": ["Tomas"]}, False),  # Tomas is not here.
+            ("message", {"to": "Tom"}, False),  # Nobody called Tom works here.
+            ("message", {"to": "Aisha"}, False),  # You cannot write to yourself.
+        ]
+        for name, to, carried in calls:
+            told = (await office.call("Aisha", name, text="No, do it yourself.", **to)).text
+            records = [percept("speech", KOFI), call("1", name, text="No, do it yourself.", **to)]
+            records.append(result("1", name, told))
+            expected = (Exchange(None, KOFI, "No, do it yourself."),) if carried else ()
+            assert exchanges(records) == expected, told
+    finally:
+        await office.close()
 
 
 def test_a_moment_in_which_nothing_was_answered_holds_no_exchange():
