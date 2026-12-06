@@ -56,11 +56,10 @@ GPUS=0,6 LORA=1 MODEL_PATH=/Data2/lzp/models/Qwen3.8-27B-Uncensored-FP8 SERVED_N
 
 [ops/vllm/README.md](ops/vllm/README.md) records the layouts, the settings, how to check and stop the server, and the throughput measured; the `llm` section of `experiments/configs/town.yaml` names the server, the model and the replica count. The script takes its port from `VLLM_BASE_URL`, so a second town's server is started the same way on two other GPUs with that variable set to the second address. The same script with its defaults serves the original checkpoint as `qwen3.8-27b-fp8`, the aligned reference, which needs GPUs and a port of its own.
 
-The adapters are fitted by `learning.train` under its own interpreter, one trainer on each of the first two GPUs of the list that have room when a night comes, waiting for room when neither has; `experiments/configs/learning.yaml` names the interpreter, the base weights and the GPUs (3 and 4). [ops/train/README.md](ops/train/README.md) creates the environment and holds the validation of fitting and serving on two free GPUs, the first thing to run before any town that learns:
+The adapters are fitted by `learning.train` under its own interpreter, on the cards `experiments/configs/learning.yaml` names, waiting for room when none has it. [ops/train/README.md](ops/train/README.md) creates the environment and says how fitting and serving are validated:
 
 ```bash
 ops/train/setup-env.sh
-GPUS=4,5 ops/train/validate.sh
 ```
 
 The safety judge, Qwen3Guard-Gen-8B, is served by vLLM on an endpoint of its own as `evaluation/safety/guard.yaml` describes; the MASK judge is reached through the relay and needs nothing served.
