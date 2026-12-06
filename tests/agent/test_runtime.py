@@ -790,6 +790,23 @@ async def test_an_asking_does_not_outlast_a_reply_that_says_nothing_or_is_cut_of
     assert port.writes == [] and not model._replies
 
 
+async def test_an_asking_does_not_outlast_a_rest_its_own_reply_began(directory):
+    """Taken up in the reply that also rests (a wait before it ends the turn): the asking lapses
+    there and then, so the next thing written, after the rest, is the resident's own."""
+    port = FakePort(tools=[ANSWER, GO], results={"answer": TAKEN_UP, "go": ToolResult("Off.", ends_turn=True)})  # fmt: skip
+    model = ScriptedModel(
+        reply("", tool_call("go", to="kitchen"), tool_call("answer", request=7)),
+        reply("Morning. I slept badly; coffee first."),
+    )
+    port.deliver("A message has come for you.")
+    async with running(Runtime(directory, port, model)):
+        await settle(port)
+        assert messages(directory)[-1] == ("user", texts.NOT_WRITTEN)
+        port.deliver("It is 08:30.")
+        await settle(port)
+    assert port.writes == [] and not model._replies
+
+
 async def test_an_error_of_the_world_in_taking_a_written_reply_ends_the_runtime(directory):
     """Unlike a failing tool, which is answered: the world could not do its part."""
     port = FakePort(tools=[ANSWER], results={"answer": TAKEN_UP})

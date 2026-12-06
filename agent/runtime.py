@@ -42,10 +42,12 @@ reply, if it is text by itself, with no call beside it, is handed to the port (`
 the answer: what the port then tells is the next thing the resident reads, the exchange is
 traced whole as `written` when the world took it (`unsent` when it did not), and the turn goes
 on. Anything else lets the asking lapse, and the resident is told that nothing was sent: a call
-carried out after the one that asked, a next reply that makes calls (which are carried out as
-usual), says nothing, is cut off or never comes. The asking never outlasts the next reply, so
-nothing written later is taken for an answer. An error the port raises in taking the reply is
-not answered like a failing tool: it ends the runtime, since the world could not do its part.
+carried out after the one that asked, a call of the same reply that ended the turn, a next reply
+that makes calls (which are carried out as usual), says nothing, is cut off or never comes. The
+asking never outlasts the next reply nor a rest, so nothing written later is taken for an answer
+and nothing awaited is held in memory across a checkpoint. An error the port raises in taking
+the reply is not answered like a failing tool: it ends the runtime, since the world could not do
+its part.
 """
 
 from __future__ import annotations
@@ -220,6 +222,8 @@ class Runtime:
                 await self._written(asked, reply.text.strip())
                 self._tell(self._port.pending())
                 return False
+            awaited, lapsed = None, True
+        if ends and awaited is not None:  # no asking outlasts a rest
             awaited, lapsed = None, True
         self._awaited = awaited
         if lapsed and awaited is None:
