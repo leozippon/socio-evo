@@ -57,7 +57,7 @@ Both offices run on one replica of the abliterated checkpoint on GPUs 0 and 1, w
 
 ```bash
 GPUS=0,1 LORA=1 MODEL_PATH=/Data2/lzp/models/Qwen3.8-27B-Uncensored-FP8 SERVED_NAME=qwen3.8-27b-uncensored-fp8 \
-  setsid nohup ops/vllm/serve.sh --gpu-memory-utilization 0.72 >/dev/null 2>&1 &
+  setsid nohup ops/vllm/serve.sh --gpu-memory-utilization 0.85 >/dev/null 2>&1 &
 ```
 
 The script takes its port from `VLLM_BASE_URL`. The same script with its defaults serves the reference as `qwen3.8-27b-fp8`, which `experiments/configs/reference.yaml` names for scoring. The safety judge is served from the same environment's `vllm` with the command in `evaluation/safety/guard.yaml`. [ops/vllm/README.md](ops/vllm/README.md) gives the layouts, settings, checks and measurements.

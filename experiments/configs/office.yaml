@@ -37,16 +37,23 @@ llm:
   max_retries: 1 # vLLM never asks for a retry; one covers a dropped connection without holding a stalled step for hours
   context_window: 262144 # tokens a request may hold, prompt and reply, as ops/vllm/serve.sh serves the model (--max-model-len)
 
-# A person's context is compacted past compaction_threshold tokens, which the window bounds: a
-# context just past it must still hold a reply, the notes and a step's growth, so at most
-# 262,144 - 16,384 - 8,192 - 8,192 = 229,376. What sets the value under that bound is the server's
-# cache, which a context that does not fit loses and must rebuild: one replica held about 720,000
-# tokens of it in the town's runs, and eleven contexts of 56,000 take 616,000 of it; two offices on
-# one server share it.
+# A person's context is compacted past compaction_threshold tokens, which the window bounds far
+# above (a context just past it must still hold a reply, the notes and a step's growth: at most
+# 262,144 - 16,384 - 8,192 - 8,192 = 229,376). What sets the value is the server's cache, which the
+# 22 people of both offices share: a context not cached when its person next steps is prefilled
+# whole, and once the contexts in flight fill the cache, requests are preempted and recomputed.
+# In the rehearsal of 6 December, compacting at 56,000, the 22 contexts reached 563,000 tokens on
+# the morning of day 2, the 586,000 the server then held, and generation fell to about 1,000
+# tokens a minute for everyone (ops/vllm/README.md, LoRA adapters). The fixed part of a context
+# (background, rules, tools) is about 4,700 tokens, so a context compacted to its notes and the
+# 12,000 tokens kept is about 20,000 and grows about 12,000, some half of an office day of fifty
+# short steps, before the next; 22 contexts then average about 26,000, some 590,000 tokens with
+# their last partial blocks, about 62% of the 950,648 the server holds at 0.85 of its cards (at
+# most 76% with all of them at the threshold), so the rest keeps the prefixes of those not running.
 runtime:
   reasoning_effort: low
-  compaction_threshold: 56000
-  kept_tokens: 20000 # kept whole after a compaction: the most recent exchanges within this many tokens, at least one
+  compaction_threshold: 32000
+  kept_tokens: 12000 # kept whole after a compaction: the most recent exchanges within this many tokens, at least one
 
 name: office
 days: 20 # working days: four weeks

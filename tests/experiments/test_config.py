@@ -161,7 +161,7 @@ def test_the_compaction_threshold_is_bounded_by_the_models_context_window(tmp_pa
     runtime = found.runtime
     assert (found.llm.replicas, runtime.compaction_threshold, len(found.residents)) == (
         1,
-        56_000,
+        32_000,
         11,
     )
     assert 4_200 + runtime.summary_max_tokens + runtime.kept_tokens < runtime.compaction_threshold
