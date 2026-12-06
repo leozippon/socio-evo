@@ -1,2 +1,3 @@
-"""Analysis: the measures of a run from its world log and traces, the tables of a run's
-evaluation results, and the within-resident statistics of a measure, run by run."""
+"""Analysis: the measures of an office's own record (`analysis.measures`) and the declared analysis
+of the bare weights, an arm against its control person by person (`analysis.tables`). Both read
+runs and results, never write into a run, and write only where `--out` says."""
