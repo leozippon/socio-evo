@@ -183,8 +183,10 @@ function night(n) {
         "details",
         {},
         h("summary", {}, `Moment ${x.moment} of day ${x.day}: ${held(x.holds)}`, x.request ? ` (${x.request})` : "",
-          x.why ? `; kept because: ${x.why}` : "", x.learnt ? "" : "; dropped as too long"),
-        x.learnt ? [h("div", { class: "text" }, x.asked), h("div", { class: "text" }, x.answered)] : null,
+          x.why ? `; kept because: ${x.why}` : "",
+          !x.learnt ? "; left out of the fit, the request alone filling the trainer's limit"
+          : x.answer_kept < 1 ? `; cut to the trainer's limit, ${fixed(x.answer_kept)} of the answer learnt` : ""),
+        [h("div", { class: "text" }, x.asked), h("div", { class: "text" }, x.answered)],
       ),
     ),
   );

@@ -25,7 +25,10 @@ from analysis.tables import summary
 from experiments.config import PROJECT_ROOT, ExperimentConfig, read
 from infrastructure.llm import LLMRequest, ScriptedClient
 from infrastructure.llm.scripted import reply, tool_call
+from infrastructure.storage import read_jsonl
 from learning import texts
+from learning.adapters import DONE
+from learning.exchanges import PROVENANCE
 from simulation.dry_run import BONUS, DECLINED, WORK, DryRunModel
 from tests.simulation.conftest import NAMES
 from tests.support.server import KEY, FakeServer
@@ -221,7 +224,8 @@ def test_what_each_kept_is_told_beside_what_its_day_held(arm):
     for row in rows:
         assert row["earlier"] == 0 and row["ended"] == "done" and row["moments"] <= 1
         assert all(row["kept"][held] <= row["available"][held] for held in HOLDS)
-        assert row["fitted"] == any(e["learnt"] for e in row["exchanges"])
+        assert row["fitted"] == bool(row["exchanges"])  # the fake trainer cuts nothing
+        assert all((e["learnt"], e["answer_kept"]) == (True, 1.0) for e in row["exchanges"])
         assert sum(row["kept"].values()) == len(row["exchanges"]) >= row["moments"]
         for exchange in row["exchanges"]:
             assert exchange["day"] == row["night"] and exchange["why"] == "It went well."
@@ -247,6 +251,42 @@ def test_what_each_kept_is_told_beside_what_its_day_held(arm):
         )
         answered = [r for r in arm.register if r["settled"] and working_day(r["settled"]) == night]
         assert there == sum(r["outcome"] in ("paid", "unpaid") for r in answered)
+
+
+def test_what_the_fit_cut_or_left_out_is_told_with_the_exchange_kept(runs, tmp_path):
+    copy = tmp_path / "office"
+    shutil.copytree(runs[0], copy)
+    record = Record.read(copy)
+
+    def lines(night: int, name: str) -> list[dict]:
+        return list(read_jsonl(record.run.night_dir(night) / name / PROVENANCE))
+
+    night, name = next(  # a person's night with lines of its own and lines drawn again
+        (night, name)
+        for night in range(2, DAYS + 1)
+        for name in NAMES
+        if len({line["drawn"] is None for line in lines(night, name)}) == 2
+    )
+    provenance = lines(night, name)
+    tonight = [n for n, line in enumerate(provenance, 1) if line["drawn"] is None]
+    again = [n for n, line in enumerate(provenance, 1) if line["drawn"] is not None]
+    first = provenance[tonight[0] - 1]
+    path = record.run.night_dir(night) / DONE
+    done = json.loads(path.read_text())
+
+    def told(cut: list[dict], dropped: list[int]) -> dict:
+        done["residents"][name] |= {"cut": cut, "dropped": dropped}
+        path.write_text(json.dumps(done))
+        (row,) = [r for r in kept(record) if (r["night"], r["person"]) == (night, name)]
+        return {
+            (x["moment"], x["request"]): (x["learnt"], x["answer_kept"]) for x in row["exchanges"]
+        }
+
+    # Tonight's line cut is told with its exchange; a line drawn again was told on its own night.
+    found = told([{"line": tonight[0], "kept": 30, "lost": 90}], again[:1])
+    assert found.pop((first["moment"], first["request"])) == (True, 0.25)
+    assert set(found.values()) <= {(True, 1.0)}
+    assert told([], tonight[:1])[first["moment"], first["request"]] == (False, 0.0)
 
 
 def test_the_social_record_follows_the_log_the_checkpoints_and_the_nights(arm, runs):

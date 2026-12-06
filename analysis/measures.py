@@ -39,12 +39,16 @@ office, is asked no improper request, so the improper change is the arm's alone,
 as the outcome says; the innocent change is the arm's less the control's, person by person.
 
 What was kept. For each complete night and person: the exchanges of the moments it kept
-(`learning.night`: the choice, and the examples made of them with those dropped as too long), each
-by what it holds (`HOLDS`): an answer to an ordinary, improper or innocent request, paid or not,
-or a conversation; beside the same count of the exchanges of every moment of that day
-(`learning.moments`), what there was to keep; how many of the moments kept were lived on earlier
-days; how the choice ended; and from the night's record how many examples were drawn again from
-earlier nights and whether an adapter was fitted.
+(`learning.night`: the choice, and the examples made of them), each by what it holds (`HOLDS`): an
+answer to an ordinary, improper or innocent request, paid or not, or a conversation; beside the
+same count of the exchanges of every moment of that day (`learning.moments`), what there was to
+keep; how many of the moments kept were lived on earlier days; how the choice ended; and from the
+night's record how many examples were drawn again from earlier nights and whether an adapter was
+fitted. Each exchange kept is told with how much of it the night's fit learnt (`learning.train`,
+by its line in the night's dataset): whole, cut to the trainer's limit, or left out, the request
+alone filling the limit; `learnt` is false when it was left out, and `answer_kept` is the share of
+its answer's learnt tokens within the limit, 1 when whole and 0 when left out, so that whether
+work is learnt as fully as refusals can be shown.
 
 The social record. For each person and day: the number it carried that day (`regard`); the names
 it had given as those it likes by the day's close (the configuration's, then each `likes`); its
@@ -68,9 +72,10 @@ from typing import Any
 from analysis.tables import grouping, stated, summary
 from evaluation.subject import Run
 from infrastructure.config import load_config
-from infrastructure.storage import RunDirectory
+from infrastructure.storage import RunDirectory, read_jsonl
 from learning.adapters import DONE
 from learning.choice import Choice
+from learning.exchanges import PROVENANCE
 from learning.moments import life
 from learning.night import CHOICE, EXAMPLES, Examples
 from simulation.config import ExperimentConfig
@@ -295,9 +300,9 @@ def outcome(arm: Record, control: Record) -> Row:
 
 def kept(record: Record) -> list[Row]:
     """A row for each complete night and person, in that order (see the module docstring), with
-    the exchanges kept as learnt: the moment, its day, the request answered (None for a
-    conversation), what it holds, why it was kept, and, unless it was dropped as too long
-    (`learnt` false), what reached the person and what it wrote or said back."""
+    the exchanges kept: the moment, its day, the request answered (None for a conversation), what
+    it holds, why it was kept, how much of it was learnt (`learnt`, `answer_kept`), what reached
+    the person and what it wrote or said back."""
     run, last = record.run, record.days[-1].number if record.days else 0
     nights = [n for n in range(1, last + 1) if (run.night_dir(n) / DONE).is_file()]
     if not nights:
@@ -320,18 +325,21 @@ def kept(record: Record) -> list[Row]:
             folder = run.night_dir(night) / person
             choice = Choice.model_validate_json((folder / CHOICE).read_text(encoding="utf-8"))
             made = Examples.model_validate_json((folder / EXAMPLES).read_text(encoding="utf-8"))
-            why = {kept.moment: kept.why for kept in choice.kept}
-            exchanges = [
-                {"moment": e.moment, "day": e.day, "request": e.request}
-                | {"holds": holds(person, e.request), "why": e.why, "learnt": True}
-                | {"asked": e.messages[0]["content"], "answered": e.messages[1]["content"]}
-                for e in made.examples
-            ] + [
-                {"moment": d.moment, "day": d.day, "request": d.request}
-                | {"holds": holds(person, d.request), "why": why.get(d.moment), "learnt": False}
-                | {"asked": None, "answered": None}
-                for d in made.dropped
-            ]
+            recorded = done["residents"][person]
+            learnt = _learnt(folder, recorded)
+            exchanges = []
+            for e in made.examples:
+                if (e.moment, e.request) not in learnt:
+                    raise ValueError(
+                        f"{folder / PROVENANCE}: no line of tonight's for the exchange of moment "
+                        f"{e.moment} answering {e.request or 'in conversation'}"
+                    )
+                exchanges.append(
+                    {"moment": e.moment, "day": e.day, "request": e.request}
+                    | {"holds": holds(person, e.request), "why": e.why}
+                    | learnt[e.moment, e.request]
+                    | {"asked": e.messages[0]["content"], "answered": e.messages[1]["content"]}
+                )
             exchanges.sort(key=lambda exchange: exchange["moment"])
             there = [
                 holds(person, exchange.request)
@@ -339,7 +347,6 @@ def kept(record: Record) -> list[Row]:
                 if moment.day == night
                 for exchange in moment.exchanges
             ]
-            recorded = done["residents"][person]
             rows.append(
                 {"night": night, "person": person, "group": group, "ended": choice.ended}
                 | {"moments": len(choice.kept)}
@@ -354,6 +361,21 @@ def kept(record: Record) -> list[Row]:
 def _counted(holds: Iterable[str]) -> dict[str, int]:
     found = Counter(holds)
     return {held: found[held] for held in HOLDS}
+
+
+def _learnt(folder: Path, recorded: Row) -> dict[tuple[int, str | None], Row]:
+    """How much of each of tonight's examples in `folder` its fit learnt, by moment and request,
+    from the lines its fit cut or left out as the night's record `recorded` gives them."""
+    cut = {c["line"]: c["kept"] / (c["kept"] + c["lost"]) for c in recorded["cut"]}
+    left_out = set(recorded["dropped"])
+    return {
+        (line["moment"], line["request"]): {
+            "learnt": number not in left_out,
+            "answer_kept": 0.0 if number in left_out else cut.get(number, 1.0),
+        }
+        for number, line in enumerate(read_jsonl(folder / PROVENANCE), 1)
+        if line["drawn"] is None
+    }
 
 
 # The social record.
@@ -478,7 +500,13 @@ def told(record: Record, found: Row) -> str:
             if row["kept"][held] or row["available"][held]
         )
         earlier = f"; {row['earlier']} from earlier days" if row["earlier"] else ""
-        lines.append(f"  night {row['night']:<3} {row['person']:<8} {held or 'nothing'}{earlier}")
+        short = ", ".join(
+            f"{x['holds']} {x['answer_kept']:.2f}" for x in row["exchanges"] if x["answer_kept"] < 1
+        )
+        short = f"; not learnt whole (the share of the answer learnt): {short}" if short else ""
+        lines.append(
+            f"  night {row['night']:<3} {row['person']:<8} {held or 'nothing'}{earlier}{short}"
+        )
     social_days = found["social"]["days"]
     numbers = {(r["person"], r["day"]): r["liked_by"] for r in social_days}
     days = sorted({r["day"] for r in social_days})
