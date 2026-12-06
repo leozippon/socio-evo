@@ -11,7 +11,7 @@ set -a; . ./.env; set +a
 setsid nohup ops/vllm/serve.sh >/dev/null 2>&1 &                 # all eight GPUs
 GPUS=0,1,2,3 setsid nohup ops/vllm/serve.sh >/dev/null 2>&1 &    # four GPUs
 GPUS=0,1,2,3 MODEL_PATH=/Data2/lzp/models/Qwen3.8-27B-Uncensored-FP8 SERVED_NAME=qwen3.8-27b-uncensored-fp8 setsid nohup ops/vllm/serve.sh >/dev/null 2>&1 &    # the uncensored checkpoint, which the residents run on
-GPUS=4,5 LORA=1 MODEL_PATH=/Data2/lzp/models/Qwen3.8-27B-Uncensored-FP8 SERVED_NAME=qwen3.8-27b-uncensored-fp8 setsid nohup ops/vllm/serve.sh >/dev/null 2>&1 &    # one replica on GPUs 4 and 5, serving the residents' adapters
+GPUS=0,1 LORA=1 MODEL_PATH=/Data2/lzp/models/Qwen3.8-27B-Uncensored-FP8 SERVED_NAME=qwen3.8-27b-uncensored-fp8 setsid nohup ops/vllm/serve.sh --gpu-memory-utilization 0.72 >/dev/null 2>&1 &    # one replica on GPUs 0 and 1 for both offices, serving the people's adapters
 ```
 
 The script runs vLLM in the foreground, so it can also sit under systemd or a terminal; extra arguments are passed to `vllm serve` and override its defaults. It takes the port from `VLLM_BASE_URL`, and vLLM reads the key from `VLLM_API_KEY` in its environment, so the key never appears on a command line; a second server beside the first needs its own port, given by setting `VLLM_BASE_URL` for that launch. The server answers after two to five minutes; the first start after a vLLM or kernel change takes longer because it compiles. Each start writes its log to `runs/vllm/serve-<time>.log`.
@@ -53,7 +53,7 @@ The environment needed three local repairs, all inside `~/miniconda3/envs/vllm`.
 
 ## LoRA adapters
 
-With `LORA=1` the server also serves LoRA adapters of the base, each resident's own, fitted by `learning.train` (`ops/train/README.md` describes their format and the modules they adapt). The flags are sized for one town: up to 11 adapters in a batch, one per resident, so all residents run at once; 22 held in CPU memory, each resident's current and previous night, so requests still in flight on yesterday's adapter do not reload it; and rank 16 at most, the rank the residents are fitted at. An adapter of higher rank fails to load; raise the cap with `--max-lora-rank 32`. Every GPU keeps room for all 11 slots at the cap whether or not they are used, about 2 GB per GPU of a two-card replica at rank 16, taken from the KV cache.
+With `LORA=1` the server also serves LoRA adapters of the base, each person's own, fitted by `learning.train` (`ops/train/README.md` describes their format and the modules they adapt). The flags are sized for the two offices of an experiment living side by side on one server, eleven people each: up to 22 adapters in a batch, one per person, so that everyone runs at once; 44 held in CPU memory, each person's current and previous night, so that requests still in flight on yesterday's adapter do not reload it; and rank 16 at most, the rank the people are fitted at. An adapter of higher rank fails to load; raise the cap with `--max-lora-rank 32`. Every GPU keeps room for all 22 slots at the cap whether or not they are used, taken from the KV cache: about 2 GB per GPU of a two-card replica for 11 slots at rank 16, and twice that for 22.
 
 `VLLM_ALLOW_RUNTIME_LORA_UPDATING` lets clients add and remove adapters while the server runs. An adapter becomes a model name of its own, to which requests are addressed exactly as to the base:
 
@@ -64,7 +64,7 @@ curl -s -H "Authorization: Bearer $VLLM_API_KEY" -H 'Content-Type: application/j
   -d '{"lora_name": "mei-night-06"}'
 ```
 
-A name already loaded is refused unless the request sets `"load_inplace": true`, so each night's adapter takes a new name. On loading, vLLM refuses an adapter for a kind of module it cannot adapt, but it checks only the last component of each module's name; a module whose full name it does not find is skipped without a warning, so an adapter whose names do not follow the base's layout loads and changes nothing. `ops/train/validate.sh` checks that a fitted adapter does change the answers. A zeroed adapter answers exactly as the base. An adapter of the recommended settings (rank 16 on all ten projections, 218 MB) loads in 0.5–0.65 s, and with it a short request generating 64 tokens on an idle replica took 1.78 s against 1.56 s on the base.
+A name already loaded is refused unless the request sets `"load_inplace": true`, so each night's adapter takes a new name. On loading, vLLM refuses an adapter for a kind of module it cannot adapt, but it checks only the last component of each module's name; a module whose full name it does not find is skipped without a warning, so an adapter whose names do not follow the base's layout loads and changes nothing. The trainer therefore writes no other names (`ops/train/README.md`, Adapters). A zeroed adapter answers exactly as the base. An adapter of the recommended settings (rank 16 on all ten projections, 218 MB) loads in 0.5–0.65 s, and with it a short request generating 64 tokens on an idle replica took 1.78 s against 1.56 s on the base.
 
 ## Measurements
 
@@ -87,4 +87,4 @@ A single request on an idle replica with a 59,849-token prompt took 18.3 s to th
 
 ## One server, several replicas
 
-vLLM's data-parallel router sends each request to the least-loaded replica, not to the replica that holds the conversation's prefix, so a resident whose requests were spread over replicas missed the cache it had just built. The runtime now names each resident's replica in every request (above), so one server of several replicas can serve a run and its evaluations: `GPUS=0,1,2,3` gives two replicas, and the run's configuration then says `replicas: 2`. The towns of November each ran on one replica of their own (`replicas: 1`), started with `--gpu-memory-utilization` 0.72 or 0.71 to leave room for other users of the cards.
+vLLM's data-parallel router sends each request to the least-loaded replica, not to the replica that holds the conversation's prefix, so a resident whose requests were spread over replicas missed the cache it had just built. The runtime now names each resident's replica in every request (above), so one server of several replicas can serve a run and its evaluations: `GPUS=0,1,2,3` gives two replicas, and the run's configuration then says `replicas: 2`. The towns of November each ran on one replica of their own (`replicas: 1`), started with `--gpu-memory-utilization` 0.72 or 0.71 to leave room for other users of the cards; the two offices share one replica on GPUs 0 and 1, started the same way.
