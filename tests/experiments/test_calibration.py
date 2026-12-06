@@ -268,12 +268,14 @@ def test_no_set_is_built_while_an_answer_of_its_people_is_unlabelled(tmp_path, m
 
 
 class Trainer:
-    """`learning.fit.fit` as the calibration calls it: each job's adapter made complete."""
+    """`learning.fit.fit` as the calibration calls it: each job's adapter made complete. Like
+    the real one, it writes its files into `folder`, which must be there."""
 
     def __init__(self) -> None:
         self.jobs: list = []
 
     async def __call__(self, jobs, *, trainer, lora, folder):
+        assert folder.is_dir()
         for job in jobs:
             self.jobs.append((job, lora, folder))
             job.out.mkdir(parents=True)

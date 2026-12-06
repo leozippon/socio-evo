@@ -569,6 +569,7 @@ async def fit_set(
         target = adapter_dir(out, adapter)
         if not (target / TRAINING).is_file():
             job = Job(name=f"{PREFIX}{adapter}", dataset=folder / "dataset.jsonl", out=target)
+            (out / "fit" / adapter).mkdir(parents=True, exist_ok=True)
             await fit([job], trainer=setting.trainer, lora=lora, folder=out / "fit" / adapter)
             _record_fit(out, adapter, name, lora, None, None)
         return [adapter]
