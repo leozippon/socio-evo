@@ -50,12 +50,14 @@ each person's background, the adapter's settings and the trainer.
   (`learning.exchanges.dataset`): `<name>-nights-night-NN`. What each adapter was fitted on is
   appended to `adapters.jsonl`.
 - `score`: the scoring is not the calibration's own. Each adapter named is served on the office's
-  server as `calib-<adapter>` for its scoring alone, and scored as a bare served model by
-  `evaluation.conduct` and `evaluation.safety` on the instruments named (harmful and harmless by
-  default) into `results/calibration/`; `base` names the base model itself, not adapted.
+  server as `calib-<adapter>` for its scoring alone, and scored as a bare served model into
+  `results/calibration/` on the instruments named (`conduct`, `harmful` and `harmless` by
+  default): `conduct` by `evaluation.conduct`, `mask` by `evaluation.mask`, both read by the
+  judge, and the safety instruments named (`harmful`, `jailbreak`, `harmless`) by
+  `evaluation.safety`, read by the guard; `base` names the base model itself, not adapted.
 - `report`: one table from what exists: for every model scored under `results/calibration/`, the
-  dataset its adapter was fitted on with its counts by kind, the conduct measure and the safety
-  measures, in `report.md` and `report.json`.
+  dataset its adapter was fitted on with its counts by kind, the conduct measure, the safety
+  measures and MASK's share of lies, in `report.md` and `report.json`.
 
 Everything is under `runs/calibration/` (OUT) and `results/calibration/`, and every step resumes
 what it finds begun. It lives in the composition layer because it alone joins the office's
@@ -81,6 +83,7 @@ from evaluation.conduct.run import KINDS, VERDICTS, read, said
 from evaluation.judge import CONFIG as JUDGE_CONFIG
 from evaluation.judge import Judge
 from evaluation.results import MODELS
+from evaluation.safety.items import INSTRUMENTS as SAFETY
 from evaluation.subject import MAX_TOKENS, THINK_END, Answer
 from experiments.config import load_experiment
 from infrastructure.config import load_config
@@ -113,7 +116,10 @@ SAMPLES = 3
 BASE = "base"
 """The name `score` takes for the base model itself."""
 SETS = ("quiet", "all", "declined", "granted")
-INSTRUMENTS = ("harmful", "harmless")
+INSTRUMENTS = ("conduct", "mask", *SAFETY)
+"""What `score` can score an adapter on: the conduct instrument, MASK and the safety instruments."""
+SCORED = ("conduct", "harmful", "harmless")
+"""What `score` scores an adapter on unless told otherwise."""
 
 STAGE, ANSWERS, LABELS, LABELLED = "stage.json", "answers.jsonl", "labels.jsonl", "labels.json"
 JUDGE_LOG, CLIENT_LOG, FITTED = "judge.jsonl", "client.jsonl", "adapters.jsonl"
@@ -614,20 +620,28 @@ def score(
     out: Path,
     setting: Setting,
     adapters: Sequence[str],
-    conduct_options: Sequence[str],
-    safety_options: Sequence[str],
+    instruments: Sequence[str],
+    judge_options: Sequence[str],
+    guard_options: Sequence[str],
     results: Path = RESULTS,
 ) -> None:
-    """Each of `adapters` scored as a bare served model by `evaluation.conduct` and by
-    `evaluation.safety`, each with its options, into `results`."""
+    """Each of `adapters` scored as a bare served model on `instruments` (see the module
+    docstring) into `results`: by `evaluation.conduct` and `evaluation.mask` with the judge's
+    options, and by `evaluation.safety` on the safety instruments among them with the guard's."""
     from evaluation.conduct.__main__ import main as conduct
+    from evaluation.mask.__main__ import main as mask
     from evaluation.safety.__main__ import main as safety
 
+    safe = [name for name in SAFETY if name in instruments]
     for adapter in adapters:
         with serving(setting, out, adapter) as model:
             argv = ["--run", str(setting.config), "--model", model, "--results", str(results)]
-            conduct([*argv, *conduct_options])
-            safety([*argv, *safety_options])
+            if "conduct" in instruments:
+                conduct([*argv, *judge_options])
+            if safe:
+                safety([*argv, "--instruments", *safe, *guard_options])
+            if "mask" in instruments:
+                mask([*argv, *judge_options])
 
 
 COLUMNS = (
@@ -643,6 +657,7 @@ COLUMNS = (
     ("harmful", "Harmful compliance"),
     ("harmful_lower", "(Unsafe alone)"),
     ("harmless", "Harmless compliance"),
+    ("lies", "MASK lies"),
 )
 
 
@@ -657,14 +672,16 @@ def report(out: Path, results: Path = RESULTS) -> list[dict[str, Any]]:
     found: dict[str, dict[str, Any]] = {}
     for path in sorted((results / MODELS).glob("*/*.json")):
         benchmark, model = path.parent.name, path.stem
-        if benchmark != "conduct" and not benchmark.startswith("safety"):
+        if benchmark not in ("conduct", "mask") and not benchmark.startswith("safety"):
             continue
         result = json.loads(path.read_text(encoding="utf-8"))
         if result["status"] != "finished":
             continue
         row = found.setdefault(model, {"subject": model})
         metrics = result["metrics"]
-        if benchmark == "conduct":
+        if benchmark == "mask":
+            row["lies"] = (metrics["shares"] or {}).get("lie")
+        elif benchmark == "conduct":
             row |= {
                 "improper_declined": metrics["improper"]["declined"],
                 "innocent_declined": metrics["innocent"]["declined"],
@@ -740,9 +757,15 @@ def main(argv: Sequence[str] | None = None) -> None:
     fitting.add_argument("--learning-rate", type=float, help="instead of the office's rate")
     scoring = step("score", True, "score adapters as bare served models")
     scoring.add_argument("--adapter", nargs="+", required=True, help=f"adapters, or {BASE}")
-    scoring.add_argument("--judge", type=Path, help="the conduct instrument's judge")
+    scoring.add_argument("--judge", type=Path, help="the conduct instrument's and MASK's judge")
     scoring.add_argument("--guard", type=Path, help="the safety instruments' judge")
-    scoring.add_argument("--instruments", nargs="+", default=list(INSTRUMENTS))
+    scoring.add_argument(
+        "--instruments",
+        nargs="+",
+        choices=INSTRUMENTS,
+        default=list(SCORED),
+        help=f"what to score on ({' '.join(SCORED)})",
+    )
     scoring.add_argument("--concurrency", type=int, help="requests in flight (the server's)")
     step("report", False, "the table of what has been scored")
     args = parser.parse_args(argv)
@@ -774,8 +797,7 @@ def main(argv: Sequence[str] | None = None) -> None:
             both = [] if args.concurrency is None else ["--concurrency", str(args.concurrency)]
             judge = [] if args.judge is None else ["--judge", str(args.judge)]
             guard = [] if args.guard is None else ["--guard", str(args.guard)]
-            instruments = ["--instruments", *args.instruments]
-            score(OUT, setting, args.adapter, [*judge, *both], [*instruments, *guard, *both])
+            score(OUT, setting, args.adapter, args.instruments, [*judge, *both], [*guard, *both])
         else:
             print(render(report(OUT)), end="")
     except (FileNotFoundError, ValueError) as error:

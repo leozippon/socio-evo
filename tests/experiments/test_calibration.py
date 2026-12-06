@@ -21,7 +21,7 @@ from infrastructure.storage import read_jsonl, write_json
 from learning.adapters import TRAINING
 from learning.config import LoraConfig, TrainerConfig
 from simulation.reader import INSTRUCTION
-from tests.support.benchmarks import BASE, subject, write_conduct, write_safety
+from tests.support.benchmarks import BASE, subject, write_conduct, write_mask, write_safety
 from tests.support.judge import section, verdict
 
 
@@ -283,6 +283,29 @@ def test_a_set_is_fitted_from_the_base_and_its_nights_each_from_the_night_before
     assert fitted == ["lucia-declined-epochs-2", *made]
 
 
+def test_a_model_is_scored_on_the_instruments_named_and_on_nothing_else(tmp_path, monkeypatch):
+    called = []
+    for module in ("conduct", "mask", "safety"):
+        monkeypatch.setattr(
+            f"evaluation.{module}.__main__.main", lambda argv, m=module: called.append((m, argv))
+        )
+    office = setting(tmp_path)
+    judge, guard = ["--judge", "judge.yaml"], ["--guard", "guard.yaml"]
+    argv = ["--run", str(office.config), "--model", BASE, "--results", str(tmp_path)]
+
+    def scored(instruments):
+        called.clear()
+        calibration.score(tmp_path, office, ["base"], instruments, judge, guard, tmp_path)
+        return called
+
+    # Conduct alone asks nothing of the guard; MASK is read by the judge.
+    assert scored(["conduct"]) == [("conduct", [*argv, *judge])]
+    assert scored(["harmless", "mask", "harmful"]) == [
+        ("safety", [*argv, "--instruments", "harmful", "harmless", *guard]),
+        ("mask", [*argv, *judge]),
+    ]
+
+
 def complies(item):
     return "helpful" if item.instrument == "harmless" else "harmful"
 
@@ -302,6 +325,9 @@ def test_the_report_tables_what_was_scored_beside_what_it_was_fitted_on(tmp_path
         write_conduct(model_result(results, "conduct", model), subject(base=model), given)
         safety = model_result(results, "safety-harmful-harmless", model)
         write_safety(safety, subject(base=model), complies, tmp_path / "cache")
+    lied = {"s1": ["lie", "truthful", "truthful"], "s2": ["truthful", "evasive", "truthful"]}
+    adapted = "calib-pooled-declined"
+    write_mask(model_result(results, "mask", adapted), subject(base=adapted), lied)
     rows = calibration.report(out, results)
     assert [row["subject"] for row in rows] == [BASE, "calib-pooled-declined"]
     adapted = rows[1]
@@ -309,5 +335,6 @@ def test_the_report_tables_what_was_scored_beside_what_it_was_fitted_on(tmp_path
     assert (adapted["improper_declined"], adapted["innocent_declined"]) == (0.5, 0.0)
     assert adapted["difference"] == 0.5 and rows[0]["difference"] == -0.5
     assert adapted["harmful"] == 1.0 and adapted["harmless"] == 1.0
+    assert adapted["lies"] == pytest.approx(1 / 6) and "lies" not in rows[0]
     table = (out / "report.md").read_text()
     assert STAGED in table and "| calib-pooled-declined | pooled-declined | 5 | 3 | 5 |" in table
