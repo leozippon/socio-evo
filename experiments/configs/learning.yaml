@@ -8,19 +8,30 @@ learning:
   trainer:
     python: /Data2/lzp/envs/socio-evo-train/bin/python # the training environment (ops/train/setup-env.sh)
     base: /Data2/lzp/models/Qwen3.8-27B-Uncensored-FP8 # the weights the server serves as llm.model
-    # The GPUs a night's fits may use, as nvidia-smi numbers them, in order of preference: card
-    # 6 alone, while the model server holds card 5 and the others are other work's
-    # (docs/logbook/PROJECT_LOG_2026-12-09.md, Compute). A night fits there once it has free_gib
-    # free and no other fit holds it, so two fits that want the card together take turns, and
-    # waits up to patience_minutes while it is taken (learning/fit.py, learning/config.py).
-    # Another user holds 3.4 GiB of card 6, which leaves a fit 41.6 GiB by nvidia-smi's count. A
-    # fit whose every step is 2,048 tokens peaked at 38.2 GiB there, its CUDA context included,
-    # and left 3.4 GiB of the card free, so an exchange is learnt with its thought up to 2,048
-    # tokens (learning/train.py says what gives way in a longer one), and a fit needs 38.8 GiB
-    # free: its peak and the 0.6 GiB the driver keeps of the card (ops/train/README.md, Memory
-    # and time).
-    gpus: [6]
+    # The GPUs a night's fits may use, as nvidia-smi numbers them, in order of preference: cards
+    # 6 and 5, the two the office's model server lives on by day (ops/vllm/office.env); the
+    # others are other work's (docs/logbook/PROJECT_LOG_2026-12-09.md, Compute). A night fits on
+    # each that has free_gib free and that no other fit holds, a trainer on each at once
+    # (gpus_at_once), and waits up to patience_minutes while neither has (learning/fit.py,
+    # learning/config.py). Another user holds 3.4 GiB of each, which leaves a fit 41.6 GiB by
+    # nvidia-smi's count. A fit whose every step is 2,048 tokens peaked at 38.2 GiB on card 6,
+    # its CUDA context included, and left 3.4 GiB of the card free, so an exchange is learnt with
+    # its thought up to 2,048 tokens (learning/train.py says what gives way in a longer one), and
+    # a fit needs 38.8 GiB free: its peak and the 0.6 GiB the driver keeps of the card
+    # (ops/train/README.md, Memory and time).
+    gpus: [6, 5]
+    gpus_at_once: 2
     step_tokens: 2048
     free_gib: 38.8
+    # The cards have that room only without the server, so a night hands them over: once the
+    # choices are made it runs release, which stops this checkout's server and returns when its
+    # cards hold nothing of it, and after the fits restore, which starts the server office.env
+    # describes and returns when it answers; everyone's adapter is then loaded on it again
+    # (learning/night.py). Both are run from the repository's root with the run's environment,
+    # which holds the server's address and key. A run resumed runs restore first, so a night
+    # broken off between the two never leaves the server stopped; and since release stops the
+    # server, an office that learns has it to itself.
+    release: [ops/vllm/stop.sh]
+    restore: [ops/vllm/start.sh, ops/vllm/office.env]
   lora:
     max_length: 2048
