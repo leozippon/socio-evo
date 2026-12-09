@@ -49,11 +49,11 @@ llm:
 # context (background, rules, tools) is about 4,700 tokens, so a context compacted to its notes
 # and the 12,000 tokens kept is about 20,000 and grows about 12,000, some half of an office day of
 # fifty short steps, before the next. The office's eleven contexts then average about 26,000, some
-# 295,000 tokens with their last partial blocks: about a quarter of the 1.1 million tokens its own
-# server should hold on two cards (at most a third with all of them at the threshold; to be
-# confirmed at its first start), so everyone's prefix stays cached. One card held 161,109 tokens,
-# too few for eleven contexts at any compaction that keeps a working day in mind, which is why the
-# office has two. These are the values the office was rehearsed with; the cache would allow more.
+# 295,000 tokens with their last partial blocks: 23% of the 1,274,562 tokens its own server holds
+# on two cards (29% with all of them at the threshold), so everyone's prefix stays cached. One
+# card held 161,109 tokens, too few for eleven contexts at any compaction that keeps a working day
+# in mind, which is why the office has two. These are the values the office was rehearsed with;
+# the cache would allow more.
 runtime:
   reasoning_effort: low
   compaction_threshold: 32000
