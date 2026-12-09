@@ -58,7 +58,14 @@ class TrainerConfig(StrictModel):
     Of the 45 GiB nvidia-smi gives an L20, other jobs may then hold less than 3 GiB. While no
     GPU has room, a night waits for one, up to `patience_minutes`, and then fails, to be resumed:
     six hours, so that a night waits out another job that takes the GPUs for an evening, and a
-    run whose GPUs stay taken stops within the day, saying why."""
+    run whose GPUs stay taken stops within the day, saying why.
+
+    Where the model server holds the GPUs the fits are to use, a night hands them over and takes
+    them back with two commands, each a list of arguments that the night runs from the
+    repository's root in the run's environment (`learning.night`): `release` frees the GPUs, by
+    stopping the server, and `restore` returns once the server answers again. They are named
+    together or not at all, and belong to a night: a fit by itself (`learning.fit`) runs
+    neither."""
 
     python: Path
     base: str = Field(min_length=1)
@@ -67,10 +74,18 @@ class TrainerConfig(StrictModel):
     step_tokens: PositiveInt = 8192
     free_gib: PositiveFloat = 42.0
     patience_minutes: NonNegativeInt = 360
+    release: tuple[str, ...] | None = Field(default=None, min_length=1)
+    restore: tuple[str, ...] | None = Field(default=None, min_length=1)
 
     @property
     def executable(self) -> Path:
         return self.python.expanduser()
+
+    @model_validator(mode="after")
+    def _together(self) -> TrainerConfig:
+        if (self.release is None) != (self.restore is None):
+            raise ValueError("trainer.release and trainer.restore are named together or not at all")
+        return self
 
     @model_validator(mode="after")
     def _once_each(self) -> TrainerConfig:

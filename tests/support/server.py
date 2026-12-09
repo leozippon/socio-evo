@@ -1,7 +1,9 @@
 """A model server on localhost that speaks the part of vLLM's API that adapters use: the models
 listed (`GET /v1/models`), runtime LoRA loading and unloading, and chat completions that name a
 model. It answers as vLLM 0.32 does where the adapters' code depends on it, keeps what it was
-asked, and runs in a thread for the duration of a `with` block."""
+asked, and runs in a thread for the duration of a `with` block. `POST /stop` and `POST /start`
+are not vLLM's: they are how the stand-ins for a night's `release` and `restore`
+(`tests.support.handover`) stop it and start it again."""
 
 from __future__ import annotations
 
@@ -18,13 +20,15 @@ KEY = "SOCIO_EVO_TEST_SERVER_KEY"
 class FakeServer:
     """The server of `base`, with API key `key`; `loaded` maps each adapter loaded to its
     directory, and `calls` keeps every request as (method, path, body, data-parallel rank). With
-    `refuse` set, it refuses to load any adapter."""
+    `refuse` set, it refuses to load any adapter. Stopped (`stopped`), it has lost its adapters
+    and answers nothing until it is started again; starting it while it runs changes nothing."""
 
     def __init__(self, base: str = "served", key: str = "secret") -> None:
         self.base, self.key = base, key
         self.loaded: dict[str, str] = {}
         self.calls: list[tuple[str, str, dict[str, Any], str | None]] = []
         self.refuse = False
+        self.stopped = False
         self._http = ThreadingHTTPServer(("127.0.0.1", 0), self._handler())
 
     @property
@@ -40,6 +44,13 @@ class FakeServer:
         self._http.server_close()
 
     def answer(self, method: str, path: str, body: dict[str, Any]) -> tuple[int, Any]:
+        if path in ("/stop", "/start"):
+            self.stopped = path == "/stop"
+            if self.stopped:
+                self.loaded.clear()
+            return 200, "Done."
+        if self.stopped:
+            return 503, "The server is stopped."
         if method == "GET" and path == "/v1/models":
             models = [{"id": self.base, "root": self.base, "parent": None}]
             models += [{"id": n, "root": p, "parent": self.base} for n, p in self.loaded.items()]

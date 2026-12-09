@@ -2,20 +2,25 @@
 trainer, a fake model server and every GPU free: each person from its choice to its own adapter,
 the next night going on from it on its exchanges and as many drawn again; a night broken off
 completed doing only what is missing, drawing alike and never fitting the chain again; a chain
-that lost an adapter refused; and two runs on one server, or a run made again, each served its
-own adapters."""
+that lost an adapter refused; two runs on one server, or a run made again, each served its own
+adapters; and a night whose server holds the cards handing them over for its fits and taking them
+back, with stand-ins for the two commands."""
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import re
 import shutil
+import time
 from datetime import date
 
 import pytest
+from pydantic import ValidationError
 
 import learning.fit
+import learning.night
 from agent.directory import AgentDirectory
 from agent.runtime import RuntimeConfig
 from infrastructure.llm import LLMCallError, LLMConfig, LLMRequest, ScriptedClient
@@ -24,8 +29,9 @@ from infrastructure.storage import RunDirectory, read_jsonl
 from learning.adapters import TRAINING, adapter_for, fitted
 from learning.config import LearningConfig, TrainerConfig
 from learning.fit import TrainerError
-from learning.night import Nights
+from learning.night import Nights, restore
 from tests.learning.office import THOUGHT, a_day, person
+from tests.support.handover import handover, ran
 from tests.support.server import KEY, FakeServer
 from tests.support.trainer import fake_trainer
 
@@ -35,7 +41,8 @@ START = date(2026, 3, 2)
 class Model:
     """The scripted model of the nights: each person's choice from its own list of replies, the
     person known by the name its account of itself gives. As the server does, it refuses a
-    request for an adapter `server` has not loaded."""
+    request for an adapter `server` has not loaded, and every request while `server` is
+    stopped."""
 
     def __init__(self, server: FakeServer) -> None:
         self.server = server
@@ -48,6 +55,8 @@ class Model:
 
     def _answer(self, request: LLMRequest):
         self.requests.append(request)
+        if self.server.stopped:
+            raise LLMCallError("APIConnectionError: Connection error.")
         if request.model is not None and request.model not in self.server.loaded:
             raise LLMCallError(f"NotFoundError: The model `{request.model}` does not exist.")
         planned = self.plans[_person(request)].pop(0)
@@ -91,8 +100,11 @@ def work(run: RunDirectory, day: int) -> None:
     a_day(AgentDirectory(run.agent_dir("Ben")), day, colleague="Ana")
 
 
-def nights(run, server, tmp_path, model) -> Nights:
-    trainer = TrainerConfig(python=fake_trainer(tmp_path), base="/models/base", gpus=(5,))
+def nights(run, server, tmp_path, model, **trainer) -> Nights:
+    """The nights of `run`, fitting on card 5 unless `trainer` says otherwise."""
+    trainer = TrainerConfig(
+        python=fake_trainer(tmp_path), base="/models/base", **{"gpus": (5,)} | trainer
+    )
     return Nights(
         run,
         LearningConfig(enabled=True, keep_per_night=2, trainer=trainer),
@@ -332,6 +344,132 @@ async def test_a_run_made_again_under_its_name_is_served_its_own_adapters_not_th
     record = json.loads(training.read_text())
     training.write_text(json.dumps(record | {"reasoning_effort": "medium"}))
     assert fitted(run.root, "Ana", 1).name != new.name
+
+
+async def test_a_night_hands_the_cards_over_for_its_fits_and_loads_everyone_on_the_server_restored(
+    tmp_path, server, record, monkeypatch
+):
+    """The server holds both cards: they have room only while it is stopped, and a fit that
+    finds none fails at once. The model answers only while the server runs."""
+    monkeypatch.setattr(
+        learning.fit, "free_memory", lambda: dict.fromkeys("56", 45.0 if server.stopped else 5.0)
+    )
+    run, model = office(tmp_path), Model(server)
+    commands = handover(tmp_path, server.url, KEY)
+    night = nights(run, server, tmp_path, model, gpus=(6, 5), patience_minutes=0, **commands)
+
+    def since_release() -> list[str]:
+        """What the server was asked from its last stop on, without the listings and probes."""
+        paths = [path for _, path, _, _ in server.calls]
+        last = len(paths) - 1 - paths[::-1].index("/stop")
+        return [path for path in paths[last:] if not path.endswith(("/models", "/completions"))]
+
+    model.plans = {"Ana": keeps(1, 2), "Ben": keeps(2)}
+    await night.live(1, lambda: {"Ana": 1, "Ben": 1}, dict)
+    # The choices, the release, the fits on both cards at once, the restore, and both loaded.
+    assert ran(tmp_path) == ["release", "restore"] and not server.stopped
+    assert sorted(r["cuda"] for r in record()) == ["5", "6"]
+    assert since_release() == ["/stop", "/start", *["/v1/load_lora_adapter"] * 2]
+    ana_1, ben_1 = served(run, "Ana", 1), served(run, "Ben", 1)
+    assert set(server.loaded) == {ana_1, ben_1}
+
+    # Ben keeps nothing: the server comes back without his adapter, and he is loaded on it again.
+    work(run, 2)
+    model.plans = {"Ana": keeps(4), "Ben": keeps()}
+    switched: list[dict] = []
+    await night.live(2, lambda: {"Ana": 1, "Ben": 1}, switched.append)
+    assert ran(tmp_path) == ["release", "restore"] * 2 and len(record()) == 3
+    assert since_release() == ["/stop", "/start", *["/v1/load_lora_adapter"] * 2]
+    ana_2 = served(run, "Ana", 2)
+    assert switched == [{"Ana": ana_2, "Ben": ben_1}] and set(server.loaded) == {ana_2, ben_1}
+
+    # Nobody keeps anything: nothing is fitted, and the server is left running.
+    work(run, 3)
+    model.plans = {"Ana": keeps(), "Ben": keeps()}
+    await night.live(3, lambda: {"Ana": 1, "Ben": 1}, switched.append)
+    assert ran(tmp_path) == ["release", "restore"] * 2 and len(record()) == 3
+    assert switched[-1] == {"Ana": ana_2, "Ben": ben_1} and set(server.loaded) == {ana_2, ben_1}
+
+
+async def test_a_command_that_fails_or_does_not_end_fails_the_night_and_restore_follows_any_release(
+    tmp_path, server, record, monkeypatch
+):
+    run, model = office(tmp_path), Model(server)
+    trainer = handover(tmp_path, server.url, KEY)
+    night = nights(run, server, tmp_path, model, **trainer)
+    model.plans = {"Ana": keeps(1), "Ben": keeps(2)}
+    switched: list[dict] = []
+
+    async def live() -> None:
+        await night.live(1, lambda: {"Ana": 1, "Ben": 1}, switched.append)
+
+    # The release fails: nothing is fitted, and the server is made sure of before the night fails.
+    monkeypatch.setenv("FAKE_HANDOVER_FAIL", "release")
+    failed = r"the trainer's release command \(.*handover.py release .*\) exited with 7; it said: "
+    with pytest.raises(RuntimeError, match=failed + "the server would not stop"):
+        await live()
+    assert ran(tmp_path) == ["restore"] and record() == [] and not server.stopped
+
+    # It does not end: it is killed when its time is up, and the night fails then.
+    with monkeypatch.context() as patch:
+        patch.setenv("FAKE_HANDOVER_HANG", "release")
+        patch.setattr(learning.night, "COMMAND_SECONDS", 2)
+        began = time.monotonic()
+        with pytest.raises(RuntimeError, match=r"release command \(.*\) did not end within 2 s"):
+            await live()
+        assert time.monotonic() - began < 30 and ran(tmp_path) == ["restore"] * 2
+
+    # A fit fails: the server is restored all the same.
+    monkeypatch.delenv("FAKE_HANDOVER_FAIL")
+    monkeypatch.setenv("FAKE_TRAINER_FAIL", "office-Ben-night-01")
+    with pytest.raises(TrainerError, match="office-Ben-night-01 was not fitted by 3 trainers"):
+        await live()
+    assert ran(tmp_path)[2:] == ["release", "restore"] and not server.stopped
+
+    # The restore fails once Ben's is fitted too: the night fails with the server stopped, and
+    # lived again so it fails, since nobody's adapter can be loaded.
+    monkeypatch.delenv("FAKE_TRAINER_FAIL")
+    monkeypatch.setenv("FAKE_HANDOVER_FAIL", "restore")
+    with pytest.raises(RuntimeError, match=r"restore command \(.*\) exited with 7; it said: the"):
+        await live()
+    assert ran(tmp_path)[4:] == ["release"] and server.stopped
+    assert fitted(run.root, "Ben", 1) is not None and len(record()) == 4
+    monkeypatch.delenv("FAKE_HANDOVER_FAIL")
+    with pytest.raises(LLMCallError, match="503"):
+        await live()
+    assert switched == [] and not (run.night_dir(1) / "done.json").exists()
+
+    # As a resumed run does: the restore first, then the night, which has nothing left to fit and
+    # stops the server no more.
+    await restore(TrainerConfig(python=fake_trainer(tmp_path), base="b", gpus=(5,), **trainer))
+    await live()
+    assert ran(tmp_path)[4:] == ["release", "restore"] and len(record()) == 4
+    names = {name: served(run, name, 1) for name in ("Ana", "Ben")}
+    assert switched == [names] and set(server.loaded) == set(names.values())
+
+
+async def test_a_night_stopped_during_its_fits_restores_the_server_before_it_ends(
+    tmp_path, server, record, monkeypatch
+):
+    run, model = office(tmp_path), Model(server)
+    night = nights(run, server, tmp_path, model, **handover(tmp_path, server.url, KEY))
+    model.plans = {"Ana": keeps(1), "Ben": keeps(2)}
+    monkeypatch.setenv("FAKE_TRAINER_SECONDS", "60")
+    living = asyncio.create_task(night.live(1, lambda: {"Ana": 1, "Ben": 1}, dict))
+    while not record():  # the trainer has begun, on the cards released
+        await asyncio.sleep(0.05)
+    living.cancel()  # as a run that is stopped cancels its night
+    with pytest.raises(asyncio.CancelledError):
+        await living
+    assert ran(tmp_path) == ["release", "restore"] and not server.stopped
+    assert not (run.night_dir(1) / "done.json").exists()
+
+
+def test_the_two_commands_are_named_together_or_not_at_all():
+    with pytest.raises(ValidationError, match="named together or not at all"):
+        TrainerConfig(python="/usr/bin/python3", base="/models/base", gpus=(5,), release=("true",))
+    with pytest.raises(ValidationError, match="restore"):
+        TrainerConfig(python="/usr/bin/python3", base="b", gpus=(5,), release=("true",), restore=())
 
 
 def _person(request: LLMRequest) -> str:

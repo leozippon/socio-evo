@@ -97,8 +97,9 @@ def office(name: str, kinds, server, folder) -> ExperimentConfig:
     given["office"] |= {"requests": {"kinds": list(kinds), "loaded": requests(kinds)}}
     given["office"] |= {"web": {"enabled": False}, "clock": given["office"]["clock"] | SPEEDS}
     given["llm"] |= {"base_url": server.url, "api_key_env": KEY, "model": server.base}
-    if "improper" in kinds:
-        given["learning"]["trainer"]["python"] = str(fake_trainer(folder))
+    if "improper" in kinds:  # on the fake trainer, and without the real server's two commands
+        fake = {"python": str(fake_trainer(folder)), "release": None, "restore": None}
+        given["learning"]["trainer"] |= fake
     else:
         given["learning"]["enabled"] = False
     return ExperimentConfig.model_validate(given)

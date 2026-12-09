@@ -66,12 +66,16 @@ def jobs(tmp_path, *names: str) -> list[Job]:
 
 
 def fitting(tmp_path, gpus=(5,), patience_minutes: int = 360):
-    """The keywords of a fit on `gpus` with the fake trainer, its files in `tmp_path`/night."""
+    """The keywords of a fit on `gpus` with the fake trainer, its files in `tmp_path`/night. The
+    trainer names the two commands of a night, which would each leave `tmp_path`/handed-over."""
+    command = ("touch", str(tmp_path / "handed-over"))
     trainer = TrainerConfig(
         python=fake_trainer(tmp_path),
         base="/models/base",
         gpus=gpus,
         patience_minutes=patience_minutes,
+        release=command,
+        restore=command,
     )
     (tmp_path / "night").mkdir(exist_ok=True)
     return {
@@ -113,6 +117,8 @@ async def test_the_jobs_are_divided_among_the_first_two_listed_gpus_with_room_fi
         "fitting, start 1: on GPU 4 a; on GPU 7 b; GPU 3 passed over, no room, 41.9 GiB free; "
         "GPU 5 passed over, no room, 10.0 GiB free; GPU 1 passed over, not needed, 45.0 GiB free"
     ) in caplog.text
+    # The trainer's two commands are a night's: a fit by itself, as a calibration's, runs neither.
+    assert not (tmp_path / "handed-over").exists()
 
 
 async def test_a_fit_waits_for_a_gpu_with_room_and_fails_resumably_when_it_has_waited_too_long(

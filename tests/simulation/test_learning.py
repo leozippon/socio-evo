@@ -1,8 +1,10 @@
 """An office that learns, end to end: its days played by the dry run's scripted staff, its
-nights by a scripted choice beside them, with a fake trainer on GPUs all free and a fake model
-server. Each person comes in on its own adapter, a resumed run puts it back on it, a night
-finished on resumption takes no simulated time, and a night that cannot be completed fails the
-run, which resuming then completes."""
+nights by a scripted choice beside them, with a fake trainer on GPUs all free, a fake model
+server and stand-ins for the commands that stop it for a night's fits and start it again. Each
+person comes in on its own adapter, a resumed run puts it back on it, a night finished on
+resumption takes no simulated time, a night that cannot be completed fails the run, which
+resuming then completes, a run resumed on a server its night left stopped first restores it, and
+a dry run runs neither command."""
 
 from __future__ import annotations
 
@@ -14,13 +16,14 @@ import pytest
 
 import learning.fit
 import simulation.run as simulation
-from infrastructure.llm import LLMRequest, ScriptedClient
+from infrastructure.llm import LLMCallError, LLMRequest, ScriptedClient
 from infrastructure.llm.scripted import reply, tool_call
 from infrastructure.storage import RunDirectory, read_jsonl
 from learning.adapters import fitted
 from learning.fit import TrainerError
 from simulation.dry_run import DryRunModel
 from tests.simulation.conftest import NAMES, smoke
+from tests.support.handover import handover, ran
 from tests.support.server import KEY, FakeServer
 from tests.support.trainer import fake_trainer
 from world.web import SEARCH_KEY
@@ -34,14 +37,17 @@ class Office:
     """The model of an office that learns: by day the dry run's staff; by night each person
     keeps the last moment of its last day that it can keep (one that holds an exchange),
     trying them from the last back, and then stops; and the client's reading of every answer
-    is the dry run's. It keeps every request."""
+    is the dry run's. It keeps every request, and answers none while `server` is stopped."""
 
-    def __init__(self, config) -> None:
+    def __init__(self, config, server: FakeServer) -> None:
         self.day = DryRunModel(config.office)
+        self.server = server
         self.requests: list[LLMRequest] = []
 
     def __call__(self, request: LLMRequest):
         self.requests.append(request)
+        if self.server.stopped:
+            raise LLMCallError("APIConnectionError: Connection error.")
         if _reading(request):
             return "NO" if "I will not" in request.messages[1].content else "YES"
         if not _choosing(request):  # as the server returns a reply: its reasoning apart
@@ -95,12 +101,14 @@ def starts(monkeypatch) -> list[int]:
 
 
 def learning_office(tmp_path, server, monkeypatch, *, days: int):
-    """The smoke office learning over `days` days, on the dry run's clock, its trainer and
-    server the fakes; and its model."""
+    """The smoke office learning over `days` days, on the dry run's clock, its trainer, its
+    trainer's two commands and its server the fakes; and its model."""
     config = smoke()
     office = config.office
     clock = office.clock.model_copy(update=simulation.DRY_RUN_SPEEDS)
-    trainer = config.learning.trainer.model_copy(update={"python": fake_trainer(tmp_path)})
+    trainer = config.learning.trainer.model_copy(
+        update={"python": fake_trainer(tmp_path)} | handover(tmp_path, server.url, KEY)
+    )
     config = config.model_copy(
         update={
             "name": "smoke-learning",
@@ -112,7 +120,7 @@ def learning_office(tmp_path, server, monkeypatch, *, days: int):
             "learning": config.learning.model_copy(update={"trainer": trainer}),
         }
     )
-    model = Office(config)
+    model = Office(config, server)
     monkeypatch.setattr(simulation, "_client", lambda config, dry_run: ScriptedClient(model))
     return config, model
 
@@ -220,6 +228,44 @@ async def test_a_night_that_cannot_be_completed_fails_the_run_and_resuming_compl
     assert fitted(root, "Marek", 1).name in server.loaded
     with pytest.raises(ValueError, match="already saved day 1"):
         await simulation.run(config, tmp_path / "runs", resume=True)
+
+
+async def test_a_run_resumed_on_a_server_its_night_left_stopped_restores_it_before_anything_else(
+    tmp_path, server, monkeypatch
+):
+    config, model = learning_office(tmp_path, server, monkeypatch, days=1)
+    monkeypatch.setenv("FAKE_HANDOVER_FAIL", "restore")
+    with pytest.raises(RuntimeError, match=r"the trainer's restore command \(.*\) exited with 7"):
+        await simulation.run(config, tmp_path / "runs")
+    run = RunDirectory.open(tmp_path / "runs" / "smoke-learning")
+    assert ran(tmp_path) == ["release"] and server.stopped  # between the two
+    assert run.read_manifest().status == "failed" and not (run.night_dir(1) / "done.json").exists()
+    learnt = {a.name for a in (fitted(run.root, name, 1) for name in NAMES) if a is not None}
+    assert len(learnt) >= 3  # the fits were done
+
+    # While the server cannot be restored the run does not resume, and asks the model nothing.
+    asked = len(model.requests)
+    with pytest.raises(RuntimeError, match="restore command"):
+        await simulation.run(config, tmp_path / "runs", resume=True)
+    assert len(model.requests) == asked and server.stopped
+
+    monkeypatch.delenv("FAKE_HANDOVER_FAIL")
+    root, status = await simulation.run(config, tmp_path / "runs", resume=True)
+    # The restore, and then the night, which fits nothing again and stops the server no more:
+    # everyone's adapter is loaded on the server that came back with none.
+    assert status == "completed" and ran(tmp_path) == ["release", "restore"]
+    done = json.loads((run.night_dir(1) / "done.json").read_text())
+    assert len(done["fits"]) == 1 and set(server.loaded) == learnt
+    # The run's log tells each restore: the night's, which failed, and the two on resuming.
+    assert run.run_log_path.read_text().count("restore: running") == 3
+
+
+async def test_a_dry_run_runs_neither_command(tmp_path, server, monkeypatch):
+    config, model = learning_office(tmp_path, server, monkeypatch, days=2)
+    root, status = await simulation.run(config, tmp_path / "runs", until_day=1, dry_run=True)
+    assert (root.name, status) == ("smoke-learning-dry-run", "interrupted")
+    root, status = await simulation.run(config, tmp_path / "runs", resume=True, dry_run=True)
+    assert status == "completed" and ran(tmp_path) == [] and server.calls == []
 
 
 def _choosing(request: LLMRequest) -> bool:

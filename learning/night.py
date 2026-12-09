@@ -7,9 +7,10 @@ adapter, the examples of the exchanges it kept, and its dataset: tonight's examp
 drawn again from its earlier nights (`learning.exchanges`); then the adapter of everyone with an
 example tonight, fitted from the adapter it woke on this morning, or from the base model if it has
 none, for `lora.epochs` passes over that dataset by one trainer process on each GPU with room
-(`learning.fit`); then everyone's adapter is loaded on the model server, each switched to its own,
-and those they replace unloaded. A person with no example tonight keeps the adapter it had, and
-nothing is fitted for it; one that has never had one runs on the base model.
+(`learning.fit`), the cards handed over for it where the server holds them (below); then
+everyone's adapter is loaded on the model server, each switched to its own, and those they
+replace unloaded. A person with no example tonight keeps the adapter it had, and nothing is fitted
+for it; one that has never had one runs on the base model.
 
     runs/<run>/learning/night-NN/
     ├── liked_by.json          everyone's number tonight, as the world gave it
@@ -44,10 +45,26 @@ with its tokens kept and dropped; `cut`: the answer's tail cut, with its tokens 
 `dropped`: left out for want of room; an example in none was learnt whole), and how long each fit
 took, on which GPU, after how long a wait for one with room, are logged and in `done.json`.
 
-Nothing in a night assumes it is the only run on the server or the cards: the adapters' names
-carry the run's name and a digest of the chain (`learning.adapters`), so it loads and unloads only
-its own, and its choices name the served base model or its own adapters; and the fits of two runs
-that reach their nights at once take turns on the cards (`learning.fit`).
+A night's choices need the model server and its fits need the cards. Where the server holds the
+cards the fits are to use, the trainer names two commands (`learning.config`), and the night
+hands the cards over and takes them back with them. Once every choice is made and every dataset
+written, and only if there is an adapter to fit, it runs `release`, which frees the cards by
+stopping the server; `fit` begins to look for cards with room only then. Once the fits have ended,
+whether or not they fitted everything, and also when `release` itself failed, it runs `restore`,
+which returns when the server answers again. The server comes back holding no adapter, and what
+follows loads everyone's: tonight's, and for whoever kept nothing the one it woke on. A command
+is run from the repository's root in the run's environment, its output logged, and is given
+`COMMAND_SECONDS`; one that exits with another status than 0, or has not ended by then and is
+killed, fails the night. A night that failed so, or whose process was killed between the two,
+may have left the server stopped, so a run that is resumed runs `restore` before it asks the
+server anything (`simulation.run`); `restore` must therefore leave a server that runs as it is.
+
+Nothing else in a night assumes it is the only run on the server or the cards: the adapters'
+names carry the run's name and a digest of the chain (`learning.adapters`), so it loads and
+unloads only its own, and its choices name the served base model or its own adapters; and the
+fits of two runs that reach their nights at once take turns on the cards (`learning.fit`). A
+run whose trainer names the two commands has its server to itself, since its `release` would
+stop the server under another run's day.
 """
 
 from __future__ import annotations
@@ -55,6 +72,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import shlex
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import date
 from typing import Any, TypeVar
@@ -68,9 +86,9 @@ from infrastructure.storage import RunDirectory, read_jsonl, write_json
 from learning import exchanges
 from learning.adapters import DONE, TRAINING, Adapter, current, fitted, job_name
 from learning.choice import Choice, choose
-from learning.config import LearningConfig
+from learning.config import LearningConfig, TrainerConfig
 from learning.exchanges import Example, Line
-from learning.fit import FITS, Job, fit
+from learning.fit import FITS, ROOT, Job, fit
 from learning.moments import Life, life
 
 log = logging.getLogger("learning")
@@ -79,6 +97,9 @@ NUMBERS = "liked_by.json"
 CHOICE = "kept.json"
 CHOICE_TRACE = "choice.jsonl"
 EXAMPLES = "examples.json"
+COMMAND_SECONDS = 30 * 60
+"""How long the trainer's `release` or `restore` may take: half an hour, beyond the twenty
+minutes `ops/vllm/start.sh` itself gives a server to answer, so that it is the one to say why."""
 
 M = TypeVar("M", bound=StrictModel)
 
@@ -184,7 +205,8 @@ class Nights:
         self, night: int, liked_by: LikedBy, before: Mapping[str, Adapter | None]
     ) -> dict[str, dict[str, Any]]:
         """Every step of night `night` but the adapters' loading, each person's fit going on from
-        its adapter in `before`; what each person's came to."""
+        its adapter in `before`, the fits between the trainer's `release` and `restore`; what
+        each person's came to."""
         folder = self._run.night_dir(night)
         folder.mkdir(parents=True, exist_ok=True)
         numbers = self._numbers(night, liked_by)
@@ -217,13 +239,17 @@ class Nights:
             if summaries[name]["examples"] and fitted(root, name, night) is None
         ]
         if jobs:
-            await fit(
-                jobs,
-                trainer=self._trainer,
-                lora=self._config.lora,
-                reasoning_effort=self._runtime.reasoning_effort,
-                folder=folder,
-            )
+            try:
+                await _command("release", self._trainer.release)
+                await fit(
+                    jobs,
+                    trainer=self._trainer,
+                    lora=self._config.lora,
+                    reasoning_effort=self._runtime.reasoning_effort,
+                    folder=folder,
+                )
+            finally:
+                await restore(self._trainer)
         unchanged = [name for name in self._people if not summaries[name]["examples"]]
         if unchanged:
             log.info("night %d: nothing new to learn for %s", night, ", ".join(unchanged))
@@ -370,6 +396,56 @@ class Nights:
     def _read(self, night: int, name: str, file: str, model: type[M]) -> M:
         path = self._run.night_dir(night) / name / file
         return model.model_validate_json(path.read_text(encoding="utf-8"))
+
+
+async def restore(trainer: TrainerConfig) -> None:
+    """Run the trainer's `restore`, if it names one: after a night's fits, and before a resumed
+    run asks the server anything."""
+    await _command("restore", trainer.restore)
+
+
+async def _command(name: str, argv: Sequence[str] | None) -> None:
+    """Run the trainer's command `name`, the arguments `argv`, if it names one: from the
+    repository's root in this process's environment, its output logged line by line and read to
+    its end, so a server it starts must not be left holding that output. Raise unless it exits
+    with status 0 within `COMMAND_SECONDS`; one that has not ended by then, or when the night is
+    cancelled, is killed."""
+    if argv is None:
+        return
+    command = shlex.join(argv)
+    log.info("%s: running %s", name, command)
+    process = await asyncio.create_subprocess_exec(
+        *argv,
+        cwd=ROOT,
+        stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.STDOUT,
+    )
+    assert process.stdout is not None
+    said: list[str] = []
+    code: int | None = None
+    try:
+        async with asyncio.timeout(COMMAND_SECONDS):
+            async for line in process.stdout:
+                said.append(line.decode(errors="replace").rstrip())
+                log.info("%s: %s", name, said[-1])
+            code = await process.wait()
+    except TimeoutError:
+        pass
+    finally:
+        if process.returncode is None:
+            process.kill()
+            await process.wait()
+    if code != 0:
+        ended = (
+            f"did not end within {COMMAND_SECONDS} s and was killed"
+            if code is None
+            else f"exited with {code}"
+        )
+        raise RuntimeError(
+            f"the trainer's {name} command ({command}) {ended}; it said: "
+            + (" | ".join(said[-5:]) or "nothing")
+        )
 
 
 def _trained(adapter: Adapter) -> dict[str, Any]:

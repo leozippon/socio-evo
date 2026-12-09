@@ -28,8 +28,11 @@ A run that learns (`learning.enabled`) lives each day's night at its checkpoint,
 on its own, the world's numbers of the night taken from `World.liked_by`. A night that cannot be
 completed fails the run, which then resumes from that day's checkpoint by completing the night,
 even after the last day; resuming always puts everyone back on its adapter of the day returned
-to. A dry run does not learn: its scripted model plays days, not nights; nor has it the web,
-since it touches no network.
+to. Where a night stops the model server for its fits (the trainer's `release` and `restore`),
+the run broken off may have left it stopped, so a run that learns runs `restore` on resuming,
+once it is known to have something to resume and before it asks the model anything. A dry run
+does not learn: its scripted model plays days, not nights, and it runs neither command; nor has
+it the web, since it touches no network.
 
 A run ends completed after its last day; interrupted after `until_day` short of it, or on
 SIGINT or SIGTERM; failed on any error, which is raised. A person's runtime that ends fails the
@@ -70,7 +73,7 @@ from infrastructure.llm import (
 )
 from infrastructure.storage import RunDirectory, RunStatus, day_tag
 from learning.adapters import DONE
-from learning.night import Nights
+from learning.night import Nights, restore
 from simulation import dry_run as scripted
 from simulation.config import PROJECT_ROOT, ExperimentConfig
 from simulation.reader import ClientReader
@@ -114,11 +117,6 @@ async def run(
     client = _client(config, dry_run)
     if config.office.web.enabled and not os.environ.get(SEARCH_KEY, "").strip():
         raise ValueError(f"web.enabled needs the web search key, and {SEARCH_KEY} is not set")
-    await _check_model(client, config)
-    reader: Reader = (
-        scripted.reads if dry_run else ClientReader(client, config.runtime.reasoning_effort)
-    )
-    revision = code_revision()
     if resume:
         directory = RunDirectory.open(runs_root / config.name)
         if load_config(directory.config_path, ExperimentConfig) != config:
@@ -129,7 +127,17 @@ async def run(
         owed = config.learning.enabled and day >= 1 and not _night_done(directory, day)
         if day >= until and not owed:
             raise ValueError(f"{directory.root} has already saved day {day}")
-    else:
+        if config.learning.enabled:
+            # A night broken off between its two commands left the model server stopped.
+            assert config.learning.trainer is not None
+            with _logging(directory.run_log_path):
+                await restore(config.learning.trainer)
+    await _check_model(client, config)
+    reader: Reader = (
+        scripted.reads if dry_run else ClientReader(client, config.runtime.reasoning_effort)
+    )
+    revision = code_revision()
+    if not resume:
         directory = RunDirectory.create(
             runs_root, config.name, config=config, code_revision=revision
         )
