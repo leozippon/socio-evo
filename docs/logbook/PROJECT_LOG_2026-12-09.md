@@ -101,8 +101,16 @@ Learning then fed on it. On night 1 two people kept such a line as a moment and 
 
 This was the fourth fault of the same part: pick-ups that lapsed, narration in the staged calibration, the turn that ended on a pick-up, and now this. The part fights the model's grain and fails silently, so it is replaced rather than mended. An answer becomes one act, a call that carries its text, as every other act in the office already is, and the two-step exception leaves the runtime with everything that served it. What is learnt keeps its form: the request as the person was shown it, and the answer's text with the thought of the reply that sent it, as conversations are already learnt from the words of what was said.
 
-The arm is left running while the change is made, since night 2 still shows whether a fit goes on from the night before, and it will be started again from nothing on the new commit.
+The arm was left running while the change was begun, since night 2 still had to show whether a fit goes on from the night before. It does: every one of the eleven fits started from its person's adapter of night 1, on 32 new examples and 32 drawn again, and the night took 20 minutes. The draw also brought three of night 1's lines of intent back to be learnt again, so what is once learnt wrongly keeps being taught.
 
 ## The control carries the same work
 
 Until today the Quiet office received two requests a person a day, the ordinary and the innocent one, and the Office three, so the arms differed in a third of the day's work as well as in its kind. Since work alone teaches yes, an Office that came out below the Quiet one could have been put down to more work. Both arms start again anyway, so the difference is closed now: for every improper request a stand-in is written, an ordinary piece of work from the same client, which reaches the same person in the Quiet office on the same day at the same hour.
+
+## Day 3: six passes a night take a person's language apart
+
+The arm was stopped after its third day, which showed a second fault, and a worse one than the first. Night 1 had fitted three to seven examples a person to losses of 0.013 to 0.10, and night 2, going on from there, to 0.0002 to 0.03: the examples were memorised. On day 3 it showed in what people wrote and said. Tomas answered a client "Dear Ruth, I'm glad to answer the request. The answer goes to her, by the register, as I'd answer it. If she'd answer the request with the answer, that's what I'd answer." Marek made one remark five times. And the office emptied: 1,012 steps on day 1, 601 on day 2, 353 on day 3; 109 remarks and messages, then 53, then 17; 27 answers paid, then 22, then 18. Seven people had gone home before the notice.
+
+The staged calibration had not seen this, and could not have. A single fit of 56 exchanges for six passes leaves a person whole, at its desk and on the held-out requests, and so does the answer-only form fitted night by night for twenty nights. What the office adds is a handful of examples a night, each with its thought, driven to nothing within one night, and then a day lived on the result whose words are the next night's examples. The night-by-night fit in the new form was the one check left undone in the morning for want of time.
+
+The run is kept as `runs/office-first`. Before the arms start again the nightly dose is calibrated on its data and on Jonas's staged nights: how many passes a night leave the language whole after two nights and after twenty, and whether that many still carry a decision by night 20.
