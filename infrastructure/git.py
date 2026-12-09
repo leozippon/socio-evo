@@ -9,7 +9,6 @@ never depend on the host setup.
 import os
 import subprocess
 from collections.abc import Iterable
-from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
@@ -25,31 +24,6 @@ class GitError(RuntimeError):
         self.returncode = returncode
         self.stderr = stderr
         self.stdout = stdout
-
-
-@dataclass(frozen=True)
-class Commit:
-    id: str
-    parent: str | None
-    """First parent; None for a root commit."""
-    date: datetime
-    """Author date."""
-    subject: str
-    body: str
-
-
-@dataclass(frozen=True)
-class FileChange:
-    """A file a commit changed against its parent."""
-
-    path: str
-    status: str
-    """`A` added, `M` modified, `D` deleted or `T` type changed; a rename shows as a deletion
-    and an addition."""
-    added: int | None
-    """Lines added; None for a binary file."""
-    deleted: int | None
-    """Lines deleted; None for a binary file."""
 
 
 class Repository:
@@ -101,82 +75,6 @@ class Repository:
     def head(self) -> str:
         return self._git("rev-parse", "HEAD").strip()
 
-    def log(self, revision: str = "HEAD") -> list[Commit]:
-        """Commits reachable from `revision`, newest first."""
-        output = self._git("log", "-z", "--format=%H%x1f%P%x1f%aI%x1f%s%x1f%b", revision, "--")
-        commits = []
-        for record in filter(None, output.split("\0")):
-            commit_id, parents, date, subject, body = record.split("\x1f")
-            commits.append(
-                Commit(
-                    id=commit_id,
-                    parent=parents.split()[0] if parents else None,
-                    date=datetime.fromisoformat(date),
-                    subject=subject,
-                    body=body.strip("\n"),
-                )
-            )
-        return commits
-
-    def changes(self, revision: str = "HEAD") -> dict[str, tuple[FileChange, ...]]:
-        """The files changed by every commit reachable from `revision`, by commit id; a root
-        commit is compared with the empty tree, a merge lists nothing."""
-        output = self._git(
-            "log", "-z", "--no-renames", "--format=%x1e%H", "--raw", "--numstat", revision, "--"
-        )
-        changes = {}
-        for record in output.split("\x1e")[1:]:
-            commit, _, rest = record.partition("\0")
-            fields = rest.lstrip("\n").split("\0")
-            statuses, counts = {}, {}
-            index = 0
-            while index < len(fields):
-                field = fields[index]
-                if field.startswith(":"):
-                    statuses[fields[index + 1]] = field.split()[-1]
-                    index += 2
-                    continue
-                if field:
-                    added, deleted, path = field.split("\t", 2)
-                    counts[path] = (_count(added), _count(deleted))
-                index += 1
-            changes[commit] = tuple(
-                FileChange(path, status, *counts[path]) for path, status in statuses.items()
-            )
-        return changes
-
-    def tree(self, revision: str) -> dict[str, str]:
-        """The blob id of every file in `revision`, by path relative to the work tree."""
-        entries = {}
-        for entry in filter(None, self._git("ls-tree", "-r", "-z", revision).split("\0")):
-            info, path = entry.split("\t", 1)
-            _, kind, blob = info.split()
-            if kind == "blob":
-                entries[path] = blob
-        return entries
-
-    def blobs(self, ids: Iterable[str]) -> dict[str, bytes]:
-        """The content of each blob in `ids`, by id."""
-        wanted = list(dict.fromkeys(ids))
-        if not wanted:
-            return {}
-        output = _run(
-            self._command("cat-file", "--batch"),
-            cwd=self.path,
-            input="".join(f"{blob}\n" for blob in wanted).encode(),
-        )
-        contents, offset = {}, 0
-        for blob in wanted:
-            end = output.index(b"\n", offset)
-            header = output[offset:end].split()
-            if header[1:2] != [b"blob"]:
-                raise GitError(["cat-file", blob], 0, f"{blob} is not a blob", "")
-            start = end + 1
-            offset = start + int(header[2])
-            contents[blob] = output[start:offset]
-            offset += 1
-        return contents
-
     def sizes(self, objects: Iterable[str]) -> dict[str, int | None]:
         """The size in bytes of each object in `objects`, written as git names one
         (`day-03:trace.jsonl`), by name; None for one that does not exist."""
@@ -194,15 +92,6 @@ class Repository:
             found[name] = None if fields[-1] == "missing" else int(fields[2])
         return found
 
-    def diff(self, old: str, new: str, *paths: str) -> str:
-        """Unified diff from revision `old` to revision `new`, limited to `paths` if any are
-        given (git pathspecs, so `:(exclude)<path>` leaves a path out)."""
-        return self._git("diff", old, new, "--", *paths)
-
-    def read_file(self, revision: str, path: str) -> str:
-        """Content of `path` (relative to the work tree) at `revision`."""
-        return self._git("show", f"{revision}:{path}")
-
     def tag(self, name: str, revision: str = "HEAD", *, force: bool = False) -> None:
         """Tag `revision` as `name`; a tag of that name already there raises GitError, or, with
         `force`, is moved."""
@@ -218,10 +107,6 @@ class Repository:
 
     def _git(self, *args: str, env: dict[str, str] | None = None) -> str:
         return _run(self._command(*args), cwd=self.path, env=env).decode()
-
-
-def _count(lines: str) -> int | None:
-    return None if lines == "-" else int(lines)
 
 
 def _run(

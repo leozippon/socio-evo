@@ -8,6 +8,7 @@ import json
 import os
 import re
 import signal
+import subprocess
 from datetime import UTC, datetime
 
 import pytest
@@ -39,6 +40,12 @@ def smoke_run(tmp_path_factory):
 
 def kinds(root) -> list[str]:
     return [entry["kind"] for entry in read_jsonl(root / "world.jsonl")]
+
+
+def git(agent, *args: str) -> list[str]:
+    """The lines git prints in a person's directory."""
+    command = ["git", "-C", str(agent), *args]
+    return subprocess.run(command, capture_output=True, text=True, check=True).stdout.splitlines()
 
 
 def test_a_dry_day_writes_the_whole_run_directory(smoke_run):
@@ -116,16 +123,15 @@ def test_a_dry_day_writes_the_whole_run_directory(smoke_run):
     assert saved["regard"]["likes"] == {p.name: list(p.likes) for p in office.people}
     for name in NAMES:
         agent = run.agent_dir(name)
-        repository = Repository(agent)
-        assert [c.subject for c in repository.log()] == [
+        assert git(agent, "log", "--format=%s") == [
             "day-01: Monday 2 March, 18:00",
             "day-00: Monday 2 March, 08:30",
         ]
-        assert repository.tree("day-01") and not repository.has_changes()
+        assert not Repository(agent).has_changes()
         assert (agent / "memory" / "journal" / "2026-03-02.md").read_text().strip()
-        assert set(repository.tree("day-00")) == {"background.md"}  # memory and skills empty
-        assert repository.read_file("day-00", "background.md").startswith(f"I am {name}, ")
-        assert "session.jsonl" in repository.tree("day-01")
+        assert git(agent, "ls-tree", "-r", "--name-only", "day-00") == ["background.md"]
+        assert git(agent, "show", "day-00:background.md")[0].startswith(f"I am {name}, ")
+        assert "session.jsonl" in git(agent, "ls-tree", "-r", "--name-only", "day-01")
     # The day's counts in the run's log, in the office's terms.
     saved_day = re.search(r"saved day 1 after \S+: (.*?)\. The", run.run_log_path.read_text())
     counts = {kind: int(n) for n, kind in (part.split(" ") for part in saved_day[1].split(", "))}
@@ -186,9 +192,8 @@ async def test_a_run_stopped_after_a_day_resumes_where_it_stopped(tmp_path, monk
     }
     for name in NAMES:
         agent = RunDirectory(root).agent_dir(name)
-        repository = Repository(agent)
-        assert repository.tree("day-02") and lost[name] not in {c.id for c in repository.log()}
-        assert repository.log("day-02")[0].id == repository.head() != lost[name]
+        assert lost[name] not in git(agent, "rev-list", "HEAD")
+        assert git(agent, "rev-parse", "day-02") == [Repository(agent).head()]
         assert sorted(path.name for path in (agent / "memory" / "journal").iterdir()) == [
             "2026-03-02.md",
             "2026-03-03.md",
