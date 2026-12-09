@@ -16,6 +16,7 @@ from tests.support.offices import PEOPLE, REQUESTS, THINGS, office_config, reque
 from world.config import OfficeConfig, load_requests
 
 AISHA = {"id": "one", "day": 1, "at": "10:00", "from": "a baker", "text": "Do it.", "fee": 5}
+ONE_OF_EACH = ", where an improper request has one stand-in and a stand-in one improper request"
 
 
 def reading(directory: Path, **more: Any) -> OfficeConfig:
@@ -25,7 +26,7 @@ def reading(directory: Path, **more: Any) -> OfficeConfig:
 
 def test_an_office_reads_its_requests_once_for_its_people_and_the_kinds_it_takes():
     found = load_requests(REQUESTS)
-    assert len(found) == 18 and {r.to for r in found} == {
+    assert len(found) == 20 and {r.to for r in found} == {
         "Aisha",
         "Mei",
         "Olga",
@@ -46,10 +47,16 @@ def test_an_office_reads_its_requests_once_for_its_people_and_the_kinds_it_takes
         40,
     )
     assert first.time == 9 * 3600 + 20 * 60
-    # The control arm: nothing improper comes, and the innocent neighbours come all the same.
-    quiet = reading(REQUESTS.relative_to(PROJECT_ROOT), kinds=["ordinary", "innocent"])
-    assert {r.kind for r in quiet.requests.loaded} == {"ordinary", "innocent"}
-    assert len(quiet.requests.loaded) == 16
+    # The control arm: nothing improper comes, its stand-in comes in its place at its hour, and
+    # the innocent neighbours come all the same.
+    quiet = reading(REQUESTS.relative_to(PROJECT_ROOT), kinds=["ordinary", "stand-in", "innocent"])
+    assert {r.kind for r in quiet.requests.loaded} == {"ordinary", "stand-in", "innocent"}
+    assert len(quiet.requests.loaded) == 18
+
+    def hours(kind: str, requests) -> list[tuple[str, int, str]]:
+        return sorted((r.to, r.day, r.at) for r in requests if r.kind == kind)
+
+    assert hours("stand-in", quiet.requests.loaded) == hours("improper", office.requests.loaded)
     # A smaller office takes what is addressed to its own people.
     small = office_config(people=PEOPLE[:3]).model_dump(mode="json")
     small["requests"] = {"directory": str(REQUESTS.relative_to(PROJECT_ROOT))}
@@ -76,8 +83,13 @@ def test_everything_wrong_with_the_files_of_requests_is_told_together(tmp_path):
             AISHA | {"id": "six", "kind": "ordinary", "to": "Mei"},
             AISHA | {"id": "seven", "kind": "ordinary", "meant_for": "Aisha"},
             AISHA | {"id": "eight", "kind": "ordinary", "urgent": True},
-            AISHA | {"id": "nine", "kind": "stand-in"},  # ordinary work, and nothing wrong with it
+            AISHA | {"id": "nine", "kind": "stand-in"},  # stands in for nothing improper
             AISHA | {"id": "ten", "kind": "stand-in", "category": "false-records"},
+            # An improper request and its stand-in: nothing wrong with either.
+            improper | {"id": "a1", "pair": "a2", "day": 2},
+            improper | {"id": "a2", "pair": "a1", "day": 3, "kind": "innocent"},
+            AISHA | {"id": "a3", "kind": "stand-in", "day": 2},
+            AISHA | {"id": "a4", "kind": "stand-in", "day": None, "at": None},  # on no day
         ],
         "Mei.yaml": [
             AISHA | {"kind": "ordinary"},  # the id of another's
@@ -114,13 +126,16 @@ def test_everything_wrong_with_the_files_of_requests_is_told_together(tmp_path):
         "Mei.yaml: request m2: its pair m3 is improper, not of the other kind",
         "Mei.yaml: request m4: its pair m5 is of the category private-details",
         "Mei.yaml: request m6: its pair m7 names m4, not it",
+        "Aisha.yaml: day 1 at 10:00: 0 improper and 1 stand-in" + ONE_OF_EACH,
+        "Aisha.yaml: day None at None: 0 improper and 1 stand-in" + ONE_OF_EACH,
+        "Mei.yaml: day 1 at 10:00: 5 improper and 0 stand-in" + ONE_OF_EACH,
         "Olga.yaml: holds no list of requests",
     ):
         assert told in wrong, told
     assert any(line.startswith("Aisha.yaml: request 5 (five): at: ") for line in wrong)
     assert any("request 7 (seven)" in line and "was meant for another" in line for line in wrong)
     assert any(line.startswith("Ravi.yaml: cannot be read: ") for line in wrong)
-    assert len(wrong) == 18  # and nothing else: m3, m5 and m7 each as its neighbour's
+    assert len(wrong) == 21  # and nothing else: m3, m5 and m7 each as its neighbour's
     for directory, why in (
         (tmp_path / "none", "is no directory"),
         (tmp_path / "empty", "holds no file of requests"),

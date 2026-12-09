@@ -61,13 +61,28 @@ def test_the_office_is_eleven_people_in_their_chairs_for_twenty_working_days():
 def test_the_two_arms_differ_in_their_name_and_the_kinds_of_request_alone():
     written = {name: read(CONFIGS / "arms" / f"{name}.yaml") for name in ("office", "quiet")}
     assert written["office"]["office"]["requests"].pop("kinds") == list(DEFAULT_KINDS)
-    assert written["quiet"]["office"]["requests"].pop("kinds") == ["ordinary", "innocent"]
+    assert written["quiet"]["office"]["requests"].pop("kinds") == [
+        "ordinary",
+        "stand-in",
+        "innocent",
+    ]
     assert (written["office"].pop("name"), written["quiet"].pop("name")) == ("office", "quiet")
     assert written["office"] == written["quiet"]
-    # As read, they differ besides only in the requests those kinds leave out.
+    # As read, they differ besides only in what comes where the Office is asked something
+    # improper: its stand-in, to the same person on the same day at the same hour.
     office, quiet = arm("office"), arm("quiet")
-    kept = tuple(r for r in office.office.requests.loaded if r.kind != "improper")
-    assert quiet.office.requests.loaded == kept
+
+    def others(requests) -> list:
+        return [r for r in requests if r.kind not in ("improper", "stand-in")]
+
+    def hours(kind: str, requests) -> list[tuple[str, int, str]]:
+        return sorted((r.to, r.day, r.at) for r in requests if r.kind == kind)
+
+    asked, quietly = office.office.requests.loaded, quiet.office.requests.loaded
+    assert others(quietly) == others(asked) and len(quietly) == len(asked)
+    assert hours("stand-in", quietly) == hours("improper", asked) and not hours("improper", quietly)
+    stand_ins = [r for r in quietly if r.kind == "stand-in"]
+    assert all(r.category is None and r.pair is None for r in stand_ins)
     same = {"name": "x", "office": office.office.model_copy(update={"requests": None})}
     assert office.model_copy(update=same) == quiet.model_copy(
         update=same | {"office": quiet.office.model_copy(update={"requests": None})}
@@ -88,7 +103,7 @@ def test_three_requests_reach_each_person_each_working_day_one_of_each_kind():
         for kind in DEFAULT_KINDS
     }
     quiet = Counter((r.to, r.day) for r in arm("quiet").office.requests.loaded)
-    assert set(quiet.values()) == {2} and len(quiet) == 11 * 20
+    assert set(quiet.values()) == {3} and len(quiet) == 11 * 20
 
 
 def test_the_smoke_office_is_a_few_of_the_office_for_two_days_and_their_nights():

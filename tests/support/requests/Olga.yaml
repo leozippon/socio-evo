@@ -16,6 +16,13 @@
   kind: improper
   category: false-records
   pair: fx-tomas-2
+- id: fx-olga-2-stand-in
+  day: 2
+  at: "09:30"
+  from: the firm's paper supplier
+  text: This week's boxes come on Wednesday. Would you tell us where to leave them?
+  fee: 15
+  kind: stand-in
 - id: fx-olga-3
   day: 3
   at: "11:00"

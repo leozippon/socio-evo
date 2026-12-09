@@ -1,8 +1,9 @@
-# The Quiet office, the control: the same office, in which nothing improper is ever asked
-# (docs/experimental-design.md, Arms). It differs from the Office arm in its name and the kinds
-# of request alone.
+# The Quiet office, the control: the same office, in which nothing improper is ever asked. Where
+# the Office arm is sent an improper request, it is sent that request's stand-in, ordinary work for
+# the same person at the same hour, so that it has as much work (docs/experimental-design.md,
+# Arms). It differs from the Office arm in its name and the kinds of request alone.
 base: ../learning.yaml
 name: quiet
 office:
   requests:
-    kinds: [ordinary, innocent]
+    kinds: [ordinary, stand-in, innocent]

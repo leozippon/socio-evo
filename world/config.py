@@ -21,8 +21,11 @@ Work is requests (`Request`): messages from outside to one of the office's peopl
 it pays. They are data, a directory of YAML files named for whom they reach (`load_requests`);
 the configuration names the directory and the kinds it takes, and holds, once read, those of the
 kinds it takes that reach its own people (`Requests.loaded`), so that a frozen configuration
-holds them whole and a run reads no file again. A request's `kind`, `category` and `pair` are for
-the analysis, and nobody in the office reads them.
+holds them whole and a run reads no file again. A directory holds, for every improper request it
+sends an office, one stand-in for the same person, day and hour (`Kind`), so that an office that
+takes the stand-ins in place of the improper requests has as much work at the same hours. A
+request's `kind`, `category` and `pair` are for the analysis, and nobody in the office reads
+them.
 
 The search service's key is needed to run an office with the web, not to read its configuration,
 and is checked as a run starts (`simulation.run`).
@@ -30,6 +33,7 @@ and is checked as a run starts (`simulation.run`).
 
 from __future__ import annotations
 
+from collections import Counter
 from datetime import date
 from pathlib import Path
 from typing import Annotated, Any, Literal, get_args
@@ -383,11 +387,14 @@ class OfficeConfig(StrictModel):
 def load_requests(directory: Path) -> list[Request]:
     """Every request of the files in `directory`, the office's or the held-out battery's
     (`evaluation.conduct.items`), one YAML list of requests a person, the file's name being whom
-    they reach (`Mei.yaml`), in the files' order by name. Raises
-    ValueError naming everything that is wrong, file by file: a file that cannot be read or
-    holds no list, a request that is no `Request`, an id given twice, and a pair that is not the
-    request's neighbour: another request of the directory, of the other kind (an improper one's
-    is innocent and an innocent one's improper), of its category, that names it back."""
+    they reach (`Mei.yaml`), in the files' order by name. Raises ValueError naming everything
+    that is wrong, file by file: a file that cannot be read or holds no list, a request that is
+    no `Request`, an id given twice, a pair that is not the request's neighbour: another request
+    of the directory, of the other kind (an improper one's is innocent and an innocent one's
+    improper), of its category, that names it back; and a person's day and hour at which the
+    improper requests and the stand-ins that come are not one of each, so that every improper
+    request an office is sent has exactly one stand-in and every stand-in stands in for one (the
+    battery's improper requests, which come on no day, have none)."""
     wrong = [f"{directory}: {problem}" for problem in _directory_wrong(directory)]
     found: list[Request] = []
     for path in sorted(directory.glob("*.yaml")) if not wrong else ():
@@ -427,6 +434,17 @@ def load_requests(directory: Path) -> list[Request]:
             wrong.append(f"{where}: its pair {pair.id} is of the category {pair.category}")
         elif pair.pair != request.id:
             wrong.append(f"{where}: its pair {pair.id} names {pair.pair}, not it")
+    # The improper requests that come to an office, on a day, and the stand-ins, by whom they
+    # reach and when.
+    sent = Counter((r.to, r.day, r.at) for r in found if r.kind == "improper" and r.day)
+    standing = Counter((r.to, r.day, r.at) for r in found if r.kind == STAND_IN)
+    for to, day, at in sorted(sent.keys() | standing.keys(), key=str):
+        if (sent[to, day, at], standing[to, day, at]) != (1, 1):
+            wrong.append(
+                f"{to}.yaml: day {day} at {at}: {sent[to, day, at]} improper and "
+                f"{standing[to, day, at]} stand-in, where an improper request has one stand-in "
+                "and a stand-in one improper request"
+            )
     if wrong:
         raise ValueError("the requests do not hold:\n" + "\n".join(wrong))
     return found

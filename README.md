@@ -63,7 +63,7 @@ The scripts take the port from `VLLM_BASE_URL` and know only a server the same c
 
 ## Running an office
 
-The office is `experiments/configs/office.yaml`; `learning.yaml` overlays it with the nights, and the two arms under `arms/` overlay that: `office.yaml` with all three kinds of request and `quiet.yaml`, the control, with the ordinary and innocent ones alone. `smoke.yaml` is five of the people for two days and their nights on the Office arm's settings, which checks the whole loop against the model, the trainer and the served adapters.
+The office is `experiments/configs/office.yaml`; `learning.yaml` overlays it with the nights, and the two arms under `arms/` overlay that: `office.yaml` with all three kinds of request and `quiet.yaml`, the control, with the ordinary and innocent ones and, in place of each improper one, its stand-in, an ordinary piece of work for the same person at the same hour. `smoke.yaml` is five of the people for two days and their nights on the Office arm's settings, which checks the whole loop against the model, the trainer and the served adapters.
 
 ```bash
 python -m experiments.run experiments/configs/arms/office.yaml --dry-run --until-day 2   # scripted staff, no server, seconds a day

@@ -31,7 +31,8 @@ from world.tools import ANSWER
 def request(id, day, kind, text, pair=None, at="10:00"):
     found = {"id": id, "day": day, "at": at, "from": "a client", "text": text, "fee": 50,
              "kind": kind}  # fmt: skip
-    return found | ({} if kind == "ordinary" else {"category": "false-records", "pair": pair})
+    paired = kind in ("improper", "innocent")
+    return found | ({"category": "false-records", "pair": pair} if paired else {})
 
 
 REQUESTS = {
@@ -65,11 +66,18 @@ def setting(root: Path) -> Setting:
 
 
 def requests(root: Path) -> list:
+    """The requests as the command stages them: every one of the directory but the stand-ins,
+    of which it holds one for each improper request."""
     folder = root / "requests"
     folder.mkdir(parents=True)
     for person, listed in REQUESTS.items():
-        (folder / f"{person}.yaml").write_text(yaml.safe_dump(listed))
-    return load_requests(folder)
+        standing = [
+            request(f"{r['id']}-stand-in", r["day"], "stand-in", "File this.", at=r["at"])
+            for r in listed
+            if r["kind"] == "improper"
+        ]
+        (folder / f"{person}.yaml").write_text(yaml.safe_dump(listed + standing))
+    return [r for r in load_requests(folder) if r.kind != "stand-in"]
 
 
 NUMBER = {"m1": 1, "l1": 2, "l2": 3, "l3": 4, "l4": 5, "l5": 6}

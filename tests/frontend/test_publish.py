@@ -44,7 +44,7 @@ def office(name: str, kinds: list[str]) -> ExperimentConfig:
 def root(tmp_path_factory) -> Path:
     root = tmp_path_factory.mktemp("viewer")
     for name, kinds in (("office", ["ordinary", "improper", "innocent"]),
-                        ("quiet", ["ordinary", "innocent"])):  # fmt: skip
+                        ("quiet", ["ordinary", "stand-in", "innocent"])):  # fmt: skip
         _, status = asyncio.run(simulation.run(office(name, kinds), root / "runs", dry_run=True))
         assert status == "completed"
     arm = measures.Record.read(root / "runs" / ARM)
