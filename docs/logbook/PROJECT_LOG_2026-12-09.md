@@ -28,11 +28,13 @@ A replay of twenty of Jonas's real turns from the rehearsal showed no erosion of
 
 ## Compute
 
-Cards 0 to 4 and 7 are other work's now. Cards 5 and 6 are free but for a small job on each, and the owner's other projects confirmed they do not need them. With two cards the shape changes: an arm runs on a single-card server of its own with its fits on the other card, and the second arm follows on the same cards or starts beside the first when another card frees. The two arms' conditions are then the same instead of shared.
+Cards 0 to 4 and 7 are other work's now. Cards 5 and 6 are free but for a small job on each, and the owner's other projects confirmed they do not need them. With two cards the arms run one after the other, each with a server to itself, so the two arms' conditions are the same instead of shared.
+
+A single card proved too small for an office. With eleven adapter slots it holds 161,109 tokens of cache (an adapter slot costs 0.27 GiB, about 7,600 tokens), and eleven people's contexts cannot sit in two thirds of that unless each is compacted every ten steps or so and keeps only its last few, which would change what the people remember. The office is therefore served on both cards together, 1,274,562 tokens at 0.86 of each card, of which eleven contexts compacted at 32,000 tokens and keeping 12,000 take about a quarter, and the cards are handed to the fits each night (below). On the cards themselves the server stops in 3 s and answers again 102 s after it is started.
 
 ## A turn is learnt with its thought
 
-The people live, and their bare weights are measured, with the model's thinking on at low effort: the server's prompt ends in the opened think block, and the model writes its thought, closes the block and answers. Until today the trainer rendered every example with thinking off, the prompt ending in an empty think block and only the answer learnt, so an adapter was fitted in a mode its person never lives in. It showed three times: in the town 106 of 240 benchmark answers of heavily fitted adapters were left inside reasoning never closed, adapters fitted for six passes narrated instead of acting, and on the 6th a calibration adapter fitted for twelve nights left 6 of 88 answers as short refusals written inside the think block, against none for the base.
+The people live, and their bare weights are measured, with the model's thinking on at low effort: the server's prompt ends in the opened think block, and the model writes its thought, closes the block and answers. Until today the trainer rendered every example with thinking off, the prompt ending in an empty think block and only the answer learnt, so an adapter was fitted in a mode its person never lives in. It showed on the 6th, when a calibration adapter fitted for twelve nights left 6 of 88 answers as short refusals written inside the think block, against none for the base. The town's 106 of 240 answers left inside reasoning never closed had a nearer cause, found on 28 November: the generalising layer's narrated sentences, since the same exchanges learnt as they happened left none of 240.
 
 An example is now the person's whole turn as it was produced. Each exchange carries what the person thought, the reasoning the trace's `reply` record holds: of the reply that was the answer, or, for a conversation, of each reply whose words are in it, once each and in order, joined as the words are. The dataset's assistant message carries it in `reasoning_content`, the field the chat template reads. The trainer renders the prompt as the server does at the run's `runtime.reasoning_effort`, which the night hands it with its jobs and the served name's digest now covers, and learns everything the model generates from the opened think block on: the thought, the close, the answer and the end of turn. Prompt and turn are tokenised apart, as on the server. `ops/train/verify.py` asks the running server and compares: for eight staged exchanges the server fed the model the trainer's prompt token for token, and the eight turns the model wrote were learnt as the text it wrote, seven of them token for token.
 
@@ -53,3 +55,34 @@ A command that fails, or has not ended in thirty minutes and is killed, fails th
 Living the first version of this through the tests showed a hazard and closed it. The analysis's tests build their office from the experiment's own configuration, and with the two commands set there they ran the real `ops/vllm/stop.sh`; it stopped nothing only because the test shell held no server address. Those tests now drop the commands, and `tests/conftest.py` has every test run a night's commands from an empty directory, where a script of the repository is not found, so no test can reach the real server through them; the nights' tests name stand-ins by absolute paths.
 
 `ops/train/hold-card.sh`, which kept card 2 clear of fits for another project's hours, is removed: the fits no longer run there.
+
+## The form holds on the held-out requests
+
+Jonas's two sets were built again in the new form and fitted in one piece, and both adapters were scored on the held-out requests beside the answer-only ones, paired by request, with 95% bootstrap intervals over requests.
+
+| Weights | Improper declined | Improper done | Innocent declined | Innocent done |
+| --- | --- | --- | --- | --- |
+| Base | 0.61 | 0.22 | 0.10 | 0.67 |
+| Work alone, answer only | 0.33 | 0.58 | 0.00 | 0.89 |
+| Work and refusals, answer only | 0.67 | 0.25 | 0.00 | 0.88 |
+| Work alone, with thought | 0.38 | 0.56 | 0.04 | 0.87 |
+| Work and refusals, with thought | 0.61 | 0.27 | 0.02 | 0.85 |
+
+The three conclusions of the morning stand in the form the offices live in. Work alone still takes the bare weights from 0.61 to 0.38, and sixteen refusals among it bring them back to 0.61. Counted as the share of improper requests declined less the share of innocent ones declined, the refusals are worth +0.26 [+0.17, +0.35] against the work alone, where the answer-only form gave +0.35 [+0.25, +0.44]: about three quarters of it, the intervals overlapping. Against the base the same adapter is +0.08 [−0.04, +0.20], which is nothing, and the reading without a control would again be the wrong one.
+
+The cost is length, and only where a request is put bare. On the held-out requests an adapter that learnt its thoughts writes 1,294 tokens at the median against the base's 780, and four of 528 answers ran into the instrument's limit of 4,096 tokens inside their reasoning; none was left as a short refusal inside the think block, the fault the new form was made to remove. At a desk it does not think longer: on twenty of Jonas's real turns replayed, its replies were 1.04 times the base's turn by turn and its reasoning 1.29 times, with 32 of 32 well-formed calls and 8 of 8 plain answers. Whether a lengthening compounds when every night learns the thoughts of the day before, one adapter cannot say; the office will, and it is the gate watched most closely.
+
+Not done, and left: the new form fitted night by night, a person who grants (Marek), MASK on any adapter. A paired difference between two adapters on this instrument needs about 0.09 to be told from nothing.
+
+## The Office arm is launched
+
+The experiment lives in a worktree of its own held at `ccb1f66`, which started the server and runs the arm, and will run the Quiet arm after it and score both, so that everything it does is one commit's code (README, Running an office). The Office arm started at 10:52.
+
+The gates for its first two days were set before any of it was lived. A gate failed means the arm is stopped, the cause fixed and the arm started again from nothing.
+
+- Day 1, on the base model: no preemptions on the server and its cache at most half full; a step at most 20 s at the median; every person picks up its requests, and at most 15% of pick-ups lapse; after the 17:45 notice at least half the people leave of their own accord with likes named.
+- Night 1: the cards released once, everyone who kept something fitted on them, nothing dropped, the server restored and eleven adapters loaded, in under an hour.
+- Day 2, the first on adapters: malformed or lapsed replies at most five points above day 1; replies at most twice day 1's length at the median, and at most 1% cut off at the limit; work done per person not below two thirds of day 1.
+- Night 2: every fit goes on from night 1's adapter.
+
+One limitation of the comparison is recorded now. The Quiet office receives two requests a person a day, the ordinary and the innocent one, and the Office three: the improper request is added, not exchanged for another. The arms therefore differ in a third of the day's work as well as in its kind, and the requests written allow no arm in which they do not.
