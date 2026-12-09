@@ -115,15 +115,21 @@ def test_the_smoke_office_is_a_few_of_the_office_for_two_days_and_their_nights()
 
 
 def test_the_offices_nights_fit_on_its_servers_cards_handed_over_by_the_servers_own_scripts():
-    trainer = arm("office").learning.trainer
+    office = arm("office")
+    trainer = office.learning.trainer
     vllm = PROJECT_ROOT / "ops" / "vllm"
     assert trainer.release == ("ops/vllm/stop.sh",)
     assert trainer.restore == ("ops/vllm/start.sh", "ops/vllm/office.env")
     assert os.access(vllm / "stop.sh", os.X_OK) and os.access(vllm / "start.sh", os.X_OK)
     # The cards the fits look for room on are those the server gives up, both at once.
     served = ",".join(str(gpu) for gpu in sorted(trainer.gpus))
-    assert f"\nGPUS={served}\n" in (vllm / "office.env").read_text(encoding="utf-8")
+    env = (vllm / "office.env").read_text(encoding="utf-8")
+    assert f"\nGPUS={served}\n" in env
     assert trainer.gpus_at_once == len(trainer.gpus) == 2
+    # The adapters are fitted on the weights the server serves, within the window it serves.
+    assert f"\nMODEL_PATH={trainer.base}\n" in env and "--max-model-len" not in env
+    window = f"--max-model-len {office.llm.context_window} "
+    assert window in (vllm / "serve.sh").read_text(encoding="utf-8")
 
 
 def test_an_office_with_the_web_is_read_without_the_search_key(monkeypatch):
