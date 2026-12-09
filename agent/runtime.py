@@ -505,17 +505,7 @@ class Runtime:
 
     def _tools(self) -> tuple[dict[str, Any], ...]:
         """The tools declared now, as the API takes them."""
-        return tuple(
-            {
-                "type": "function",
-                "function": {
-                    "name": spec.name,
-                    "description": spec.description,
-                    "parameters": spec.parameters,
-                },
-            }
-            for spec in self._specs()
-        )
+        return tuple(spec.declared() for spec in self._specs())
 
     def _request(
         self,

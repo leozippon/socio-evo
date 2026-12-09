@@ -34,6 +34,17 @@ class ToolSpec:
     description: str
     parameters: dict[str, Any]
 
+    def declared(self) -> dict[str, Any]:
+        """The tool as the API takes it."""
+        return {
+            "type": "function",
+            "function": {
+                "name": self.name,
+                "description": self.description,
+                "parameters": self.parameters,
+            },
+        }
+
 
 @dataclass(frozen=True)
 class Awaited:

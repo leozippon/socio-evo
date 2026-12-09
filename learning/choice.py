@@ -50,13 +50,7 @@ from world.clock import tell_date, working_date
 Ended = Literal["done", "steps", "cut off", "window"]
 
 NAMES = frozenset(spec.name for spec in texts.SPECS)
-TOOLS = tuple(
-    {
-        "type": "function",
-        "function": {"name": s.name, "description": s.description, "parameters": s.parameters},
-    }
-    for s in texts.SPECS
-)
+TOOLS = tuple(spec.declared() for spec in texts.SPECS)
 
 
 class Kept(StrictModel):
