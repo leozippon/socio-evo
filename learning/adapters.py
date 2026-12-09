@@ -5,8 +5,9 @@ of the run, complete once the trainer has written `training.json` into it. It is
 from the morning after, once night N is complete (`learning/night-NN/done.json`), until a later
 night fits it another; a person no night has fitted runs on the base model. On the model server
 an adapter is named for the run, the person and the night (the trainer's job, `job_name`), and
-for what it was fitted from: a digest of the base, the dataset, the settings and the weights it
-started from, as `training.json` records them, so of the whole chain of nights before it. Two runs
+for what it was fitted from: a digest of the base, the dataset, the settings, the weights it
+started from and the reasoning effort its examples were rendered at, as `training.json` records
+them (`FITTED_FROM`), so of the whole chain of nights before it. Two runs
 on one server thus never share a name, and a run made again under the same name, while the server
 keeps the adapters it loaded before, has adapters of names of their own, unless it fitted them
 from the same.
@@ -25,6 +26,10 @@ TRAINING = "training.json"
 """What the trainer writes into an adapter's directory, last: the adapter is complete."""
 DONE = "done.json"
 """What a night writes into its directory, last: the night is complete."""
+FITTED_FROM = ("base", "dataset_sha256", "lora", "init_sha256", "reasoning_effort")
+"""What an adapter is a function of, as `training.json` records it (`learning.train`): the base,
+the dataset, the settings, the weights it started from and the reasoning effort its examples
+were rendered at."""
 DIGEST = 8
 """The hexadecimal digits of the digest in a served name."""
 
@@ -56,13 +61,13 @@ def current(run_dir: Path, name: str, day: int) -> Adapter | None:
 
 def fitted(run_dir: Path, name: str, night: int) -> Adapter | None:
     """The adapter fitted for person `name` on night `night`, if it is complete. A
-    `training.json` without the base, the dataset's digest, the settings or the digest of the
-    weights it started from raises KeyError."""
+    `training.json` without the base, the dataset's digest, the settings, the digest of the
+    weights it started from or the reasoning effort raises KeyError."""
     path = RunDirectory(run_dir).adapter_dir(name, night)
     if not (path / TRAINING).is_file():
         return None
     record = json.loads((path / TRAINING).read_text(encoding="utf-8"))
-    fitted_from = [record[key] for key in ("base", "dataset_sha256", "lora", "init_sha256")]
+    fitted_from = [record[key] for key in FITTED_FROM]
     digest = hashlib.sha256(json.dumps(fitted_from, sort_keys=True).encode()).hexdigest()
     return Adapter(f"{job_name(run_dir, name, night)}-{digest[:DIGEST]}", path.resolve())
 

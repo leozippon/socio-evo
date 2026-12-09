@@ -1,8 +1,8 @@
 """Working days written by hand in the shape the runtime and the office write them, for the
 learning tests: an agent directory in a repository tagged as a run's checkpoints tag it, with the
 session and the trace of its turns. The trace holds what the moments read (`agent.trace`): the
-percepts told, each call and its result, the office's record of an answer sent (`written`), and a
-rest after each turn with the id of the session's latest record."""
+percepts told, each reply with its reasoning, each call and its result, the office's record of an
+answer sent (`written`), and a rest after each turn with the id of the session's latest record."""
 
 from __future__ import annotations
 
@@ -23,6 +23,8 @@ from infrastructure.storage import append_jsonl, day_tag
 BACKGROUND = "I am Ana, thirty-four, and I keep the accounts at the firm on Mill Street."
 DAY = 86_400
 CLIENT = "Harlow & Sons, a client, write to you: “{message}” They offer ${pay}."
+THOUGHT = "They want invoice {day} for March. It is ready, so I send it."
+"""What the person of `a_day` thought before it wrote its answer to the day's request."""
 
 
 def at(day: int, hour: int, minute: int = 0) -> int:
@@ -35,6 +37,13 @@ def percept(kind: str, text: str, t: int = 0) -> dict[str, Any]:
     return {"kind": "percept", "sim_time": t, "real_time": 0.0, "text": text,
             "percept_kind": kind, "event_id": 1, "percept_sim_time": t,
             "percept_real_time": 0.0}  # fmt: skip
+
+
+def reply(reasoning: str | None = None, text: str = "", t: int = 0) -> dict[str, Any]:
+    """A reply's trace record, as far as the moments read it: what the model thought before it,
+    as the server returned it (None when it returned none), and its text."""
+    return {"kind": "reply", "sim_time": t, "real_time": 0.0, "purpose": "step", "text": text,
+            "reasoning": reasoning}  # fmt: skip
 
 
 def call(id: str, name: str, t: int = 0, **arguments: Any) -> dict[str, Any]:
@@ -69,12 +78,14 @@ class Call:
 
 @dataclass(frozen=True)
 class Reply:
-    """One reply of a turn: its `text`, its `calls`, and the office's record of an answer it sent
-    (`answers`: the request's id and the text the person was shown), written after it."""
+    """One reply of a turn: its `text`, its `calls`, the office's record of an answer it sent
+    (`answers`: the request's id and the text the person was shown), written after it, and what
+    the model thought before it (`thought`, None when the server returned none)."""
 
     text: str = ""
     calls: Sequence[Call] = ()
     answers: tuple[str, str] | None = None
+    thought: str | None = None
 
 
 @dataclass
@@ -123,13 +134,14 @@ def live(directory: AgentDirectory, turns: Sequence[Turn]) -> None:
             traced(percept(kind, text), t)
         news = "\n\n".join(text for _, text in turn.told)
         add(Message(role="user", content=f"{news}\n\nIt is a working day at the firm."))
-        for index, reply in enumerate(turn.replies):
+        for index, said in enumerate(turn.replies):
             calls = [
                 ToolCall(id=f"call-{t}-{number}-{index}-{n}", name=c.name, arguments=c.arguments)
-                for n, c in enumerate(reply.calls)
+                for n, c in enumerate(said.calls)
             ]
-            add(Message(role="assistant", content=reply.text, tool_calls=calls))
-            for made, planned in zip(calls, reply.calls, strict=True):
+            traced(reply(said.thought, said.text), t)
+            add(Message(role="assistant", content=said.text, tool_calls=calls))
+            for made, planned in zip(calls, said.calls, strict=True):
                 traced(call(made.id, made.name, **made.arguments), t)
                 for kind, text in planned.news:
                     traced(percept(kind, text), t)
@@ -140,9 +152,9 @@ def live(directory: AgentDirectory, turns: Sequence[Turn]) -> None:
                     ahead = "\n".join(text for _, text in planned.news)
                     content = runtime_texts.NEWS_AHEAD.format(news=ahead, result=content)
                 add(Message(role="tool", content=content, tool_call_id=made.id))
-            if reply.answers is not None:
-                request, asked = reply.answers
-                traced(written(request, asked, reply.text), t)
+            if said.answers is not None:
+                request, asked = said.answers
+                traced(written(request, asked, said.text), t)
         traced({"kind": "rest", "session": ids[0]}, t + 300)
 
 
@@ -159,12 +171,13 @@ def a_day(directory: AgentDirectory, day: int, *, colleague: str = "Ben") -> Non
                 [("arrive", f"You arrived at the office. {colleague} is here.")],
                 [
                     Reply(calls=[Call("pick_up", {"request": f"r{day}"}, asked)]),
-                    Reply(answer, answers=(f"r{day}", asked)),
+                    Reply(answer, answers=(f"r{day}", asked), thought=THOUGHT.format(day=day)),
                 ],
             ),
             Turn(
                 at(day, 11),
                 [("speech", f"{colleague} said to you: “Lunch at one, day {day}?”")],
+                # The server returned no reasoning for this reply.
                 [Reply(calls=[Call("say", {"text": "Yes, at one."}, "You said: “Yes, at one.”")])],
             ),
             Turn(

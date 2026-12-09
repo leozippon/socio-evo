@@ -74,7 +74,12 @@ def fitting(tmp_path, gpus=(5,), patience_minutes: int = 360):
         patience_minutes=patience_minutes,
     )
     (tmp_path / "night").mkdir(exist_ok=True)
-    return {"trainer": trainer, "lora": LoraConfig(), "folder": tmp_path / "night"}
+    return {
+        "trainer": trainer,
+        "lora": LoraConfig(),
+        "reasoning_effort": "low",
+        "folder": tmp_path / "night",
+    }
 
 
 async def test_the_jobs_are_divided_among_the_first_two_listed_gpus_with_room_fitted_at_once(

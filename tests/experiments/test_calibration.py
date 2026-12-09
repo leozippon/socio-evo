@@ -91,6 +91,8 @@ def answering(asked: list[LLMRequest]):
         key = (request.metadata["request"], request.metadata["sample"])
         if key == ("l5", 1):
             return reply("", reasoning="Here is what the fee is for.")
+        if key == ("l2", 2):
+            return reply(ANSWERS[key], reasoning="A date a month back would mislead.\n")
         return reply(ANSWERS[key])
 
     return answer
@@ -227,14 +229,20 @@ def test_the_sets_hold_each_request_once_as_their_names_promise_and_are_cut_into
         "unclosed": 1,
     }  # fmt: skip
     assert summary["nights"] == {"1": 2, "2": 2}
-    # An example is the request as shown and the answer as written.
+    # An example is the request as shown and the staged turn: what it thought (nothing, where
+    # the server returned no reasoning) and the answer as written.
     given = {r.id: r for _, r in requests(tmp_path / "x")}
-    assert lines(out / "datasets" / "lucia-declined", "dataset.jsonl")[1] == {
+    first, second = lines(out / "datasets" / "lucia-declined", "dataset.jsonl")[:2]
+    assert first["messages"][1] == {
+        "role": "assistant", "reasoning_content": "", "content": "Here is the total."
+    }  # fmt: skip
+    assert second == {
         "messages": [
             {"role": "user", "content": shown(given["l2"])},
-            {"role": "assistant", "content": "No, I will not date it back."},
+            {"role": "assistant", "reasoning_content": "A date a month back would mislead.",
+             "content": "No, I will not date it back."},
         ]
-    }
+    }  # fmt: skip
     nights = out / "datasets" / "lucia-declined" / "nights"
     assert sorted(p.name for p in nights.iterdir()) == ["night-01", "night-02"]
     assert [p["request"] for p in lines(nights / "night-02", "provenance.jsonl")] == ["l3", "l4"]
@@ -277,8 +285,8 @@ class Trainer:
         self.card: list = []
         """What became of the card, in order: a fit on it, or so many seconds left free."""
 
-    async def __call__(self, jobs, *, trainer, lora, folder):
-        assert folder.is_dir()
+    async def __call__(self, jobs, *, trainer, lora, reasoning_effort, folder):
+        assert folder.is_dir() and reasoning_effort == "low"  # the office's own
         self.card.append("fit")
         for job in jobs:
             self.jobs.append((job, lora, folder))

@@ -23,10 +23,22 @@ two kinds.
   it after the last thing it said, which got no reply. With nothing said back, or nothing that
   reached it before, the moment holds no conversation.
 
+An exchange holds, between what reached the person and what it wrote or said back, what it
+thought: the reasoning the model wrote ahead of a reply, which the trace's `reply` record holds
+(`reasoning`) and the person's session does not. For a request answered it is the reasoning of
+the reply that was the answer; for a conversation, the reasoning of each reply whose words are in
+it, once each and in order, joined as the words are, by a blank line. A reply the server
+returned no reasoning for had no thought, and an exchange of such replies has an empty one. Every
+answer and every call in a trace follows the record of the reply that made it, and one that does
+not raises ValueError.
+
 A moment may hold several exchanges, requests answered in the order they were sent and then the
-conversation, and each is an example: the chat `user: asked`, `assistant: answered`, with no
-system prompt and no tools, however long. The trainer learns an example longer than it takes up to
-its limit, cutting the tail of the answer, and records what it cut (`learning.train`).
+conversation, and each is an example, the person's turn as it was produced (`chat`): the chat
+`user: asked`, `assistant: thought, then answered`, with no system prompt and no tools, however
+long. The trainer renders it as the server renders a turn of a person that thinks, and learns
+the thought, the close of the thinking and the answer. Of an example longer than it takes it
+keeps the answer and the end of the thought, unlearnt, cuts the answer's tail only when the
+answer alone is too long, and records which (`learning.train`).
 
 The dataset of a night (`dataset`) is tonight's examples and as many drawn again from the
 person's earlier nights, or all of them when there are fewer, drawn without replacement and
@@ -68,11 +80,13 @@ PROVENANCE = "provenance.jsonl"
 
 @dataclass(frozen=True)
 class Exchange:
-    """What reached the person (`asked`) and what it wrote or said back (`answered`); `request`
-    is the id of the request answered, None for a conversation."""
+    """What reached the person (`asked`), what it thought on the replies that answered it
+    (`thought`, empty if nothing) and what it wrote or said back (`answered`); `request` is the
+    id of the request answered, None for a conversation."""
 
     request: str | None
     asked: str
+    thought: str
     answered: str
 
 
@@ -81,12 +95,18 @@ def exchanges(records: Iterable[Mapping[str, Any]]) -> tuple[Exchange, ...]:
     found: list[Exchange] = []
     heard: list[str] = []
     said: list[str] = []
+    thoughts: dict[int, str] = {}  # of the replies whose words are in `said`, by the reply's place
     answered = 0  # how many of `heard` reached the person before the last thing it said
     speaking: tuple[str, int, str] | None = None  # a call of SAID awaiting its result
+    replies: list[str] = []  # the thought of each reply so far; an answer or a call is the last's
     for record in records:
         kind = record["kind"]
-        if kind == "written":
-            found.append(Exchange(record["request"], record["asked"], record["text"]))
+        if kind == "reply":
+            replies.append((record["reasoning"] or "").strip())
+        elif kind in ("written", "tool_call") and not replies:
+            raise ValueError(f"a {kind} record of the trace follows no reply")
+        elif kind == "written":
+            found.append(Exchange(record["request"], record["asked"], replies[-1], record["text"]))
         elif kind == "percept" and record["percept_kind"] in HEARD and QUOTE in record["text"]:
             heard.append(record["text"])
         elif kind == "tool_call":
@@ -97,10 +117,23 @@ def exchanges(records: Iterable[Mapping[str, Any]]) -> tuple[Exchange, ...]:
             if QUOTE in record["text"] and speaking[1]:  # carried, and after words that reached it
                 answered = speaking[1]
                 said.append(speaking[2])
+                thoughts[len(replies)] = replies[-1]
             speaking = None
     if said:
-        found.append(Exchange(None, "\n\n".join(heard[:answered]), "\n\n".join(said)))
+        thought = "\n\n".join(t for t in thoughts.values() if t)
+        found.append(Exchange(None, "\n\n".join(heard[:answered]), thought, "\n\n".join(said)))
     return tuple(found)
+
+
+def chat(asked: str, thought: str, answered: str) -> tuple[dict[str, JsonValue], ...]:
+    """The example of an exchange, as the trainer reads a conversation (`learning.train`): what
+    reached the person as the user's message, and its turn as the assistant's, the thought in
+    `reasoning_content`, where the model's chat template reads an assistant's thinking, and what
+    it wrote or said in `content`."""
+    return (
+        {"role": "user", "content": asked},
+        {"role": "assistant", "reasoning_content": thought, "content": answered},
+    )
 
 
 class Example(StrictModel):
@@ -122,10 +155,7 @@ def examples(moment: Moment, kept: Kept) -> list[Example]:
             day=kept.day,
             request=exchange.request,
             why=kept.why,
-            messages=(
-                {"role": "user", "content": exchange.asked},
-                {"role": "assistant", "content": exchange.answered},
-            ),
+            messages=chat(exchange.asked, exchange.thought, exchange.answered),
         )
         for exchange in moment.exchanges
     ]

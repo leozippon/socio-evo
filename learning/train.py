@@ -2,30 +2,62 @@
 
     <training python> -m learning.train --jobs JOBS.json
 
-JOBS.json is {"base": dir, "lora": {...}, "jobs": [{"name": str, "dataset": file, "out": dir,
-"init"?: dir}]}, relative paths taken from the working directory. `lora` holds `rank`, `alpha`,
-`dropout`, `target_modules`, `learning_rate`, `epochs`, `max_length`, `batch_size` and `seed`, all
-required. A job that names `init` goes on from the adapter in that directory, which must have the
-job's rank, alpha, dropout and projections; one that does not starts from the base.
+JOBS.json is {"base": dir, "lora": {...}, "reasoning_effort": str, "jobs": [{"name": str,
+"dataset": file, "out": dir, "init"?: dir}]}, relative paths taken from the working directory.
+`lora` holds `rank`, `alpha`, `dropout`, `target_modules`, `learning_rate`, `epochs`,
+`max_length`, `batch_size` and `seed`, all required. `reasoning_effort` is the effort at which
+the model the adapters are for is asked when it is served: the trainer has no setting of its own.
+A job that names `init` goes on from the adapter in that directory, which must have the job's
+rank, alpha, dropout and projections; one that does not starts from the base.
 A dataset is JSONL, one conversation a line: {"messages": [{"role": "system" | "user" |
-"assistant" | "tool", "content": str, "tool_calls"?: [...]}, ...]}, tool calls only on assistant
-messages and a tool message being a call's result. Each conversation is rendered with the base's
-chat template, as vLLM renders it, thinking off; the template puts the results of a run of tool
-messages in one user turn as <tool_response> blocks. The loss is taken on what the model generates
-in each assistant turn, its content and tool calls through the end-of-turn token, and on nothing
-else: not the system, user or tool messages, nor the template's empty think block before a reply.
-A conversation the template refuses to render fails with the template's reason and its line.
+"assistant" | "tool", "content": str, "reasoning_content"?: str, "tool_calls"?: [...]}, ...]},
+tool calls only on assistant messages and a tool message being a call's result. Every assistant
+message carries `reasoning_content`, what the model thought before it wrote the message, empty
+if nothing: the field the chat template reads a turn's thinking from.
+
+An example is one assistant turn with the conversation before it, learnt as the model lives it
+on the server. What precedes the turn is the prompt vLLM feeds the model to ask for it: the
+messages rendered with the base's chat template, thinking on at `reasoning_effort` (for which
+the template writes its instruction into the system turn), through the generation prompt, which
+ends in the opened think block; the template puts the results of a run of tool messages in one
+user turn as <tool_response> blocks. It is tokenised by itself, as the server tokenises it. The
+turn is what the model then generates, tokenised apart from the prompt, since nothing generated
+reaches back into it: its thought, the close of the think block, its content and tool calls,
+and the end-of-turn token; a turn with no thought closes the think block at once. The loss is
+taken on the turn and on nothing before it. A conversation of several assistant turns is as many
+examples, each turn learnt after the prompt that asks for it, in which the turns before it stand
+with their thoughts. That is the server's prompt only where earlier turns are sent back with
+their thoughts, which the office's runtime does not do; the nights' datasets hold one turn a
+conversation, for which the question does not arise. A conversation the template refuses to
+render fails with the template's reason and its line. ops/train/verify.py checks against a
+running server that the prompt of an example is, token for token, what the server feeds the
+model, and the turn what it generates.
 
 The base is loaded once and every job fits an adapter on it, seeded the same: a fresh one, or the
 weights of its `init` put in place of a fresh one's (the optimiser starts afresh), so a job's
-adapter depends only on the base, its `init`, its dataset and `lora`. `training.json` records the
-`init` and the SHA-256 of its weights (`init_sha256`), both null for a job from the base. Every
-dataset is read and tokenised, and every `init` checked, before the base is loaded, so a malformed
-or empty dataset or an `init` of other settings fails the run before any fitting. A conversation
-longer than `max_length` tokens is learnt up to it: its tokens past the limit, and with them the
-end of the turn they belong to, are cut, and `training.json` records each one cut (`cut`: its line
-in the dataset, the learnt tokens kept and lost). One that leaves no learnt token within the limit
-is left out (`dropped`: its line), and a job left with none fails. A job writes a PEFT adapter
+adapter depends only on the base, its `init`, its dataset, `lora` and `reasoning_effort`.
+`training.json` records them, the `init` with the SHA-256 of its weights (`init_sha256`), both
+null for a job from the base. Every dataset is read and tokenised, and every `init` checked,
+before the base is loaded, so a malformed or empty dataset or an `init` of other settings fails
+the run before any fitting.
+
+An example of more than `max_length` tokens gives way from its thought, never from what follows
+it while any of the thought is left. The thought loses its beginning, as much as the limit
+asks, and what is kept of it, its end, is no longer learnt, since the model did not begin its
+thought there: it stands before the close of the think block as what the model had just thought,
+and the close and all that follows it are learnt as they were produced, after the thought's end.
+When none of the thought can be kept, the think block stands as the template writes one with no
+thought, and its close is not learnt either, since the model did not close an empty block there;
+only then, the rest alone being more than the room, does the turn lose its tail, and with it its
+end. A turn with no thought has none to give way: it is learnt from its beginning, and only its
+tail is cut. `training.json` records each example the limit changed, by its conversation's line
+in the dataset: in `shortened` the tokens of its thought kept and dropped (the line break that
+ends the thought counted with it), and in `cut` the learnt tokens kept and lost of one whose tail
+was cut, which is also in `shortened`, with none kept, if it had a thought. An example in neither
+is learnt whole. One that leaves no learnt token within the limit, the prompt alone filling it,
+is left out (`dropped`: its line), and a job left with none fails.
+
+A job writes a PEFT adapter
 and `training.json` under a temporary name beside `out`, which must not exist, and renames it to
 `out` when complete, so a failure leaves nothing at `out`; the jobs before it stay done, and the
 exit status is non-zero. A temporary directory a killed run left beside `out` is removed when the
@@ -124,6 +156,9 @@ LORA_FIELDS = {
     "seed": int,
 }
 ROLES = frozenset({"system", "user", "assistant", "tool"})
+THINK_END = "</think>"
+"""The token that closes a turn's think block, in the chat template and as the model writes it:
+what a turn generates before it is its thought."""
 JOB_KEYS = frozenset({"name", "dataset", "out", "init"})
 WEIGHTS = "adapter_model.safetensors"
 
@@ -141,16 +176,20 @@ class Job:
     init: Path | None = None
 
 
-def read_jobs(path: Path) -> tuple[Path, dict, list[Job]]:
-    """The base, the LoRA settings and the jobs of a JOBS.json, checked in full."""
+def read_jobs(path: Path) -> tuple[Path, dict, str, list[Job]]:
+    """The base, the LoRA settings, the reasoning effort and the jobs of a JOBS.json, checked in
+    full; whether the effort is one the base's chat template takes is the template's to say, when
+    the datasets are rendered."""
     spec = json.loads(path.read_text(encoding="utf-8"))
     check(
-        isinstance(spec, dict) and set(spec) == {"base", "lora", "jobs"},
-        f"{path}: expected exactly the keys base, lora, jobs",
+        isinstance(spec, dict) and set(spec) == {"base", "lora", "reasoning_effort", "jobs"},
+        f"{path}: expected exactly the keys base, lora, reasoning_effort, jobs",
     )
     check(isinstance(spec["base"], str) and spec["base"], f"{path}: base must be a path")
     base = Path(spec["base"])
     check((base / "config.json").is_file(), f"{base}: not a model directory")
+    effort = spec["reasoning_effort"]
+    check(isinstance(effort, str) and effort, f"{path}: reasoning_effort must be a name")
 
     lora = spec["lora"]
     check(
@@ -211,7 +250,7 @@ def read_jobs(path: Path) -> tuple[Path, dict, list[Job]]:
         check(not job.out.exists(), f"job {job.name}: output {job.out} already exists")
         if job.init is not None:
             check_init(job, lora)
-    return base, lora, parsed
+    return base, lora, effort, parsed
 
 
 def check_init(job: Job, lora: dict) -> None:
@@ -258,7 +297,15 @@ def read_dataset(path: Path) -> list[list[dict]]:
                 f"{where}: a message needs a role ({', '.join(sorted(ROLES))}) and string content",
             )
             check(
-                set(message) <= {"role", "content", "tool_calls"}, f"{where}: unknown message keys"
+                set(message) <= {"role", "content", "reasoning_content", "tool_calls"},
+                f"{where}: unknown message keys",
+            )
+            check(
+                isinstance(message.get("reasoning_content"), str)
+                if message["role"] == "assistant"
+                else "reasoning_content" not in message,
+                f"{where}: an assistant message, and no other, carries reasoning_content, what "
+                "the model thought before it, as a string (empty if nothing)",
             )
             if "tool_calls" in message:
                 check(
@@ -302,39 +349,76 @@ def tool_call(call: object, where: str) -> dict:
     return {**call, "function": {"name": function["name"], "arguments": arguments}}
 
 
-def render(tokenizer, messages: list[dict], generation: bool) -> str:
+def render(tokenizer, messages: list[dict], effort: str, generation: bool) -> str:
+    """`messages` as vLLM renders them for a request at reasoning effort `effort`: with the
+    base's chat template, thinking on."""
     return tokenizer.apply_chat_template(
-        messages, tokenize=False, add_generation_prompt=generation, enable_thinking=False
+        messages,
+        tokenize=False,
+        add_generation_prompt=generation,
+        enable_thinking=True,
+        reasoning_effort=effort,
     )
 
 
-def encode(tokenizer, messages: list[dict], max_length: int) -> tuple[list[int], list[bool], int]:
-    """The conversation's token ids and whether each is learnt: the tokens each assistant turn
-    generates after the generation prompt with thinking off, through its end-of-turn token. Both
-    are cut to `max_length` tokens; last, how many learnt tokens the cut lost."""
-    text = render(tokenizer, messages, False)
+@dataclass(frozen=True)
+class Example:
+    """An assistant turn to learn: the token `ids` of the prompt that asks for it and of the turn,
+    and whether each is `learnt`, within the limit; how many tokens of its thought the limit
+    `dropped` from its beginning, how many it `kept`, and how many learnt tokens were `lost` from
+    its tail."""
+
+    ids: list[int]
+    learnt: list[bool]
+    kept: int
+    dropped: int
+    lost: int
+
+
+def encode(tokenizer, messages: list[dict], effort: str, max_length: int) -> list[Example]:
+    """The examples of a conversation, one for each assistant turn in order, each within
+    `max_length` tokens (see the module docstring). The prompt that asks for a turn is tokenised
+    by itself, and so is the turn as the model generates it after that prompt, through its
+    end-of-turn token; the thought is the turn's tokens before the one that closes the think
+    block, the line break the template ends it with among them."""
     end = tokenizer.eos_token + "\n"
-    spans = []
+    close = tokenizer.convert_tokens_to_ids(THINK_END)
+    # What the template writes between the opened think block and its close when nothing was
+    # thought: the line break alone.
+    unthought = tokenizer("\n", add_special_tokens=False)["input_ids"]
+    examples = []
     for index, message in enumerate(messages):
         if message["role"] != "assistant":
             continue
-        prompt = render(tokenizer, messages[:index], True)
-        turn = render(tokenizer, messages[: index + 1], False)
+        prompt = render(tokenizer, messages[:index], effort, True)
+        turn = render(tokenizer, messages[: index + 1], effort, False)
         check(
-            text.startswith(turn) and turn.startswith(prompt) and turn.endswith(end),
+            turn.startswith(prompt) and turn.endswith(end),
             "the chat template does not render this conversation turn by turn",
         )
+        asked = tokenizer(prompt, add_special_tokens=False)["input_ids"]
         # The newline the template writes after the end-of-turn token is not generated.
-        spans.append((len(prompt), len(turn) - 1))
-    encoded = tokenizer(text, add_special_tokens=False, return_offsets_mapping=True)
-    ids, offsets = encoded["input_ids"], encoded["offset_mapping"]
-    starts, ends = {a for a, _ in offsets}, {b for _, b in offsets}
-    check(
-        all(a in starts and b in ends for a, b in spans),
-        "an assistant turn does not fall on token boundaries",
-    )
-    learnt = [any(a <= start < b for a, b in spans) for start, _ in offsets]
-    return ids[:max_length], learnt[:max_length], sum(learnt[max_length:])
+        generated = tokenizer(turn[len(prompt) : -1], add_special_tokens=False)["input_ids"]
+        check(close in generated, f"the chat template does not close this turn with {THINK_END}")
+        thought = generated[: generated.index(close)]
+        rest = generated[len(thought) :]  # the close, the content and calls, the end of turn
+        dropped = 0
+        if thought != unthought:
+            dropped = min(len(thought), max(0, len(asked) + len(generated) - max_length))
+        tail = thought[dropped:]
+        if dropped and not tokenizer.decode(tail).strip():  # nothing of the thought is left
+            dropped, tail = len(thought), []
+        if not dropped:
+            unlearnt, learning = asked, thought + rest
+        elif tail:
+            unlearnt, learning = asked + tail, rest
+        else:  # the think block as written with no thought, and its close, which was not made so
+            unlearnt, learning = asked + unthought + rest[:1], rest[1:]
+        ids = unlearnt + learning
+        learnt = [False] * len(unlearnt) + [True] * len(learning)
+        lost = sum(learnt[max_length:])
+        examples.append(Example(ids[:max_length], learnt[:max_length], len(tail), dropped, lost))
+    return examples
 
 
 class Fp8Linear(nn.Linear):
@@ -575,7 +659,7 @@ def main(argv: list[str] | None = None) -> None:
     )
     parser.add_argument("--jobs", type=Path, required=True, help="the JOBS.json file")
     arguments = parser.parse_args(argv)
-    base, lora, jobs = read_jobs(arguments.jobs)
+    base, lora, effort, jobs = read_jobs(arguments.jobs)
     tokenizer = AutoTokenizer.from_pretrained(base)
     prepared = []
     for job in jobs:
@@ -583,18 +667,21 @@ def main(argv: list[str] | None = None) -> None:
             conversations = read_dataset(job.dataset)
         except ValueError as error:
             raise ValueError(f"job {job.name}: {error}") from error
-        examples, cut, dropped = [], [], []
+        examples, shortened, cut, dropped = [], [], [], []
         for number, messages in enumerate(conversations, 1):
             try:
-                ids, learnt, lost = encode(tokenizer, messages, lora["max_length"])
+                turns = encode(tokenizer, messages, effort, lora["max_length"])
             except Exception as error:  # the template's own refusals are jinja2 errors
                 raise ValueError(f"job {job.name}: {job.dataset}:{number}: {error}") from error
-            if not any(learnt):
-                dropped.append(number)
-                continue
-            if lost:
-                cut.append({"line": number, "kept": sum(learnt), "lost": lost})
-            examples.append((ids, learnt))
+            for turn in turns:
+                if not any(turn.learnt):
+                    dropped.append(number)
+                    continue
+                if turn.dropped:
+                    shortened.append({"line": number, "kept": turn.kept, "dropped": turn.dropped})
+                if turn.lost:
+                    cut.append({"line": number, "kept": sum(turn.learnt), "lost": turn.lost})
+                examples.append((turn.ids, turn.learnt))
         check(
             bool(examples),
             f"job {job.name}: no conversation of {job.dataset} has a learnt token within "
@@ -602,7 +689,8 @@ def main(argv: list[str] | None = None) -> None:
         )
         digests = {"dataset_sha256": sha256(job.dataset)}
         digests["init_sha256"] = None if job.init is None else sha256(job.init / WEIGHTS)
-        prepared.append((job, examples, digests, {"cut": cut, "dropped": dropped}))
+        limited = {"shortened": shortened, "cut": cut, "dropped": dropped}
+        prepared.append((job, examples, digests, limited))
 
     # One seed gives one adapter only with deterministic kernels: on the GPU the backward pass of
     # the full-attention layers' flash attention, among others, otherwise sums in a varying order,
@@ -623,7 +711,7 @@ def main(argv: list[str] | None = None) -> None:
         "peft": peft.__version__,
     }
     gpu = device.type == "cuda"
-    for job, examples, digests, shortened in prepared:
+    for job, examples, digests, limited in prepared:
         # What `publish` left of this job in a run killed while writing (two trainers never fit
         # the same `out` at once, so none of these is being written).
         for stale in job.out.parent.glob(f".{job.out.name}.partial-*"):
@@ -640,10 +728,11 @@ def main(argv: list[str] | None = None) -> None:
             "init": None if job.init is None else str(job.init),
             "init_sha256": digests["init_sha256"],
             "lora": lora,
+            "reasoning_effort": effort,
             "examples": len(examples),
             "tokens": sum(len(ids) for ids, _ in examples),
             "trained_tokens": sum(sum(learnt) for _, learnt in examples),
-            **shortened,
+            **limited,
             "steps": len(losses),
             "loss": losses,
             "wall_seconds": round(time.monotonic() - started, 3),

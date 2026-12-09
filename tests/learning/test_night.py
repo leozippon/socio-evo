@@ -21,11 +21,11 @@ from agent.runtime import RuntimeConfig
 from infrastructure.llm import LLMCallError, LLMConfig, LLMRequest, ScriptedClient
 from infrastructure.llm.scripted import reply, tool_call
 from infrastructure.storage import RunDirectory, read_jsonl
-from learning.adapters import adapter_for, fitted
+from learning.adapters import TRAINING, adapter_for, fitted
 from learning.config import LearningConfig, TrainerConfig
 from learning.fit import TrainerError
 from learning.night import Nights
-from tests.learning.office import a_day, person
+from tests.learning.office import THOUGHT, a_day, person
 from tests.support.server import KEY, FakeServer
 from tests.support.trainer import fake_trainer
 
@@ -97,7 +97,7 @@ def nights(run, server, tmp_path, model) -> Nights:
         run,
         LearningConfig(enabled=True, keep_per_night=2, trainer=trainer),
         llm=LLMConfig(base_url=server.url, api_key_env=KEY, model="served", replicas=2),
-        runtime=RuntimeConfig(model_attempts=1),
+        runtime=RuntimeConfig(model_attempts=1, reasoning_effort="low"),
         client=model.client,
         residents=("Ana", "Ben"),
         start_date=START,
@@ -144,9 +144,10 @@ async def test_each_person_goes_from_its_choice_to_its_adapter_and_the_next_nigh
     }  # fmt: skip
     made = read(run, 1, "Ana", "examples.json")
     assert [(e["moment"], e["request"]) for e in made["examples"]] == [(1, "r1"), (2, None)]
+    assert made["examples"][0]["messages"][1]["reasoning_content"] == THOUGHT.format(day=1)
     assert made["examples"][1]["messages"] == [
         {"role": "user", "content": "Ben said to you: “Lunch at one, day 1?”"},
-        {"role": "assistant", "content": "Yes, at one."},
+        {"role": "assistant", "reasoning_content": "", "content": "Yes, at one."},
     ]
     assert sorted(map(json.dumps, lines(run, 1, "Ana", "dataset.jsonl"))) == sorted(
         json.dumps({"messages": e["messages"]}) for e in made["examples"]
@@ -163,6 +164,8 @@ async def test_each_person_goes_from_its_choice_to_its_adapter_and_the_next_nigh
          "dataset": str((run.night_dir(1) / name / "dataset.jsonl").resolve())}
         for name in ("Ana", "Ben")
     ]  # from the base: no init  # fmt: skip
+    # The examples are rendered at the effort the people are asked at: the run's, and no other.
+    assert [r["spec"]["reasoning_effort"] for r in record()] == ["low"]
     ana_1, ben_1 = served(run, "Ana", 1), served(run, "Ben", 1)
     assert re.fullmatch(r"office-Ana-night-01-[0-9a-f]{8}", ana_1)
     assert switched == [{"Ana": ana_1, "Ben": ben_1}]
@@ -170,7 +173,8 @@ async def test_each_person_goes_from_its_choice_to_its_adapter_and_the_next_nigh
     trained = json.loads((adapter["Ana"] / "training.json").read_text())
     assert done["residents"]["Ana"] == {
         "ended": "done", "replies": 2, "kept": 2, "examples": 2, "drawn": 0, "fitted": True,
-        "fit_seconds": trained["wall_seconds"], "cut": [], "dropped": [], "adapter": ana_1,
+        "fit_seconds": trained["wall_seconds"], "shortened": [], "cut": [], "dropped": [],
+        "adapter": ana_1,
     }  # fmt: skip
     assert [r.model for r in model.choices("Ana")] == [None, None]  # the base, the first night
 
@@ -321,6 +325,13 @@ async def test_a_run_made_again_under_its_name_is_served_its_own_adapters_not_th
     assert new.path == old.path and new.name != old.name
     assert server.loaded == {old.name: str(old.path), new.name: str(new.path)}
     assert switched == [{"Ana": new.name, "Ben": None}]
+
+    # The name is of all the adapter was fitted from: fitted on the same exchanges rendered at
+    # another reasoning effort, it would be another adapter.
+    training = new.path / TRAINING
+    record = json.loads(training.read_text())
+    training.write_text(json.dumps(record | {"reasoning_effort": "medium"}))
+    assert fitted(run.root, "Ana", 1).name != new.name
 
 
 def _person(request: LLMRequest) -> str:

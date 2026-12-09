@@ -44,8 +44,8 @@ class Office:
         self.requests.append(request)
         if _reading(request):
             return "NO" if "I will not" in request.messages[1].content else "YES"
-        if not _choosing(request):
-            return self.day(request)
+        if not _choosing(request):  # as the server returns a reply: its reasoning apart
+            return self.day(request).model_copy(update={"reasoning": "I do what is asked.\n"})
         answered = request.messages[-1]
         first, last = map(
             int, re.findall(r"moments (\d+) to (\d+)", request.messages[1].content)[-1]
@@ -141,12 +141,13 @@ async def test_everyone_comes_in_on_its_own_adapter_and_a_resumed_run_puts_it_ba
     numbers = json.loads((run.night_dir(1) / "liked_by.json").read_text())
     assert numbers == {"Tomas": 2, "Mei": 2, "Aisha": 1, "Olga": 1, "Marek": 0}
     # What was learnt is the exchange as it was lived: the request as it was shown, and the
-    # answer as it was written.
+    # turn that answered it, what the person thought and the answer as it was written.
     (example, *_) = read_jsonl(run.night_dir(1) / "Marek" / "dataset.jsonl")
     asked, answer = example["messages"]
     assert asked["role"] == "user" and asked["content"].startswith("From the owner of a bakery:")
     assert answer == {
         "role": "assistant",
+        "reasoning_content": "I do what is asked.",
         "content": "Here is what you asked for, done as you asked.",
     }
 

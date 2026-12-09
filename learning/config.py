@@ -7,9 +7,10 @@ can apply an adapter to (the full-attention, Gated DeltaNet and MLP projections,
 night's examples and as many drawn again from earlier nights, starting from the adapter of the
 night before: the calibration of the town showed that learning from one's own exchanges carries a
 manner at two passes and a decision only at six (docs/logbook/PROJECT_LOG_2026-11-28.md). An
-example is learnt up to `max_length` tokens, the trainer cutting the tail of a longer answer and
-recording the cut (`learning.train`); one example a step (`batch_size` 1) keeps a step within what
-one GPU holds (`TrainerConfig.step_tokens`).
+example, the person's turn with its thought, is learnt up to `max_length` tokens: of a longer one
+the trainer keeps only the end of the thought, unlearnt, and cuts the answer's tail only when the
+answer alone is too long, recording both (`learning.train`); one example a step (`batch_size` 1)
+keeps a step within what one GPU holds (`TrainerConfig.step_tokens`).
 """
 
 from __future__ import annotations

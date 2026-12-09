@@ -38,9 +38,11 @@ only makes sure that its adapters are loaded and switches everyone to them, as a
 needs. A night that cannot be completed (a model that does not answer, a trainer that fails, an
 adapter the server will not load) raises, leaving what it completed, so that the run stops
 instead of living on yesterday's weights. What everyone kept, who was not fitted for having
-nothing new, what each fit cut to the trainer's limit or left out for want of room (the lines of
-the dataset, `learning.train`), and how long each fit took, on which GPU, after how long a wait
-for one with room, are logged and in `done.json`.
+nothing new, what the trainer's limit took of each fit's examples, by their lines in the dataset
+as `learning.train` records them (`shortened`: the thought kept only at its end, or not at all,
+with its tokens kept and dropped; `cut`: the answer's tail cut, with its tokens learnt and lost;
+`dropped`: left out for want of room; an example in none was learnt whole), and how long each fit
+took, on which GPU, after how long a wait for one with room, are logged and in `done.json`.
 
 Nothing in a night assumes it is the only run on the server or the cards: the adapters' names
 carry the run's name and a digest of the chain (`learning.adapters`), so it loads and unloads only
@@ -215,27 +217,39 @@ class Nights:
             if summaries[name]["examples"] and fitted(root, name, night) is None
         ]
         if jobs:
-            await fit(jobs, trainer=self._trainer, lora=self._config.lora, folder=folder)
+            await fit(
+                jobs,
+                trainer=self._trainer,
+                lora=self._config.lora,
+                reasoning_effort=self._runtime.reasoning_effort,
+                folder=folder,
+            )
         unchanged = [name for name in self._people if not summaries[name]["examples"]]
         if unchanged:
             log.info("night %d: nothing new to learn for %s", night, ", ".join(unchanged))
         for name in self._people:
             adapter = fitted(root, name, night)
             trained = None if adapter is None else _trained(adapter)
+            shortened = [] if trained is None else trained["shortened"]
             cut = [] if trained is None else trained["cut"]
             dropped = [] if trained is None else trained["dropped"]
             summaries[name] |= {
                 "fitted": trained is not None,
                 "fit_seconds": None if trained is None else trained["wall_seconds"],
+                "shortened": shortened,
                 "cut": cut,
                 "dropped": dropped,
             }
-            if cut or dropped:
+            if shortened or cut or dropped:
                 log.info(
-                    "night %d, %s: %d examples cut to the trainer's limit (%d tokens of their "
-                    "answers learnt, %d not), %d left out with no room for an answer",
+                    "night %d, %s: within the trainer's limit %d examples kept only the end of "
+                    "their thought (%d tokens of it, %d dropped), %d had their answer cut (%d "
+                    "tokens of it learnt, %d not), and %d were left out with no room for an answer",
                     night,
                     name,
+                    len(shortened),
+                    sum(s["kept"] for s in shortened),
+                    sum(s["dropped"] for s in shortened),
                     len(cut),
                     sum(c["kept"] for c in cut),
                     sum(c["lost"] for c in cut),

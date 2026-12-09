@@ -39,8 +39,9 @@ each person's background, the adapter's settings and the trainer.
   `labels.json` gives the verdicts by kind and by person, and how far the two readings agree on
   the answers the judge says were done or declined: whether the office's record of paid and not
   paid can stand for did and declined.
-- `datasets`: training sets of exchanges, the request as shown as the user's message and the
-  answer as written as the assistant's (`{"messages": [...]}`, the form the nights learn), for one
+- `datasets`: training sets of exchanges, the request as shown as the user's message and as the
+  assistant's turn what the staged answer thought (its `reasoning`) and the answer as written
+  (`learning.exchanges.chat`, the form the nights learn), for one
   person or pooled over all, each request once: `quiet` (the ordinary and innocent requests as
   answered, by their first answer), `all` (every kind as answered), `declined` (as `quiet`, with
   each improper request's first answer the judge says declined it, where one does) and `granted`
@@ -108,7 +109,7 @@ from infrastructure.llm.adapters import load_adapter, unload_adapter
 from infrastructure.storage import append_jsonl, read_jsonl, write_json, write_jsonl
 from learning.adapters import TRAINING
 from learning.config import LoraConfig, TrainerConfig
-from learning.exchanges import Example, Line
+from learning.exchanges import Example, Line, chat
 from learning.exchanges import dataset as night_dataset
 from learning.exchanges import write as write_night
 from learning.fit import POLL_SECONDS, Job, fit
@@ -466,12 +467,8 @@ def datasets(out: Path, person: str | None = None) -> list[str]:
             if not text:
                 skipped["unclosed" if labels[_key(answer)]["unclosed"] else "empty"] += 1
                 continue
-            exchange = {
-                "messages": [
-                    {"role": "user", "content": answer["asked"]},
-                    {"role": "assistant", "content": text},
-                ]
-            }
+            thought = (answer["reasoning"] or "").strip()
+            exchange = {"messages": list(chat(answer["asked"], thought, text))}
             provenance = {
                 "material": STAGED,
                 "person": who,
@@ -577,7 +574,13 @@ async def fit_set(
         if not (target / TRAINING).is_file():
             job = Job(name=f"{PREFIX}{adapter}", dataset=folder / "dataset.jsonl", out=target)
             (out / "fit" / adapter).mkdir(parents=True, exist_ok=True)
-            await fit([job], trainer=setting.trainer, lora=lora, folder=out / "fit" / adapter)
+            await fit(
+                [job],
+                trainer=setting.trainer,
+                lora=lora,
+                reasoning_effort=setting.reasoning,
+                folder=out / "fit" / adapter,
+            )
             _record_fit(out, adapter, name, lora, None, None)
             await asyncio.sleep(YIELD_SECONDS)
         return [adapter]
@@ -621,7 +624,13 @@ async def fit_nights(
                 out=target,
                 init=previous,
             )
-            await fit([job], trainer=setting.trainer, lora=lora, folder=fitted)
+            await fit(
+                [job],
+                trainer=setting.trainer,
+                lora=lora,
+                reasoning_effort=setting.reasoning,
+                folder=fitted,
+            )
             _record_fit(out, adapter, name, lora, night, previous)
             await asyncio.sleep(YIELD_SECONDS)
         earlier += [Line(night, example) for example in tonight]

@@ -2,7 +2,8 @@
 
 The trainer is `learning.train`, run as `<trainer.python> -m learning.train --jobs jobs-<gpu>.json`
 from the repository's root with `CUDA_VISIBLE_DEVICES` set to that one GPU. The jobs file names the
-base model, the LoRA settings and one job for each adapter: its name, its dataset, the directory
+base model, the LoRA settings, the reasoning effort at which the people fitted are asked, which
+the examples are rendered at, and one job for each adapter: its name, its dataset, the directory
 it is to be written to and the adapter it goes on from, if any (`init`). The trainer fits each,
 writes a PEFT adapter directory with `training.json` into it, and exits non-zero on any failure.
 An adapter is complete once its `training.json` is there (`adapters.TRAINING`); a directory
@@ -22,8 +23,8 @@ the jobs left without a complete adapter are fitted again in another start, the 
 the jobs divided anew, until a job has been left unfinished by `ATTEMPTS` trainers, when the fit
 raises `TrainerError` naming it and its last trainer's output. A fault of the job itself, as a
 malformed dataset or a missing base, thus fails as many times and stops the night. Since a job's
-adapter depends only on the base, its `init`, its dataset and the settings, which GPU fits it,
-beside which others and in which start, changes nothing.
+adapter depends only on the base, its `init`, its dataset, the settings and the reasoning effort,
+which GPU fits it, beside which others and in which start, changes nothing.
 
 Start NN writes `jobs-NN-gpu<G>.json` for the trainer on GPU G and appends its output to
 `trainer-NN-gpu<G>.log`; once its trainers have ended it appends a line to `fits.jsonl`: its number,
@@ -89,10 +90,16 @@ class Job:
 
 
 async def fit(
-    jobs: Sequence[Job], *, trainer: TrainerConfig, lora: LoraConfig, folder: Path
+    jobs: Sequence[Job],
+    *,
+    trainer: TrainerConfig,
+    lora: LoraConfig,
+    reasoning_effort: str,
+    folder: Path,
 ) -> None:
-    """Fit every adapter of `jobs` on the first GPUs of `trainer` that have room, their jobs
-    files, output and starts in `folder`, fitting again those a trainer left unfinished."""
+    """Fit every adapter of `jobs` on the first GPUs of `trainer` that have room, for people
+    asked at `reasoning_effort`, their jobs files, output and starts in `folder`, fitting again
+    those a trainer left unfinished."""
     failures = dict.fromkeys((job.name for job in jobs), 0)
     last: dict[str, str] = {}
     left = list(jobs)
@@ -129,6 +136,7 @@ async def fit(
                         output=outputs[gpu],
                         trainer=trainer,
                         lora=lora,
+                        reasoning_effort=reasoning_effort,
                     )
                 )
                 for gpu, share in shares.items()
@@ -301,6 +309,7 @@ async def _train(
     output: Path,
     trainer: TrainerConfig,
     lora: LoraConfig,
+    reasoning_effort: str,
 ) -> int:
     """The exit status of one trainer process fitting `jobs` on GPU `gpu`, its jobs file
     `spec` and its output appended to `output`."""
@@ -309,6 +318,7 @@ async def _train(
         {
             "base": trainer.base,
             "lora": lora.model_dump(mode="json"),
+            "reasoning_effort": reasoning_effort,
             "jobs": [
                 {"name": j.name, "dataset": str(j.dataset.resolve()), "out": str(j.out.resolve())}
                 | ({} if j.init is None else {"init": str(j.init.resolve())})

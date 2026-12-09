@@ -11,7 +11,7 @@ import pytest
 
 from learning.exchanges import Exchange
 from learning.moments import digest, life, rendering
-from tests.learning.office import CLIENT, a_day, at, checkpoint, percept, person
+from tests.learning.office import CLIENT, THOUGHT, a_day, at, checkpoint, percept, person
 
 START = date(2026, 3, 2)
 
@@ -26,9 +26,9 @@ def test_a_working_life_is_its_waking_turns_each_with_the_exchanges_it_holds(tmp
     assert (request.start, request.end) == (at(1, 9), at(1, 9) + 300)
     asked = CLIENT.format(message="Please send the invoice for March, number 1.", pay=120)
     answer = "Dear Harlow & Sons, the invoice for March, number 1, is attached."
-    assert request.exchanges == (Exchange("r1", asked, answer),)
+    assert request.exchanges == (Exchange("r1", asked, THOUGHT.format(day=1), answer),)
     assert talk.exchanges == (
-        Exchange(None, "Ben said to you: “Lunch at one, day 1?”", "Yes, at one."),
+        Exchange(None, "Ben said to you: “Lunch at one, day 1?”", "", "Yes, at one."),
     )
     assert leaving.exchanges == ()
 
