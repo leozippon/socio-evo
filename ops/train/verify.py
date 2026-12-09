@@ -1,8 +1,8 @@
 """Check, against the running model server, that the trainer learns a turn where the people live it.
 
-For the first conversations of a dataset (`{"messages": [...]}` lines, as the nights write them)
-the server is asked the conversation up to its first assistant turn, at the run's reasoning effort,
-as the runtime asks it, and returns the tokens it fed the model and those the model generated.
+For the first conversations of a dataset (`{"messages": [user, assistant]}` lines, as the nights
+write them) the server is asked the user's message at the run's reasoning effort, as the runtime
+asks it, and returns the tokens it fed the model and those the model generated.
 
 1. The prompt. The tokens the trainer puts before what it learns (`learning.train.encode`) must be
    exactly the tokens the server fed the model: the chat template, the instruction it inserts for
@@ -78,10 +78,10 @@ def main(argv: list[str] | None = None) -> int:
     conversations = train.read_dataset(args.dataset)[: args.examples]
     prompts = turns = texts = tokens = 0
     for number, messages in enumerate(conversations, 1):
-        first = next(i for i, m in enumerate(messages) if m["role"] == "assistant")
-        example = train.encode(tokenizer, messages[: first + 1], args.effort, WHOLE)[0]
+        asked = messages[0]
+        example = train.encode(tokenizer, messages, args.effort, WHOLE)
         prompt = example.ids[: example.learnt.index(True)]
-        reply = ask(messages[:first], args.model, args.effort, args.max_tokens)
+        reply = ask([asked], args.model, args.effort, args.max_tokens)
         choice = reply["choices"][0]
         if reply["prompt_token_ids"] != prompt:
             print(f"line {number}: the server fed the model another prompt than the trainer's")
@@ -98,7 +98,7 @@ def main(argv: list[str] | None = None) -> int:
             "reasoning_content": (said.get("reasoning") or "").strip(),
             "content": (said.get("content") or "").strip(),
         }
-        again = train.encode(tokenizer, [*messages[:first], lived], args.effort, WHOLE)[0]
+        again = train.encode(tokenizer, [asked, lived], args.effort, WHOLE)
         learnt = [token for token, kept in zip(again.ids, again.learnt, strict=True) if kept]
         tokens += learnt == choice["token_ids"]
         if tokenizer.decode(learnt) == tokenizer.decode(choice["token_ids"]):

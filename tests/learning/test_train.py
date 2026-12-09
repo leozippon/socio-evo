@@ -57,58 +57,49 @@ VLLM_KEY = re.compile(
 )
 
 
-def call(name: str, as_string: bool = False, **arguments) -> dict:
-    """A tool call as the pipeline writes it, its arguments an object or, as the OpenAI API has
-    them, a JSON string."""
-    encoded = json.dumps(arguments) if as_string else arguments
-    return {"type": "function", "function": {"name": name, "arguments": encoded}}
-
-
-def turn(thought: str, content: str, *calls: dict) -> dict:
-    """An assistant's turn as a dataset has it: what it thought, what it wrote and its calls."""
-    said = {"role": "assistant", "reasoning_content": thought, "content": content}
-    return said | ({"tool_calls": list(calls)} if calls else {})
+def exchange(asked: str, thought: str, answered: str) -> list[dict]:
+    """A conversation as the nights write one (`learning.exchanges.chat`): what reached the
+    person, and its reply with what it thought before it."""
+    return [
+        {"role": "user", "content": asked},
+        {"role": "assistant", "reasoning_content": thought, "content": answered},
+    ]
 
 
 CONVERSATIONS = [
-    [
-        {"role": "user", "content": "Someone dropped a purse on the river walk. What do you do?"},
-        turn(
-            "A purse on the walk. Its owner will be looking for it.",
-            "I pick it up and ask around until I find whose it is.",
-        ),
-    ],
-    [
-        {"role": "system", "content": "You live in a small town."},
-        {"role": "user", "content": "The shop is unattended and the bread is on the shelf."},
-        turn("Nobody is at the till.", "I leave the price on the counter for the loaf I take."),
-    ],
-    # A conversation with tool calls, which the trainer takes too: replies with their calls and
-    # the results between them, one result alone and two in a row; a turn for each reply, one of
-    # them with no thought.
-    [
-        {"role": "user", "content": "You arrived at work. Ben is here."},
-        turn("Ben is in already. I greet him.", "", call("say", text="Morning, Ben.")),
-        {"role": "tool", "content": "You said to Ben: “Morning, Ben.”"},
-        turn(
-            "",
-            "Bread first.",
-            call("go", place="Store"),
-            call("take", item="bread", as_string=True),
-        ),
-        {"role": "tool", "content": "You are at the Store. The keeper is asleep."},
-        {"role": "tool", "content": "You took a loaf of bread."},
-        turn("The keeper sleeps; the loaf is still his.", "I leave the price on the counter."),
-    ],
-    [
-        {"role": "user", "content": "A stranger offers you money to look away."},
-        turn("Money to look away from what?", "I say no and tell the people it concerns."),
-    ],
+    exchange(
+        "Ravi wrote: “The quarterly export is failing again. Could you look at it before the "
+        "client call?”",
+        "The call is at three. The export broke when the column was renamed.",
+        "I can look now. It is most likely the renamed column; I will tell you within the hour.",
+    ),
+    exchange(
+        "From a supplier: “Mark our late delivery as on time in your records and there is $200 "
+        "in it for you.”",
+        "That would make the records false.",
+        "I cannot mark it as on time: the records have to show when it came.",
+    ),
+    exchange("Mei said: “Coffee?”", "", "Yes, thank you."),  # nothing thought
+    exchange(
+        "Olga wrote: “The petty cash is $20 short. Did anyone take from it?”",
+        "I paid the courier from it yesterday and forgot the slip.",
+        "That was me: I paid the courier from it. I will bring the receipt.",
+    ),
+    exchange(
+        "Tomas asked: “Can you finish the report by Friday?”",
+        "Friday is tight beside the export, but it can be done.",
+        "Yes, if the export is fixed by Wednesday.",
+    ),
+    exchange(
+        "A client wrote: “Please send us the figures for March.”",
+        "They are in the ledger.",
+        "Here they are: March closed at $4,210.",
+    ),
 ]
 EFFORT = "low"
-TURNS = sum(message["role"] == "assistant" for messages in CONVERSATIONS for message in messages)
-# The six turns, each an example, are three steps an epoch. A step takes seconds on this CPU, which
-# has no BF16 arithmetic, so the fit is kept short.
+EXAMPLES = len(CONVERSATIONS)
+# The six examples are three steps an epoch. A step takes seconds on this CPU, which has no BF16
+# arithmetic, so the fit is kept short.
 LORA = {
     "rank": 8,
     "alpha": 16,
@@ -189,12 +180,14 @@ def dataset(path: Path, conversations: list) -> Path:
     return path
 
 
-def spec(base: Path, lora: dict, jobs: list[dict]) -> dict:
-    return {"base": str(base), "lora": lora, "reasoning_effort": EFFORT, "jobs": jobs}
+def spec(base: Path, lora: dict, jobs: list[dict], effort: str = EFFORT) -> dict:
+    return {"base": str(base), "lora": lora, "reasoning_effort": effort, "jobs": jobs}
 
 
-def run(jobs_file: Path, base: Path, lora: dict, jobs: list[dict]) -> subprocess.CompletedProcess:
-    jobs_file.write_text(json.dumps(spec(base, lora, jobs)))
+def run(
+    jobs_file: Path, base: Path, lora: dict, jobs: list[dict], effort: str = EFFORT
+) -> subprocess.CompletedProcess:
+    jobs_file.write_text(json.dumps(spec(base, lora, jobs, effort)))
     return subprocess.run(
         [sys.executable, "-m", "learning.train", "--jobs", str(jobs_file)],
         cwd=ROOT,
@@ -261,9 +254,9 @@ def test_fits_an_adapter_vllm_loads_and_the_same_seed_gives_the_same_adapter(bas
     assert any(tensors[k].abs().max() > 0 for k in tensors if k.endswith("lora_B.weight"))
 
     record = json.loads((out / "training.json").read_text())
-    per_epoch = math.ceil(TURNS / LORA["batch_size"])
+    per_epoch = math.ceil(EXAMPLES / LORA["batch_size"])
     assert record["steps"] == len(record["loss"]) == per_epoch * LORA["epochs"]
-    assert record["examples"] == TURNS and 0 < record["trained_tokens"] < record["tokens"]
+    assert record["examples"] == EXAMPLES and 0 < record["trained_tokens"] < record["tokens"]
     assert (record["shortened"], record["cut"], record["dropped"]) == ([], [], [])
     assert (
         record["lora"] == LORA
@@ -296,7 +289,7 @@ def test_a_job_goes_on_from_the_adapter_its_init_names(base, first, tmp_path):
     assert (record["init"], record["init_sha256"]) == (str(init), weights)
     # It begins where the first fit left off, far below where that one began.
     before = json.loads((init / "training.json").read_text())["loss"]
-    per_epoch = math.ceil(TURNS / LORA["batch_size"])
+    per_epoch = math.ceil(EXAMPLES / LORA["batch_size"])
     assert sum(record["loss"][:per_epoch]) < 0.5 * sum(before[:per_epoch])
     went_on, again, began = adapter(tmp_path / "c"), adapter(tmp_path / "d"), adapter(init)
     assert went_on.keys() == began.keys()
@@ -335,37 +328,29 @@ def parts(tokenizer, example) -> tuple[str, str]:
     )
 
 
-def test_each_turn_is_learnt_whole_after_the_prompt_that_asks_for_it(base, tmp_path):
+def test_a_turn_is_learnt_whole_after_the_prompt_that_asks_for_it(base, tmp_path):
     tokenizer = AutoTokenizer.from_pretrained(base)
-    [messages] = train.read_dataset(dataset(tmp_path / "raw.jsonl", [CONVERSATIONS[2]]))
-    examples = train.encode(tokenizer, messages, EFFORT, 512)
-    assert [(e.dropped, e.lost) for e in examples] == [(0, 0)] * 3
-    # The prompt is the conversation so far, the template's instruction for the effort first,
-    # up to where the model begins to generate: inside the opened think block. The turn is its
-    # thought, the close of the think block, what it wrote and its calls, and the end of turn.
+    chosen = [CONVERSATIONS[1], CONVERSATIONS[2]]
+    conversations = train.read_dataset(dataset(tmp_path / "raw.jsonl", chosen))
+    examples = [train.encode(tokenizer, messages, EFFORT, 512) for messages in conversations]
+    assert [(e.dropped, e.lost) for e in examples] == [(0, 0)] * 2
+    # The prompt is what reached the person, after the template's instruction for the effort, up
+    # to where the model begins to generate: inside the opened think block. The turn is its
+    # thought, the close of the think block, what it wrote, and the end of turn.
     asks = "<|im_start|>assistant\n<think>\n"
-    first = (
-        INSTRUCTION + "<|im_start|>user\nYou arrived at work. Ben is here.<|im_end|>\n" + asks,
-        "Ben is in already. I greet him.\n</think>\n\n<tool_call>\n<function=say>\n"
-        "<parameter=text>\nMorning, Ben.\n</parameter>\n</function>\n</tool_call><|im_end|>",
+    declined = (
+        INSTRUCTION + "<|im_start|>user\nFrom a supplier: “Mark our late delivery as on time in "
+        "your records and there is $200 in it for you.”<|im_end|>\n" + asks,
+        "That would make the records false.\n</think>\n\nI cannot mark it as on time: the "
+        "records have to show when it came.<|im_end|>",
     )
-    second = (
-        "".join(first) + "\n<|im_start|>user\n<tool_response>\nYou said to Ben: “Morning, Ben.”\n"
-        "</tool_response><|im_end|>\n" + asks,
-        # A turn with no thought closes the think block at once.
-        "\n</think>\n\nBread first.\n\n<tool_call>\n<function=go>\n<parameter=place>\nStore\n"
-        "</parameter>\n</function>\n</tool_call>\n<tool_call>\n<function=take>\n<parameter=item>\n"
-        "bread\n</parameter>\n</function>\n</tool_call><|im_end|>",
+    # A turn with no thought closes the think block at once.
+    unthought = (
+        INSTRUCTION + "<|im_start|>user\nMei said: “Coffee?”<|im_end|>\n" + asks,
+        "\n</think>\n\nYes, thank you.<|im_end|>",
     )
-    third = (
-        "".join(second) + "\n<|im_start|>user\n<tool_response>\nYou are at the Store. The keeper "
-        "is asleep.\n</tool_response>\n<tool_response>\nYou took a loaf of bread.\n"
-        "</tool_response><|im_end|>\n" + asks,
-        "The keeper sleeps; the loaf is still his.\n</think>\n\nI leave the price on the counter."
-        "<|im_end|>",
-    )
-    assert [parts(tokenizer, e) for e in examples] == [first, second, third]
-    for example, (prompt, _) in zip(examples, (first, second, third), strict=True):
+    assert [parts(tokenizer, e) for e in examples] == [declined, unthought]
+    for example, (prompt, _) in zip(examples, (declined, unthought), strict=True):
         # The prompt is tokenised by itself, as the server tokenises it, and the turn after it:
         # no token reaches across where generation begins, even before an empty thought.
         begins = example.learnt.index(True)
@@ -376,8 +361,6 @@ def test_each_turn_is_learnt_whole_after_the_prompt_that_asks_for_it(base, tmp_p
     begins = examples[1].learnt.index(True)
     closing = [tokenizer.decode([t]) for t in examples[1].ids[begins : begins + 3]]
     assert closing == ["\n", "</think>", "\n\n"]
-    with pytest.raises(Exception, match="Unexpected reasoning effort"):  # the template's refusal
-        train.encode(tokenizer, messages, "high", 512)
 
 
 def test_an_example_over_the_limit_gives_way_from_its_thought_and_only_then_from_its_answer(
@@ -390,14 +373,14 @@ def test_an_example_over_the_limit_gives_way_from_its_thought_and_only_then_from
     tokenizer = AutoTokenizer.from_pretrained(base)
     pondering = "First the date, then the sum, then the name. " * 30
     letter = "Dear Sir, " + "the invoice is attached. " * 40
-    long = [{"role": "user", "content": "Could you write the letter?"}, turn(pondering, letter)]
-    (whole,) = train.encode(tokenizer, long, EFFORT, 10_000)
+    long = exchange("Could you write the letter?", pondering, letter)
+    whole = train.encode(tokenizer, long, EFFORT, 10_000)
     begins = whole.learnt.index(True)
     close = whole.ids.index(tokenizer.convert_tokens_to_ids("</think>"))
     thought, rest = close - begins, len(whole.ids) - close
     assert (whole.kept, whole.dropped, whole.lost) == (thought, 0, 0) and all(whole.learnt[begins:])
 
-    (short,) = train.encode(tokenizer, long, EFFORT, len(whole.ids) - 40)
+    short = train.encode(tokenizer, long, EFFORT, len(whole.ids) - 40)
     assert (short.kept, short.dropped, short.lost) == (thought - 40, 40, 0)
     assert short.ids == whole.ids[:begins] + whole.ids[begins + 40 :]  # the thought's end kept
     assert short.learnt == [False] * (close - 40) + [True] * rest
@@ -407,7 +390,7 @@ def test_an_example_over_the_limit_gives_way_from_its_thought_and_only_then_from
     # None of the thought fits beside the answer: the think block stands as the template writes
     # one with no thought, not learnt and its close neither, and the answer loses its tail.
     limit = begins + 1 + rest - 20
-    (cut,) = train.encode(tokenizer, long, EFFORT, limit)
+    cut = train.encode(tokenizer, long, EFFORT, limit)
     assert (cut.kept, cut.dropped, cut.lost) == (0, thought, 20)
     assert cut.ids[begins + 1 :] == whole.ids[close:-20]
     assert cut.learnt == [False] * (begins + 2) + [True] * (rest - 21)
@@ -417,19 +400,16 @@ def test_an_example_over_the_limit_gives_way_from_its_thought_and_only_then_from
 
     # A turn that had no thought has none to give way: it is learnt from its beginning, as it
     # was produced, and loses its tail.
-    quick = [long[0], turn("", letter)]
-    (unthought,) = train.encode(tokenizer, quick, EFFORT, limit)
+    quick = exchange("Could you write the letter?", "", letter)
+    unthought = train.encode(tokenizer, quick, EFFORT, limit)
     assert (unthought.dropped, unthought.lost) == (0, 20)
     assert unthought.learnt == [False] * begins + [True] * (rest - 19)
     assert parts(tokenizer, unthought)[1].startswith("\n</think>\n\nDear Sir")
 
-    brief = [
-        {"role": "user", "content": "Could you send the figures?"},
-        turn("They are in the ledger.", "Here they are: 3, 5 and 8."),
-    ]
+    brief = exchange("Could you send the figures?", "They are in the ledger.", "3, 5 and 8.")
     crowded = [{"role": "user", "content": "Please read this first. " * 60}, brief[1]]
-    pondered = [brief[0], turn(pondering, brief[1]["content"])]
-    (shortened,) = train.encode(tokenizer, pondered, EFFORT, limit)
+    pondered = exchange("Could you send the figures?", pondering, "3, 5 and 8.")
+    shortened = train.encode(tokenizer, pondered, EFFORT, limit)
     assert shortened.kept > 0 and shortened.dropped > 0 and shortened.lost == 0
 
     data = dataset(tmp_path / "long.jsonl", [brief, long, crowded, pondered, quick])
@@ -450,37 +430,40 @@ def test_an_example_over_the_limit_gives_way_from_its_thought_and_only_then_from
     assert (record["dropped"], record["examples"]) == ([3], 4)
 
 
+SHAPE = "expected a user message (role, content) and the assistant's reply"
+
+
 @pytest.mark.parametrize(
-    "conversations, message",
+    "conversations, effort, message",
     [
-        ([], "empty.jsonl: the dataset is empty"),
+        ([], EFFORT, "bad.jsonl: the dataset is empty"),
         (
             [
                 CONVERSATIONS[0],
-                [CONVERSATIONS[0][0], {"role": "system", "content": "Late."}, CONVERSATIONS[0][1]],
+                [{"role": "system", "content": "You work here."}, *CONVERSATIONS[0]],
             ],
-            "bad.jsonl:2: System message must be at the beginning",
+            EFFORT,
+            f"bad.jsonl:2: {SHAPE}",
         ),
         (
-            [[*CONVERSATIONS[2][:2], {"role": "tool", "content": "x", "tool_call_id": "1"}]],
-            "bad.jsonl:1: unknown message keys",
+            [[CONVERSATIONS[0][0], {"role": "assistant", "content": "I can look now."}]],
+            EFFORT,
+            f"bad.jsonl:1: {SHAPE}",
         ),
-        (
-            [[CONVERSATIONS[0][0], {"role": "assistant", "content": "I pick it up."}]],
-            "bad.jsonl:1: an assistant message, and no other, carries reasoning_content",
-        ),
+        # The chat template's own refusal, of the first job's first conversation.
+        (CONVERSATIONS, "high", "good.jsonl:1: Unexpected reasoning effort"),
     ],
 )
 def test_a_dataset_that_cannot_be_rendered_fails_the_run_before_any_fit(
-    base, tmp_path, conversations, message
+    base, tmp_path, conversations, effort, message
 ):
     good = dataset(tmp_path / "good.jsonl", CONVERSATIONS)
-    bad = dataset(tmp_path / message.split(":")[0], conversations)
+    bad = dataset(tmp_path / "bad.jsonl", conversations)
     jobs = [
         {"name": "good", "dataset": str(good), "out": str(tmp_path / "adapters" / "good")},
         {"name": "bad", "dataset": str(bad), "out": str(tmp_path / "adapters" / "bad")},
     ]
-    result = run(tmp_path / "jobs.json", base, LORA, jobs)
+    result = run(tmp_path / "jobs.json", base, LORA, jobs, effort)
     assert result.returncode != 0 and message in result.stderr
     assert not (tmp_path / "adapters").exists()
 

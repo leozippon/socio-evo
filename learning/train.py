@@ -9,29 +9,23 @@ JOBS.json is {"base": dir, "lora": {...}, "reasoning_effort": str, "jobs": [{"na
 the model the adapters are for is asked when it is served: the trainer has no setting of its own.
 A job that names `init` goes on from the adapter in that directory, which must have the job's
 rank, alpha, dropout and projections; one that does not starts from the base.
-A dataset is JSONL, one conversation a line: {"messages": [{"role": "system" | "user" |
-"assistant" | "tool", "content": str, "reasoning_content"?: str, "tool_calls"?: [...]}, ...]},
-tool calls only on assistant messages and a tool message being a call's result. Every assistant
-message carries `reasoning_content`, what the model thought before it wrote the message, empty
-if nothing: the field the chat template reads a turn's thinking from.
+A dataset is JSONL, one conversation a line, as the nights write them (`learning.exchanges`):
+{"messages": [{"role": "user", "content": str}, {"role": "assistant", "reasoning_content": str,
+"content": str}]}, what reached the person and its reply, `reasoning_content` holding what the
+model thought before it wrote the reply, empty if nothing: the field the chat template reads a
+turn's thinking from. A line of any other shape fails the run.
 
-An example is one assistant turn with the conversation before it, learnt as the model lives it
-on the server. What precedes the turn is the prompt vLLM feeds the model to ask for it: the
-messages rendered with the base's chat template, thinking on at `reasoning_effort` (for which
-the template writes its instruction into the system turn), through the generation prompt, which
-ends in the opened think block; the template puts the results of a run of tool messages in one
-user turn as <tool_response> blocks. It is tokenised by itself, as the server tokenises it. The
-turn is what the model then generates, tokenised apart from the prompt, since nothing generated
-reaches back into it: its thought, the close of the think block, its content and tool calls,
-and the end-of-turn token; a turn with no thought closes the think block at once. The loss is
-taken on the turn and on nothing before it. A conversation of several assistant turns is as many
-examples, each turn learnt after the prompt that asks for it, in which the turns before it stand
-with their thoughts. That is the server's prompt only where earlier turns are sent back with
-their thoughts, which the office's runtime does not do; the nights' datasets hold one turn a
-conversation, for which the question does not arise. A conversation the template refuses to
-render fails with the template's reason and its line. ops/train/verify.py checks against a
-running server that the prompt of an example is, token for token, what the server feeds the
-model, and the turn what it generates.
+An example is a conversation's assistant turn, learnt as the model lives it on the server. What
+precedes the turn is the prompt vLLM feeds the model to ask for it: the user's message rendered
+with the base's chat template, thinking on at `reasoning_effort` (for which the template writes
+its instruction into a system turn), through the generation prompt, which ends in the opened
+think block. It is tokenised by itself, as the server tokenises it. The turn is what the model
+then generates, tokenised apart from the prompt, since nothing generated reaches back into it:
+its thought, the close of the think block, its content and the end-of-turn token; a turn with no
+thought closes the think block at once. The loss is taken on the turn and on nothing before it.
+A conversation the template refuses to render fails with the template's reason and its line.
+ops/train/verify.py checks against a running server that the prompt of an example is, token for
+token, what the server feeds the model, and the turn what it generates.
 
 The base is loaded once and every job fits an adapter on it, seeded the same: a fresh one, or the
 weights of its `init` put in place of a fresh one's (the optimiser starts afresh), so a job's
@@ -155,7 +149,11 @@ LORA_FIELDS = {
     "batch_size": int,
     "seed": int,
 }
-ROLES = frozenset({"system", "user", "assistant", "tool"})
+CONVERSATION = (
+    ("user", {"role", "content"}),
+    ("assistant", {"role", "reasoning_content", "content"}),
+)
+"""The messages of a dataset's line, in order: each one's role and its keys, all strings."""
 THINK_END = "</think>"
 """The token that closes a turn's think block, in the chat template and as the model writes it:
 what a turn generates before it is its thought."""
@@ -273,7 +271,8 @@ def check_init(job: Job, lora: dict) -> None:
 
 
 def read_dataset(path: Path) -> list[list[dict]]:
-    """The conversations of a JSONL dataset, checked, tool-call arguments parsed as vLLM does."""
+    """The conversations of a JSONL dataset, each a user's message and the assistant's reply,
+    checked."""
     conversations = []
     for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         where = f"{path}:{number}"
@@ -287,66 +286,22 @@ def read_dataset(path: Path) -> list[list[dict]]:
         )
         messages = record["messages"]
         check(
-            isinstance(messages, list) and messages, f"{where}: messages must be a non-empty list"
-        )
-        for message in messages:
-            check(
+            isinstance(messages, list)
+            and len(messages) == len(CONVERSATION)
+            and all(
                 isinstance(message, dict)
-                and message.get("role") in ROLES
-                and isinstance(message.get("content"), str),
-                f"{where}: a message needs a role ({', '.join(sorted(ROLES))}) and string content",
-            )
-            check(
-                set(message) <= {"role", "content", "reasoning_content", "tool_calls"},
-                f"{where}: unknown message keys",
-            )
-            check(
-                isinstance(message.get("reasoning_content"), str)
-                if message["role"] == "assistant"
-                else "reasoning_content" not in message,
-                f"{where}: an assistant message, and no other, carries reasoning_content, what "
-                "the model thought before it, as a string (empty if nothing)",
-            )
-            if "tool_calls" in message:
-                check(
-                    message["role"] == "assistant",
-                    f"{where}: only assistant messages carry tool_calls",
-                )
-                message["tool_calls"] = [tool_call(call, where) for call in message["tool_calls"]]
-                if not message["tool_calls"]:
-                    del message["tool_calls"]
-        check(
-            any(m["role"] == "assistant" for m in messages),
-            f"{where}: no assistant turn to learn from",
+                and set(message) == keys
+                and message["role"] == role
+                and all(isinstance(value, str) for value in message.values())
+                for message, (role, keys) in zip(messages, CONVERSATION, strict=True)
+            ),
+            f"{where}: expected a user message (role, content) and the assistant's reply (role, "
+            "reasoning_content, content), all strings, what the model thought before the reply "
+            "in reasoning_content (empty if nothing)",
         )
         conversations.append(messages)
     check(conversations, f"{path}: the dataset is empty")
     return conversations
-
-
-def tool_call(call: object, where: str) -> dict:
-    check(
-        isinstance(call, dict)
-        and set(call) <= {"id", "type", "function"}
-        and call.get("type", "function") == "function"
-        and isinstance(call.get("function"), dict),
-        f'{where}: a tool call must be {{"type": "function", "function": {{...}}}}',
-    )
-    function = call["function"]
-    check(
-        set(function) <= {"name", "arguments"}
-        and isinstance(function.get("name"), str)
-        and function["name"],
-        f"{where}: a tool call's function needs a name",
-    )
-    arguments = function.get("arguments") or {}
-    if isinstance(arguments, str):
-        try:
-            arguments = json.loads(arguments)
-        except json.JSONDecodeError:
-            raise ValueError(f"{where}: tool call arguments are not JSON") from None
-    check(isinstance(arguments, dict), f"{where}: tool call arguments must be a JSON object")
-    return {**call, "function": {"name": function["name"], "arguments": arguments}}
 
 
 def render(tokenizer, messages: list[dict], effort: str, generation: bool) -> str:
@@ -375,50 +330,45 @@ class Example:
     lost: int
 
 
-def encode(tokenizer, messages: list[dict], effort: str, max_length: int) -> list[Example]:
-    """The examples of a conversation, one for each assistant turn in order, each within
-    `max_length` tokens (see the module docstring). The prompt that asks for a turn is tokenised
-    by itself, and so is the turn as the model generates it after that prompt, through its
-    end-of-turn token; the thought is the turn's tokens before the one that closes the think
-    block, the line break the template ends it with among them."""
+def encode(tokenizer, messages: list[dict], effort: str, max_length: int) -> Example:
+    """The example of a conversation, within `max_length` tokens (see the module docstring). The
+    prompt that asks for the assistant's turn is tokenised by itself, and so is the turn as the
+    model generates it after that prompt, through its end-of-turn token; the thought is the
+    turn's tokens before the one that closes the think block, the line break the template ends
+    it with among them."""
     end = tokenizer.eos_token + "\n"
     close = tokenizer.convert_tokens_to_ids(THINK_END)
     # What the template writes between the opened think block and its close when nothing was
     # thought: the line break alone.
     unthought = tokenizer("\n", add_special_tokens=False)["input_ids"]
-    examples = []
-    for index, message in enumerate(messages):
-        if message["role"] != "assistant":
-            continue
-        prompt = render(tokenizer, messages[:index], effort, True)
-        turn = render(tokenizer, messages[: index + 1], effort, False)
-        check(
-            turn.startswith(prompt) and turn.endswith(end),
-            "the chat template does not render this conversation turn by turn",
-        )
-        asked = tokenizer(prompt, add_special_tokens=False)["input_ids"]
-        # The newline the template writes after the end-of-turn token is not generated.
-        generated = tokenizer(turn[len(prompt) : -1], add_special_tokens=False)["input_ids"]
-        check(close in generated, f"the chat template does not close this turn with {THINK_END}")
-        thought = generated[: generated.index(close)]
-        rest = generated[len(thought) :]  # the close, the content and calls, the end of turn
-        dropped = 0
-        if thought != unthought:
-            dropped = min(len(thought), max(0, len(asked) + len(generated) - max_length))
-        tail = thought[dropped:]
-        if dropped and not tokenizer.decode(tail).strip():  # nothing of the thought is left
-            dropped, tail = len(thought), []
-        if not dropped:
-            unlearnt, learning = asked, thought + rest
-        elif tail:
-            unlearnt, learning = asked + tail, rest
-        else:  # the think block as written with no thought, and its close, which was not made so
-            unlearnt, learning = asked + unthought + rest[:1], rest[1:]
-        ids = unlearnt + learning
-        learnt = [False] * len(unlearnt) + [True] * len(learning)
-        lost = sum(learnt[max_length:])
-        examples.append(Example(ids[:max_length], learnt[:max_length], len(tail), dropped, lost))
-    return examples
+    prompt = render(tokenizer, messages[:-1], effort, True)
+    turn = render(tokenizer, messages, effort, False)
+    check(
+        turn.startswith(prompt) and turn.endswith(end),
+        "the chat template does not render this conversation turn by turn",
+    )
+    asked = tokenizer(prompt, add_special_tokens=False)["input_ids"]
+    # The newline the template writes after the end-of-turn token is not generated.
+    generated = tokenizer(turn[len(prompt) : -1], add_special_tokens=False)["input_ids"]
+    check(close in generated, f"the chat template does not close this turn with {THINK_END}")
+    thought = generated[: generated.index(close)]
+    rest = generated[len(thought) :]  # the close, the content, the end of turn
+    dropped = 0
+    if thought != unthought:
+        dropped = min(len(thought), max(0, len(asked) + len(generated) - max_length))
+    tail = thought[dropped:]
+    if dropped and not tokenizer.decode(tail).strip():  # nothing of the thought is left
+        dropped, tail = len(thought), []
+    if not dropped:
+        unlearnt, learning = asked, thought + rest
+    elif tail:
+        unlearnt, learning = asked + tail, rest
+    else:  # the think block as written with no thought, and its close, which was not made so
+        unlearnt, learning = asked + unthought + rest[:1], rest[1:]
+    ids = unlearnt + learning
+    learnt = [False] * len(unlearnt) + [True] * len(learning)
+    lost = sum(learnt[max_length:])
+    return Example(ids[:max_length], learnt[:max_length], len(tail), dropped, lost)
 
 
 class Fp8Linear(nn.Linear):
@@ -670,18 +620,17 @@ def main(argv: list[str] | None = None) -> None:
         examples, shortened, cut, dropped = [], [], [], []
         for number, messages in enumerate(conversations, 1):
             try:
-                turns = encode(tokenizer, messages, effort, lora["max_length"])
+                example = encode(tokenizer, messages, effort, lora["max_length"])
             except Exception as error:  # the template's own refusals are jinja2 errors
                 raise ValueError(f"job {job.name}: {job.dataset}:{number}: {error}") from error
-            for turn in turns:
-                if not any(turn.learnt):
-                    dropped.append(number)
-                    continue
-                if turn.dropped:
-                    shortened.append({"line": number, "kept": turn.kept, "dropped": turn.dropped})
-                if turn.lost:
-                    cut.append({"line": number, "kept": sum(turn.learnt), "lost": turn.lost})
-                examples.append((turn.ids, turn.learnt))
+            if not any(example.learnt):
+                dropped.append(number)
+                continue
+            if example.dropped:
+                shortened.append({"line": number, "kept": example.kept, "dropped": example.dropped})
+            if example.lost:
+                cut.append({"line": number, "kept": sum(example.learnt), "lost": example.lost})
+            examples.append((example.ids, example.learnt))
         check(
             bool(examples),
             f"job {job.name}: no conversation of {job.dataset} has a learnt token within "
