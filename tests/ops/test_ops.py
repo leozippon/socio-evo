@@ -1,7 +1,8 @@
 """The operations scripts, run on copies of them in a scratch tree, never on runs/: ops/stop.sh
 signals only the run's own process, ops/evaluate.sh scores a day on the instruments on the server
-its caller's environment names, and ops/evaluate-queue.sh starts each day once its adapters are
-final and the day before has been scored."""
+its caller's environment names, ops/evaluate-queue.sh starts each day once its adapters are
+final and the day before has been scored, and ops/vllm/start.sh and stop.sh start the checkout's
+own model server once and stop it and nothing else."""
 
 from __future__ import annotations
 
@@ -9,6 +10,7 @@ import json
 import os
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import time
@@ -265,3 +267,120 @@ def test_evaluate_queue_refuses_a_run_that_does_not_learn_and_days_out_of_order(
                                  timeout=10)  # fmt: skip
         assert refused.returncode == 2
     assert calls.read_text() == ""
+
+
+FAKE_SERVE = """#!/usr/bin/env bash
+set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+source "$here/common.sh"
+mkdir -p "$repo/runs/vllm"
+echo "$GPUS $SERVED_NAME $*" >> "$repo/starts"
+echo "$$ $(started $$)" >"$pid_file"
+exec PYTHON "$here/fake.py" "$port" "$SERVED_NAME" "${MODE:-serve}"
+"""
+"""A stand-in for serve.sh: it notes each start and records its pid as serve.sh does, then runs
+fake.py in its place."""
+
+FAKE_SERVER = """
+import http.server, json, signal, subprocess, sys, time
+port, name, mode = int(sys.argv[1]), sys.argv[2], sys.argv[3]
+engine = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
+def stop(*_):
+    engine.terminate()
+    engine.wait()
+    sys.exit(0)
+signal.signal(signal.SIGTERM, stop)
+time.sleep(1)
+if mode == "die":
+    stop()
+class Models(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = json.dumps({"object": "list", "data": [{"id": name}]}).encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+    def log_message(self, *_):
+        pass
+http.server.HTTPServer(("127.0.0.1", port), Models).serve_forever()
+"""
+"""A stand-in for vLLM: a process with an engine under it that answers /models with its model a
+second after it starts, or ends then instead (MODE=die), and stops its engine on SIGTERM."""
+
+
+def served(root: Path) -> tuple[Path, Path, dict[str, str], int]:
+    """Copies of start.sh, stop.sh and common.sh beside the stand-in for serve.sh, the settings of
+    a server, and an environment naming a free port."""
+    scripts = root / "ops" / "vllm"
+    scripts.mkdir(parents=True)
+    for script in ("common.sh", "start.sh", "stop.sh"):
+        shutil.copy(ROOT / "ops" / "vllm" / script, scripts / script)
+    (scripts / "fake.py").write_text(FAKE_SERVER)
+    serve = scripts / "serve.sh"
+    serve.write_text(FAKE_SERVE.replace("PYTHON", sys.executable))
+    serve.chmod(0o755)
+    settings = root / "office.env"
+    settings.write_text(
+        "GPUS=5,6\nLORA=1\nMODEL_PATH=/models/m\nSERVED_NAME=m-fp8\n"
+        "FLAGS=(--gpu-memory-utilization 0.88)\n"
+    )
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    env = os.environ | {"VLLM_BASE_URL": f"http://127.0.0.1:{port}/v1", "VLLM_API_KEY": "key"}
+    return scripts, settings, env, port
+
+
+def gone(pid: int) -> bool:
+    stat = Path(f"/proc/{pid}/stat")
+    return not stat.exists() or stat.read_text().rsplit(") ", 1)[1].startswith("Z")
+
+
+def test_start_runs_the_checkouts_server_once_and_stop_ends_it_and_nothing_else(tmp_path):
+    scripts, settings, env, port = served(tmp_path)
+    start, stop = scripts / "start.sh", scripts / "stop.sh"
+    pid_file = tmp_path / "runs" / "vllm" / f"serve-{port}.pid"
+    other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)", "vllm serve"])
+    try:
+        for _ in range(2):  # the second finds it up and starts no other
+            started = subprocess.run(
+                [start, settings], env=env, capture_output=True, text=True, timeout=60
+            )
+            assert started.returncode == 0, started.stderr
+            assert started.stdout.endswith(f"answers at {env['VLLM_BASE_URL']} with m-fp8\n")
+        assert (tmp_path / "starts").read_text() == "5,6 m-fp8 --gpu-memory-utilization 0.88\n"
+        pid = int(pid_file.read_text().split()[0])
+        engine = int(subprocess.check_output(["ps", "-o", "pid=", "--ppid", str(pid)]))
+        stopped = subprocess.run([stop], env=env, capture_output=True, text=True, timeout=120)
+        assert stopped.returncode == 0, stopped.stderr
+        assert gone(pid) and gone(engine) and not pid_file.exists() and other.poll() is None
+        # A pid file whose pid another process has since taken names nothing to stop.
+        pid_file.write_text(f"{other.pid} 1\n")
+        again = subprocess.run([stop], env=env, capture_output=True, text=True, timeout=60)
+        assert again.stdout == f"no server of this checkout runs on port {port}\n"
+        assert again.returncode == 0 and other.poll() is None and not pid_file.exists()
+    finally:
+        subprocess.run([stop], env=env, capture_output=True, timeout=120)
+        other.kill()
+        other.wait()
+
+
+def test_start_fails_when_its_server_ends_before_answering_or_another_answers(tmp_path):
+    scripts, settings, env, port = served(tmp_path)
+    start = scripts / "start.sh"
+    ended = subprocess.run(
+        [start, settings], env=env | {"MODE": "die"}, capture_output=True, text=True, timeout=60
+    )
+    assert ended.returncode == 1 and "the server ended before it answered" in ended.stderr
+    another = subprocess.Popen([sys.executable, scripts / "fake.py", str(port), "m-fp8", "serve"])
+    try:
+        time.sleep(2)  # answering
+        refused = subprocess.run(
+            [start, settings], env=env, capture_output=True, text=True, timeout=60
+        )
+        assert refused.returncode == 1
+        assert refused.stderr.startswith("a server this checkout did not start answers")
+        assert (tmp_path / "starts").read_text().count("\n") == 1  # the one that ended
+    finally:
+        another.terminate()
+        another.wait()

@@ -24,6 +24,14 @@ curl -s -H "Authorization: Bearer $VLLM_API_KEY" "$VLLM_BASE_URL/models"
 pkill -TERM -f 'bin/vllm serve /Data2/lzp/models/Qwen3\.8-27B-(Uncensored-)?FP[8]'
 ```
 
+An office's server is started with `start.sh` and stopped with `stop.sh`, which its nights run too, as the trainer's `release` and `restore`: a night's choices need the server, its fits need the cards without it, and the next morning needs it again. `office.env` is the one place that says what the office's server is (its cards, checkpoint, name, adapters and further flags), so the server of the days and the one restored after a night cannot differ. `start.sh` starts it detached and returns once it answers with its model; when this checkout's server is up already it only waits for it to answer. It fails when a server it did not start answers at the address, when the server ends before answering, or when it has not answered in 20 minutes. `stop.sh` stops the server this checkout started on the address's port and returns once none of its processes is left and no GPU lists any of them; `serve.sh` records the server's pid with its start time in `runs/vllm/serve-<port>.pid`, so no other process is ever signalled, evo-taste's vLLM or a process that has since taken the pid. Both take the address and the key from the environment:
+
+```bash
+set -a; . ./.env; set +a
+ops/vllm/start.sh ops/vllm/office.env
+ops/vllm/stop.sh
+```
+
 `ops/vllm/verify.py` checks every feature above against a running server and `ops/vllm/bench.py` reproduces the measurements below; both run with the `socio-evo` environment's Python.
 
 ## GPU layout

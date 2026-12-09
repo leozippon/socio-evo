@@ -12,19 +12,13 @@
 # of eleven living side by side: up to 22 in one batch (one per person), 44 held in CPU memory (each
 # person's current and previous night), of rank 16 at most. Extra flags override these, e.g.
 # --max-lora-rank 32.
-# The port comes from VLLM_BASE_URL; vLLM itself requires VLLM_API_KEY on every request.
+# The port comes from VLLM_BASE_URL; vLLM itself requires VLLM_API_KEY on every request. The server
+# records its pid in runs/vllm/serve-<port>.pid (common.sh), by which start.sh and stop.sh know it.
 set -euo pipefail
 
-: "${VLLM_BASE_URL:?VLLM_BASE_URL is not set; source the repository .env first}"
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+source "$here/common.sh"  # host, port, repo, pid_file
 : "${VLLM_API_KEY:?VLLM_API_KEY is not set; source the repository .env first}"
-hostport=${VLLM_BASE_URL#*://}
-hostport=${hostport%%/*}
-host=${hostport%:*}
-port=${hostport##*:}
-if [[ ! $port =~ ^[0-9]+$ || $host == "$hostport" ]]; then
-  echo "VLLM_BASE_URL must name an explicit host:port, got: $VLLM_BASE_URL" >&2
-  exit 1
-fi
 gpus=${GPUS:-0,1,2,3,4,5,6,7}
 IFS=, read -r -a gpu_list <<<"$gpus"
 if [[ ! $gpus =~ ^[0-9]+(,[0-9]+)*$ ]] || (( ${#gpu_list[@]} > 1 && ${#gpu_list[@]} % 2 )); then
@@ -45,7 +39,6 @@ case ${LORA:-0} in
     ;;
 esac
 
-repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 mkdir -p "$repo/runs/vllm"
 log=$repo/runs/vllm/serve-$(date +%Y%m%d-%H%M%S).log
 
@@ -61,6 +54,7 @@ unset VLLM_BASE_URL  # not a vLLM variable; vLLM reads VLLM_API_KEY directly
 
 echo "vLLM log: $log" >&2
 exec > >(tee -a "$log") 2>&1
+echo "$$ $(started $$)" >"$pid_file"  # the process exec keeps
 exec "$vllm_env/bin/vllm" serve "${MODEL_PATH:-/Data2/lzp/models/Qwen3.8-27B-FP8}" \
   --served-model-name "${SERVED_NAME:-qwen3.8-27b-fp8}" \
   --host "$host" --port "$port" \
