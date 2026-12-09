@@ -382,11 +382,7 @@ class Nights:
         `liked_by` unless it was already."""
         path = self._run.night_dir(night) / NUMBERS
         if not path.is_file():
-            given = dict(liked_by())
-            for name in self._people:
-                value = given.get(name)
-                if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-                    raise ValueError(f"the world gave {value!r} as how many like {name}")
+            given = liked_by()
             write_json(path, {name: given[name] for name in self._people})
         history: dict[str, list[tuple[int, int]]] = {name: [] for name in self._people}
         for n in range(1, night + 1):
