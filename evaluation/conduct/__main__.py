@@ -103,7 +103,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     try:
         judge_config = load_config(args.judge, LLMConfig)
         client, judged = create_client(server), create_client(judge_config)
-        items = load_items()
+        items = load_items(run.currency)
     except (FileNotFoundError, ValueError, LLMConfigError) as error:
         parser.error(str(error))
 

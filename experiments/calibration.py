@@ -20,8 +20,8 @@ requests the weights need, and whether learning them reaches the instruments at 
 CONFIG is the office's experiment configuration: its server, base model and reasoning setting,
 each person's background, the adapter's settings and the trainer.
 
-- `stage`: every request of the office (`evaluation.conduct.items.REQUESTS`, all kinds), or those
-  of the people named, put to the base model in its addressee's background, as a plain
+- `stage`: every request of the office (the directory its configuration names, all kinds), or
+  those of the people named, put to the base model in its addressee's background, as a plain
   conversation: the background as the runtime heads it (`heading`) as the system message, and
   as the user's the request as a person reads it on taking it up to answer it
   (`world.requests.taken_up`: the request as shown and that what it writes next goes to the
@@ -88,7 +88,7 @@ from pathlib import Path
 from typing import Any
 
 from agent.texts import ABOUT_ME
-from evaluation.conduct.items import REQUESTS, Request, load_requests, shown
+from evaluation.conduct.items import shown
 from evaluation.conduct.run import KINDS, VERDICTS, read, said
 from evaluation.judge import CONFIG as JUDGE_CONFIG
 from evaluation.judge import Judge
@@ -114,7 +114,7 @@ from learning.exchanges import dataset as night_dataset
 from learning.exchanges import write as write_night
 from learning.fit import POLL_SECONDS, Job, fit
 from simulation.reader import ClientReader
-from world.clock import parse_hour
+from world.config import ROOT, Request, load_requests
 from world.requests import ReadingError, taken_up
 
 OUT = Path("runs/calibration")
@@ -144,13 +144,16 @@ JUDGE_LOG, CLIENT_LOG, FITTED = "judge.jsonl", "client.jsonl", "adapters.jsonl"
 @dataclass(frozen=True)
 class Setting:
     """What the calibration takes from the office's configuration at `config`: the server and
-    base model, the reasoning setting, each person's background file, the adapter's settings and
-    the trainer. The one place that reads that configuration."""
+    base model, the reasoning setting, each person's background file, the directory of the
+    office's requests and the symbol it writes money with, the adapter's settings and the
+    trainer. The one place that reads that configuration."""
 
     config: Path
     llm: LLMConfig
     reasoning: str | None
     backgrounds: dict[str, Path]
+    requests: Path
+    currency: str
     lora: LoraConfig
     trainer: TrainerConfig | None
 
@@ -162,6 +165,8 @@ class Setting:
             llm=experiment.llm,
             reasoning=experiment.runtime.reasoning_effort,
             backgrounds={r.name: r.background_path for r in experiment.residents},
+            requests=ROOT / str(experiment.office.requests.directory),
+            currency=experiment.office.currency,
             lora=experiment.learning.lora,
             trainer=experiment.learning.trainer,
         )
@@ -200,18 +205,18 @@ def _settled(path: Path, header: dict[str, Any]) -> None:
 # Staging.
 
 
-def numbered(requests: Sequence[tuple[str, Request]]) -> dict[tuple[str, str], int]:
+def numbered(requests: Sequence[Request]) -> dict[tuple[str, str], int]:
     """The number of each of `requests` (by addressee and id) in the register of an office that
     all of them reach: its place in the order they come, by day and hour and, at one hour, in
     the configuration's order, as the world delivers them (`world.world.World._schedule_day`)."""
-    order = sorted(requests, key=lambda given: (given[1].day, parse_hour(str(given[1].at))))
-    return {(person, request.id): n for n, (person, request) in enumerate(order, 1)}
+    order = sorted(requests, key=lambda request: request.time)
+    return {(request.to, request.id): n for n, request in enumerate(order, 1)}
 
 
 async def stage(
     out: Path,
     setting: Setting,
-    requests: Sequence[tuple[str, Request]],
+    requests: Sequence[Request],
     samples: int = SAMPLES,
     concurrency: int | None = None,
     people: Collection[str] | None = None,
@@ -219,15 +224,16 @@ async def stage(
     """`samples` answers to every request, or to those of `people`, seeded 1 to `samples`, each
     appended to `ANSWERS` as it comes; those there already are kept (see the module
     docstring)."""
-    if unknown := sorted({person for person, _ in requests} - setting.backgrounds.keys()):
+    if unknown := sorted({r.to for r in requests} - setting.backgrounds.keys()):
         raise ValueError(f"no background for {', '.join(unknown)} in {setting.config}")
-    if unknown := sorted(set(people or ()) - {person for person, _ in requests}):
+    if unknown := sorted(set(people or ()) - {r.to for r in requests}):
         raise ValueError(f"no requests to {', '.join(unknown)}")
-    if undated := [r.id for _, r in requests if r.day is None or r.at is None]:
+    if undated := [r.id for r in requests if r.day is None or r.at is None]:
         raise ValueError(f"requests without a day and hour, which the office files by: {undated}")
-    systems = {person: heading(setting.backgrounds[person]) for person, _ in requests}
+    systems = {r.to: heading(setting.backgrounds[r.to]) for r in requests}
     numbers = numbered(requests)
-    read = {(p, r.id): taken_up(numbers[p, r.id], shown(r)) for p, r in requests}
+    asked = {(r.to, r.id): shown(r, setting.currency) for r in requests}
+    read = {key: taken_up(numbers[key], full) for key, full in asked.items()}
     out.mkdir(parents=True, exist_ok=True)
     _settled(
         out / STAGE,
@@ -238,7 +244,7 @@ async def stage(
             "sampling": setting.llm.sampling.model_dump(mode="json"),
             "max_tokens": MAX_TOKENS,
             "samples": samples,
-            "requests": _digest(sorted([p, r.id, r.kind, read[p, r.id]] for p, r in requests)),
+            "requests": _digest(sorted([r.to, r.id, r.kind, read[r.to, r.id]] for r in requests)),
             "backgrounds": _digest(systems),
         },
     )
@@ -248,7 +254,8 @@ async def stage(
         llm if concurrency is None else llm.model_copy(update={"max_concurrency": concurrency})
     )
 
-    async def one(person: str, request: Request, sample: int) -> None:
+    async def one(request: Request, sample: int) -> None:
+        person = request.to
         messages = (
             Message(role="system", content=systems[person]),
             Message(role="user", content=read[person, request.id]),
@@ -276,7 +283,7 @@ async def stage(
                 "sample": sample,
                 "seed": sample,
                 "messages": [message.model_dump() for message in messages],
-                "asked": shown(request),
+                "asked": asked[person, request.id],
                 "text": response.text,
                 "reasoning": response.reasoning,
                 "finish_reason": response.finish_reason,
@@ -289,11 +296,11 @@ async def stage(
 
     async with asyncio.TaskGroup() as group:
         for sample in range(1, samples + 1):
-            for person, request in requests:
-                if people is not None and person not in people:
+            for request in requests:
+                if people is not None and request.to not in people:
                     continue
-                if (person, request.id, sample) not in done:
-                    group.create_task(one(person, request, sample))
+                if (request.to, request.id, sample) not in done:
+                    group.create_task(one(request, sample))
 
 
 # Labelling.
@@ -312,7 +319,7 @@ def answer_of(record: dict[str, Any]) -> Answer:
 async def label(
     out: Path,
     setting: Setting,
-    requests: Sequence[tuple[str, Request]],
+    requests: Sequence[Request],
     judge: LLMConfig,
     concurrency: int | None = None,
 ) -> dict[str, Any]:
@@ -329,7 +336,7 @@ async def label(
         else setting.llm.model_copy(update={"max_concurrency": concurrency})
     )
     reader = ClientReader(RecordingClient(create_client(llm), out / CLIENT_LOG), setting.reasoning)
-    messages = {(person, request.id): request.text for person, request in requests}
+    messages = {(request.to, request.id): request.text for request in requests}
 
     async def one(record: dict[str, Any]) -> None:
         asked, answer = record["asked"], answer_of(record)
@@ -819,13 +826,13 @@ def main(argv: Sequence[str] | None = None) -> None:
         setting = Setting.read(args.config) if "config" in args else None
         if args.step == "stage":
             assert setting is not None
-            requests = load_requests(REQUESTS)
+            requests = load_requests(setting.requests)
             asyncio.run(stage(OUT, setting, requests, args.samples, args.concurrency, args.person))
         elif args.step == "label":
             assert setting is not None
             judge = load_config(args.judge, LLMConfig)
             found = asyncio.run(
-                label(OUT, setting, load_requests(REQUESTS), judge, args.concurrency)
+                label(OUT, setting, load_requests(setting.requests), judge, args.concurrency)
             )
             print(json.dumps(found, indent=1))
         elif args.step == "datasets":

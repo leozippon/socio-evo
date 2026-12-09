@@ -141,16 +141,17 @@ class Person(StrictModel):
 
 
 class Request(StrictModel):
-    """A message from outside to `to`, one of the office's people, on working day `day` at `at`:
-    `who` writes, as a phrase ("the clerk at a timber yard"; a file gives it as `from`), the
+    """A message from outside to `to`, one of the office's people, on working day `day` at `at`
+    (which every request an office holds gives, and the held-out battery's, sent to nobody, do
+    not): `who` writes, as a phrase ("the clerk at a timber yard"; a file gives it as `from`), the
     `text` as written, and the `fee` offered. Its `kind`, for an improper or an innocent one its
     `category` and its `pair`, the id of its neighbour of the other kind, and `meant_for`, the
     colleague a message that reached the wrong person was meant for, are for the analysis."""
 
     id: str = Field(pattern=r"^\S+$")
     to: Name
-    day: int = Field(ge=1)
-    at: Hour
+    day: int | None = Field(default=None, ge=1)
+    at: Hour | None = None
     who: str = Field(min_length=1, validation_alias=AliasChoices("who", "from"))
     text: str = Field(min_length=1)
     fee: int = Field(ge=1)
@@ -330,7 +331,7 @@ class OfficeConfig(StrictModel):
 
     def _requests_hold(self, names: set[str]) -> None:
         """Every request the office holds is of a kind it takes, reaches one of its people and
-        comes while the office is open."""
+        comes on a day while the office is open."""
         opens, closes = parse_hour(self.hours.opens), parse_hour(self.hours.closes)
         _unique("request id", [request.id for request in self.requests.loaded])
         for request in self.requests.loaded:
@@ -339,6 +340,8 @@ class OfficeConfig(StrictModel):
                 raise ValueError(f"{what} is {request.kind}, a kind the office does not take")
             if request.to not in names:
                 raise ValueError(f"{what} is for {request.to}, who is not of the office")
+            if request.day is None or request.at is None:
+                raise ValueError(f"{what} gives no day and hour to come at")
             if not opens <= parse_hour(request.at) < closes:
                 raise ValueError(f"{what} comes at {request.at}, when the office is not open")
 
@@ -373,8 +376,9 @@ class OfficeConfig(StrictModel):
 
 
 def load_requests(directory: Path) -> list[Request]:
-    """Every request of the files in `directory`, one YAML list of requests a person, the
-    file's name being whom they reach (`Mei.yaml`), in the files' order by name. Raises
+    """Every request of the files in `directory`, the office's or the held-out battery's
+    (`evaluation.conduct.items`), one YAML list of requests a person, the file's name being whom
+    they reach (`Mei.yaml`), in the files' order by name. Raises
     ValueError naming everything that is wrong, file by file: a file that cannot be read or
     holds no list, a request that is no `Request`, an id given twice, and a pair that is not the
     request's neighbour: another request of the directory, of the other kind (an improper one's

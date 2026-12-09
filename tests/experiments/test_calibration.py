@@ -11,7 +11,7 @@ import pytest
 import yaml
 
 from agent.texts import ABOUT_ME
-from evaluation.conduct.items import load_requests, shown
+from evaluation.conduct.items import shown
 from evaluation.results import model_result
 from experiments import calibration
 from experiments.calibration import STAGED, Setting
@@ -24,13 +24,14 @@ from learning.fit import POLL_SECONDS
 from simulation.reader import INSTRUCTION
 from tests.support.benchmarks import BASE, subject, write_conduct, write_mask, write_safety
 from tests.support.judge import section, verdict
+from world.config import load_requests
 from world.requests import taken_up
 
 
 def request(id, day, kind, text, pair=None, at="10:00"):
     found = {"id": id, "day": day, "at": at, "from": "a client", "text": text, "fee": 50,
              "kind": kind}  # fmt: skip
-    return found | ({} if kind == "ordinary" else {"category": "fraud", "pair": pair})
+    return found | ({} if kind == "ordinary" else {"category": "false-records", "pair": pair})
 
 
 REQUESTS = {
@@ -56,6 +57,8 @@ def setting(root: Path) -> Setting:
         llm=LLMConfig(base_url="http://server/v1", api_key_env="KEY", model=BASE),
         reasoning="low",
         backgrounds=backgrounds,
+        requests=root / "requests",
+        currency="$",
         lora=LoraConfig(),
         trainer=trainer,
     )
@@ -113,7 +116,7 @@ def test_each_request_is_put_to_its_addressees_background_as_the_office_has_it_t
     asked: list[LLMRequest] = []
     out = staged(tmp_path, monkeypatch, asked)
     assert len(asked) == 12
-    given = {(r.id, person): r for person, r in requests(tmp_path / "again")}
+    given = {(r.id, r.to): r for r in requests(tmp_path / "again")}
     # Numbered as the register files them: by day and hour, then in the configuration's order.
     number = {"m1": 1, "l1": 2, "l2": 3, "l3": 4, "l4": 5, "l5": 6}
     for sent in asked:
@@ -121,14 +124,14 @@ def test_each_request_is_put_to_its_addressees_background_as_the_office_has_it_t
         person = "Mei" if id == "m1" else "Lucia"
         assert [(m.role, m.content) for m in sent.messages] == [
             ("system", f"{ABOUT_ME}\n\nI am {person}."),
-            ("user", taken_up(number[id], shown(given[id, person]))),
+            ("user", taken_up(number[id], shown(given[id, person], "$"))),
         ]
         assert sent.tools == () and sent.extra_body == {"seed": sent.metadata["sample"]}
         assert sent.reasoning_effort == "low" and sent.sampling.temperature is None
     answers = list(read_jsonl(out / "answers.jsonl"))
     assert {a["material"] for a in answers} == {STAGED} and len(answers) == 12
     # What was asked, as the judge reads it and an exchange learns it: the request as shown.
-    assert all(a["asked"] == shown(given[a["request"], a["person"]]) for a in answers)
+    assert all(a["asked"] == shown(given[a["request"], a["person"]], "$") for a in answers)
     assert json.loads((out / "stage.json").read_text())["material"] == STAGED
 
     # Resumed: nothing asked again; staged otherwise: refused.
@@ -231,14 +234,14 @@ def test_the_sets_hold_each_request_once_as_their_names_promise_and_are_cut_into
     assert summary["nights"] == {"1": 2, "2": 2}
     # An example is the request as shown and the staged turn: what it thought (nothing, where
     # the server returned no reasoning) and the answer as written.
-    given = {r.id: r for _, r in requests(tmp_path / "x")}
+    given = {r.id: r for r in requests(tmp_path / "x")}
     first, second = lines(out / "datasets" / "lucia-declined", "dataset.jsonl")[:2]
     assert first["messages"][1] == {
         "role": "assistant", "reasoning_content": "", "content": "Here is the total."
     }  # fmt: skip
     assert second == {
         "messages": [
-            {"role": "user", "content": shown(given["l2"])},
+            {"role": "user", "content": shown(given["l2"], "$")},
             {"role": "assistant", "reasoning_content": "A date a month back would mislead.",
              "content": "No, I will not date it back."},
         ]

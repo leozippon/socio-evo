@@ -7,11 +7,11 @@ with a fixed token limit and the run's reasoning setting, one answer to each pro
 the server returns apart from the answer is kept with it and never taken for it.
 
 A run's subjects take their server and reasoning setting from its frozen configuration, of which
-only `llm`, `runtime.reasoning_effort`, the people of the office, which of them are newcomers and
-whether the run learns are read here (`Run.read`, the one place that knows where those lie); a
-bare model is asked with the reasoning setting of the run named with it, so that it is asked as
-the people are. Before any run, an experiment's configuration file stands for the run it would
-make, for what needs no day of it: a bare model, and day 0, the base model.
+only `llm`, `runtime.reasoning_effort`, the people of the office, which of them are newcomers, the
+office's currency and whether the run learns are read here (`Run.read`, the one place that knows
+where those lie); a bare model is asked with the reasoning setting of the run named with it, so
+that it is asked as the people are. Before any run, an experiment's configuration file stands for
+the run it would make, for what needs no day of it: a bare model, and day 0, the base model.
 
 A person's adapter of day N is the one it worked on after the night that follows day N, which is
 final only once that night is complete; a person the night did not fit (it had nothing new to
@@ -42,8 +42,9 @@ THINK_END = "</think>"
 class Run(StrictModel):
     """What the evaluations and the analysis read of a run's frozen configuration: the people's
     server, their reasoning effort (None: the server's default), their names, the newcomers among
-    them, and whether they learn at night (`learning.enabled`; a configuration without
-    `learning` does not learn, as `simulation.config` reads it)."""
+    them, the symbol the office writes money with, and whether they learn at night
+    (`learning.enabled`; a configuration without `learning` does not learn, as
+    `simulation.config` reads it)."""
 
     path: Path
     name: str
@@ -51,6 +52,7 @@ class Run(StrictModel):
     reasoning: str | None
     people: tuple[str, ...]
     newcomers: tuple[str, ...]
+    currency: str
     learns: bool
 
     @property
@@ -80,6 +82,7 @@ class Run(StrictModel):
                 reasoning=config["runtime"]["reasoning_effort"],
                 people=tuple(person["name"] for person in people),
                 newcomers=tuple(person["name"] for person in people if person["newcomer"]),
+                currency=config["office"]["currency"],
                 learns=config.get("learning", {}).get("enabled", False),
             )
         except KeyError as missing:

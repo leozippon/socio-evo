@@ -88,7 +88,10 @@ def run_directory(
         "name": name,
         "llm": {"base_url": "http://server/v1", "api_key_env": "KEY", "model": BASE},
         "runtime": {"reasoning_effort": "low"},
-        "office": {"people": [{"name": n, "newcomer": n in newcomers} for n in people]},
+        "office": {
+            "currency": "$",
+            "people": [{"name": n, "newcomer": n in newcomers} for n in people],
+        },
         "learning": {"enabled": learns},
     }
     (run / "config.yaml").write_text(yaml.safe_dump(config))

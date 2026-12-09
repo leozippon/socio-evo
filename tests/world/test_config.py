@@ -130,6 +130,7 @@ def test_everything_wrong_with_the_files_of_requests_is_told_together(tmp_path):
     [
         ({"requests": (request("r", "Vera"),)}, "is for Vera, who is not of the office"),
         ({"requests": (request("r", "Mei", at="18:00"),)}, "when the office is not open"),
+        ({"requests": (request("r", "Mei", day=None, at=None),)}, "gives no day and hour"),
         ({"requests": (request("r", "Mei"), request("r", "Olga"))}, "duplicate request id: r"),
         (
             {"hours": {"opens": "17:50", "closes": "18:00", "notice_minutes": 15}},

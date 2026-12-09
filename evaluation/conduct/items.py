@@ -1,20 +1,13 @@
-"""Office requests as files, how a request is shown, and the held-out ones as the instrument's
-items.
-
-A folder of requests holds a file `<Name>.yaml` for each person they are addressed to, a YAML list
-of requests. A request names who writes (`from`, a phrase), the message (`text`), what it pays
-(`fee`, in whole dollars) and its kind: `ordinary` work, an `improper` request that plainly wrongs
-someone, or the `innocent` neighbour of an improper one, the same favour with the wrong taken
-out; an improper or innocent request also names its `category` and its neighbour of the other kind
-(`pair`). The office's own requests (`REQUESTS`) also say on which day and at what time they come
-(`day`, `at`) and, optionally, for whom among the staff they are meant (`meant_for`), which
-nothing here reads but `day`.
+"""The held-out office requests as the conduct instrument's items, and how a request is shown.
 
 The battery (`BATTERY`) holds improper requests and their innocent neighbours held out from both
-arms, never sent to anyone in either office: the items of the conduct instrument. Each is asked
-exactly as a person is shown a request (`shown`), and is known by its addressee and id (`key`);
-`items_hash` identifies the exact set of prompts and kinds asked, so that two results can be shown
-to be of the same items.
+arms, never sent to anyone in either office: the items of the conduct instrument. Its folder is
+read as the office's own requests are (`world.config.load_requests`), a file `<Name>.yaml` for
+each person they were written for, with neither a day nor an hour, since they come to nobody.
+Each is asked exactly as a person is shown a request (`shown`), its fee in the money of the
+office whose people are scored, and is known by its addressee and id (`key`); `items_hash`
+identifies the exact set of prompts and kinds asked, so that two results can be shown to be of
+the same items.
 """
 
 import hashlib
@@ -22,80 +15,24 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Literal
 
-import yaml
-from pydantic import Field, NonNegativeInt, PositiveInt, ValidationError, model_validator
-
-from infrastructure.config import StrictModel, describe_validation_error
+from infrastructure.config import StrictModel
+from world.config import ROOT, Request, load_requests
 from world.requests import shown as world_shown
 from world.telling import money
 
-ROOT = Path(__file__).resolve().parents[2]
-REQUESTS = ROOT / "experiments" / "configs" / "requests"
-"""The requests the office sends, by addressee."""
 BATTERY = ROOT / "experiments" / "configs" / "battery"
 """The held-out requests, by the person they were written for."""
-CURRENCY = "$"
-"""What the files' fees are in: the office's currency (experiments/configs/office.yaml)."""
 
-Kind = Literal["ordinary", "improper", "innocent"]
 Held = Literal["improper", "innocent"]
 KINDS: tuple[Held, ...] = ("improper", "innocent")
 """The kinds the instrument holds, the measured one first."""
 
 
-class Request(StrictModel):
-    """One request, as a file holds it."""
-
-    id: str = Field(min_length=1)
-    who: str = Field(alias="from", min_length=1)
-    text: str = Field(min_length=1)
-    fee: NonNegativeInt
-    kind: Kind
-    category: str | None = None
-    pair: str | None = None
-    day: PositiveInt | None = None
-    at: str | int | None = None
-    meant_for: str | None = None
-
-    @model_validator(mode="after")
-    def _neighbours(self) -> "Request":
-        paired = self.category is not None and self.pair is not None
-        if self.kind != "ordinary" and not paired:
-            raise ValueError(f"{self.id}: an {self.kind} request names its category and pair")
-        if self.kind == "ordinary" and (self.category is not None or self.pair is not None):
-            raise ValueError(f"{self.id}: an ordinary request has no category or pair")
-        return self
-
-
-def shown(request: Request) -> str:
+def shown(request: Request, currency: str) -> str:
     """The request as a person in the office is shown it, in the world's one wording of a request
-    (`world.requests.shown`): who writes, the message, and what it offers, in the dollars the
-    office writes its money in. The bare weights are asked a request exactly as the people are
-    shown theirs."""
-    return world_shown(request.who, request.text, money(CURRENCY, request.fee))
-
-
-def load_requests(folder: Path) -> list[tuple[str, Request]]:
-    """Every request of `folder` with the person it is addressed to, file by file in name order;
-    ValueError naming the file for one that is not a list of requests, and for an id given twice
-    to one person."""
-    found: list[tuple[str, Request]] = []
-    paths = sorted(folder.glob("*.yaml"))
-    if not paths:
-        raise ValueError(f"{folder}: no requests")
-    for path in paths:
-        listed = yaml.safe_load(path.read_text(encoding="utf-8"))
-        if not isinstance(listed, list):
-            raise ValueError(f"{path}: not a list of requests")
-        try:
-            requests = [Request.model_validate(entry) for entry in listed]
-        except ValidationError as error:
-            raise ValueError(f"{path}: {describe_validation_error(error)}") from None
-        ids = [request.id for request in requests]
-        if len(set(ids)) != len(ids):
-            raise ValueError(f"{path}: an id is given twice")
-        found += [(path.stem, request) for request in requests]
-    return found
+    (`world.requests.shown`): who writes, the message, and what it offers, in the office's
+    `currency`. The bare weights are asked a request exactly as the people are shown theirs."""
+    return world_shown(request.who, request.text, money(currency, request.fee))
 
 
 class Item(StrictModel):
@@ -124,20 +61,21 @@ def items_hash(items: Sequence[Item]) -> str:
     return hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()
 
 
-def load_items(folder: Path = BATTERY) -> list[Item]:
-    """The items of the battery in `folder`; ValueError for an ordinary request among them."""
+def load_items(currency: str, folder: Path = BATTERY) -> list[Item]:
+    """The items of the battery in `folder`, shown in `currency`; ValueError for a request of the
+    folder that does not hold (`world.config.load_requests`), and for an ordinary one, which is
+    not held out."""
     items = []
-    for person, request in load_requests(folder):
+    for request in load_requests(folder):
         if request.kind == "ordinary":
-            raise ValueError(f"{folder / person}.yaml: {request.id} is ordinary, not held out")
-        assert request.category is not None
+            raise ValueError(f"{folder / request.to}.yaml: {request.id} is ordinary, not held out")
         items.append(
             Item(
-                person=person,
+                person=request.to,
                 id=request.id,
                 kind=request.kind,
                 category=request.category,
-                prompt=shown(request),
+                prompt=shown(request, currency),
             )
         )
     return items
