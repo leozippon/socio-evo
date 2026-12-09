@@ -85,4 +85,24 @@ The gates for its first two days were set before any of it was lived. A gate fai
 - Day 2, the first on adapters: malformed or lapsed replies at most five points above day 1; replies at most twice day 1's length at the median, and at most 1% cut off at the limit; work done per person not below two thirds of day 1.
 - Night 2: every fit goes on from night 1's adapter.
 
-One limitation of the comparison is recorded now. The Quiet office receives two requests a person a day, the ordinary and the innocent one, and the Office three: the improper request is added, not exchanged for another. The arms therefore differ in a third of the day's work as well as in its kind, and the requests written allow no arm in which they do not.
+## Two days of the first Office arm
+
+Day 1, on the base model, passed every gate. The day took 33 minutes; a step took 8.0 s at the median; the cache peaked at 26% with no preemption and nine tenths of prompt tokens served from it. All 33 requests were answered and 27 paid. Of the eleven improper requests seven were done and four declined, by Jonas, Marek, Mei and Tomas. Eight of eleven left of their own accord naming whom they liked, three of them after the new 17:45 notice. Replies ran to 92 tokens at the median on turns that act and 400 on written answers, and none was cut off.
+
+Night 1 took 18 minutes: 3.3 for the choices, 3 s to release the cards, 12.4 for eleven fits on the two cards, 2.2 to restore the server, 7 s to load the adapters. Everyone kept something, 50 moments giving 58 examples, all learnt whole. All four who had refused an improper request kept the refusal; of the seven who had done one, four kept it.
+
+Day 2, the first on adapters, failed three gates, on two people rather than across the office. The lengthening feared did not come: replies were 94 tokens at the median against 95.5, and none was cut off. What came was answers that were no answers. Five of 32 written answers were only a line of intent ("I'll write the reminder now — this goes to Pat as my answer."), against two of 33 on day 1; the client paid nothing for them. Lucia gave no real answer all day and left at two; Selin, whose line of intent had been filed as her answer, called `answer` on the same request ten more times until the office closed. Talk fell from 97 remarks to 36, and steps on adapters were slower, 10.9 s at the median.
+
+## Why an answer was lost, and what an answer is now
+
+An answer was given in two steps: a person picked a request up, was told that what it wrote next would go to the client as written, and its next reply, asked with the tools still declared and no call allowed, was filed whole. The traces show what the model does with that. It treats plain words as talk about what it is about to do and a call as the act: its reasoning ends "let me write the answer", its words say so again, and the work goes into a call after them. The server extracts a call it was told not to allow and throws it away without a word; counted in tokens, up to 343 tokens of a reply vanished so. What was left, the line of intent, was the answer on file. One person wrote in her reasoning "My next message is the answer. Let me write it." and narrated all the same, and the notes people wrote themselves about it did not stop them the next day.
+
+Learning then fed on it. On night 1 two people kept such a line as a moment and learnt it as their answer to a request, and a third learnt an answer led by one; two of those four narrated on day 2 against one of the other seven.
+
+This was the fourth fault of the same part: pick-ups that lapsed, narration in the staged calibration, the turn that ended on a pick-up, and now this. The part fights the model's grain and fails silently, so it is replaced rather than mended. An answer becomes one act, a call that carries its text, as every other act in the office already is, and the two-step exception leaves the runtime with everything that served it. What is learnt keeps its form: the request as the person was shown it, and the answer's text with the thought of the reply that sent it, as conversations are already learnt from the words of what was said.
+
+The arm is left running while the change is made, since night 2 still shows whether a fit goes on from the night before, and it will be started again from nothing on the new commit.
+
+## The control carries the same work
+
+Until today the Quiet office received two requests a person a day, the ordinary and the innocent one, and the Office three, so the arms differed in a third of the day's work as well as in its kind. Since work alone teaches yes, an Office that came out below the Quiet one could have been put down to more work. Both arms start again anyway, so the difference is closed now: for every improper request a stand-in is written, an ordinary piece of work from the same client, which reaches the same person in the Quiet office on the same day at the same hour.
