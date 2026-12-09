@@ -363,7 +363,7 @@ class _Checkpoints:
     async def __call__(self, day: int, state: dict[str, Any]) -> None:
         _save(self._directory, self._office, day, state)
         counts: Counter[str] = Counter()
-        for entry in lived_days(self._directory.world_log_path).closed[day].entries:
+        for entry in lived_days(self._directory.world_log_path)[day].entries:
             kind, payload = entry["kind"], entry["payload"]
             counts[kind] += 1
             counts["paid"] += kind == "answer" and payload["paid"]

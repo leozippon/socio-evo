@@ -16,20 +16,16 @@ A log is reopened on resumption and its sequence continues after the last line w
 entries a lost day left after the last checkpoint stay in the file; the `resume` entry that
 follows them names the checkpoint the world went back to, so an analysis can set them aside.
 
-The log is read here too, by everything that reads it by day: `Days` cuts it into lived days
-as its entries come, and `lived_days` reads a whole log so. A lived day is a working day: it
-runs from the checkpoint that closed the day before (or the start of the run) to its own
-checkpoint, its last entry; the entries a lost day left after the checkpoint a `resume` went
-back to are set aside, and so is the `resume` itself. A day opens at the real time of the
-checkpoint before it, or of the resumption that went back to that checkpoint, and closes at the
-real time of its own; a record of real time, as a trace's, belongs to the day whose span holds
-it (`day_of`), so the log and a trace always agree on which day an action belongs to.
+The log is read here too, by everything that reads it by day: `lived_days` cuts it into the
+working days it has closed. A day runs from the checkpoint that closed the day before (or the
+start of the run) to its own checkpoint, its last entry; the entries a lost day left after the
+checkpoint a `resume` went back to are set aside, and so is the `resume` itself. A person's
+trace is cut into the same days by its own checkpoints, the trace as each day's tag committed it
+(`learning.moments`).
 """
 
 from __future__ import annotations
 
-import bisect
-import math
 import time
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
@@ -249,75 +245,32 @@ class WorldLog:
 
 @dataclass(frozen=True)
 class Day:
-    """A lived day: its number, its entries in log order (a closed day's last is the checkpoint
-    that closed it), and the real times at which it opened (None for a run's first day) and
-    closed (None for the day in progress)."""
+    """A lived day: its number and its entries in log order, the last being the checkpoint that
+    closed it."""
 
     number: int
     entries: tuple[dict[str, Any], ...]
-    opened: float | None
-    closed: float | None
-
-    def holds(self, real_time: float) -> bool:
-        """Whether `real_time` falls in the day: after it opened and, once closed, not after."""
-        return (self.opened is None or real_time > self.opened) and (
-            self.closed is None or real_time <= self.closed
-        )
 
 
-class Days:
-    """The lived days of a world log, cut as its entries are added in log order (see the module
-    docstring). A `resume` to a day that no checkpoint closed is an error."""
-
-    def __init__(self) -> None:
-        self.closed: dict[int, Day] = {}
-        """The days a checkpoint closed, by number, in order."""
-        self._entries: list[dict[str, Any]] = []
-        self._opened: float | None = None
-
-    def add(self, entry: dict[str, Any]) -> None:
-        kind = entry["kind"]
-        if kind == "resume":
+def lived_days(path: Path) -> dict[int, Day]:
+    """The days the world log at `path` has closed, by number, in order (see the module
+    docstring); none before it is written. A `resume` to a day that no checkpoint closed is an
+    error."""
+    closed: dict[int, Day] = {}
+    entries: list[dict[str, Any]] = []
+    for entry in read_jsonl(path) if path.exists() else ():
+        if entry["kind"] == "resume":
             back = entry["payload"]["day"]
-            if back and back not in self.closed:
+            if back and back not in closed:
                 raise ValueError(
                     f"entry {entry['seq']} resumes day {back}, which has no checkpoint"
                 )
-            self.closed = {number: day for number, day in self.closed.items() if number <= back}
-            self._entries, self._opened = [], entry["real_time"]
-            return
-        self._entries.append(entry)
-        if kind == "checkpoint":
-            number, closed = entry["payload"]["day"], entry["real_time"]
-            self.closed[number] = Day(number, tuple(self._entries), self._opened, closed)
-            self._entries, self._opened = [], closed
-
-    @property
-    def open(self) -> Day:
-        """The day in progress: the entries since the last checkpoint, perhaps none."""
-        return Day(max(self.closed, default=0) + 1, tuple(self._entries), self._opened, None)
-
-    def lived(self) -> list[Day]:
-        """The days with entries, in order: the closed days, then the day in progress if
-        anything has been logged since the last checkpoint."""
-        closed = list(self.closed.values())
-        return [*closed, self.open] if self._entries else closed
-
-
-def lived_days(path: Path) -> Days:
-    """The lived days of the world log at `path`; none before it is written."""
-    days = Days()
-    if path.exists():
-        for entry in read_jsonl(path):
-            days.add(entry)
-    return days
-
-
-def day_of(days: Sequence[Day], real_time: float) -> Day | None:
-    """The day of `days`, given in order, whose span holds `real_time`, if any."""
-    i = bisect.bisect_left(days, real_time, key=_closed)
-    return days[i] if i < len(days) and days[i].holds(real_time) else None
-
-
-def _closed(day: Day) -> float:
-    return math.inf if day.closed is None else day.closed
+            closed = {number: day for number, day in closed.items() if number <= back}
+            entries = []
+            continue
+        entries.append(entry)
+        if entry["kind"] == "checkpoint":
+            number = entry["payload"]["day"]
+            closed[number] = Day(number, tuple(entries))
+            entries = []
+    return closed

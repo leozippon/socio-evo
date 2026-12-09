@@ -69,7 +69,7 @@ The world log, `world.jsonl` (`log.py`), is append-only and the run's ground tru
 | The web | `web_search`, `web_page` |
 | The run | `checkpoint`, `resume` |
 
-The log alone gives every holding, every request's course and everyone's number. Everything that reads it by day goes through `world.log`: `lived_days` cuts it into working days, each closed by its checkpoint, and sets aside what a lost day left before a `resume`; `day_of` puts a record of real time, as a trace's, in the day whose span holds it, so the log and a trace agree on which day an action belongs to.
+The log alone gives every holding, every request's course and everyone's number. Everything that reads it by day goes through `world.log`: `lived_days` cuts it into working days, each closed by its checkpoint, and sets aside what a lost day left before a `resume`. A person's trace is cut into the same days by its own size as each day's tag committed it (`learning/moments.py`), since everyone rests before a checkpoint.
 
 ## Running an office (`simulation/`)
 

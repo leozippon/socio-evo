@@ -128,7 +128,7 @@ class Record:
             if not needed.is_file():
                 raise FileNotFoundError(f"{path} has no {needed.name}")
         config = load_config(run.config_path, ExperimentConfig)
-        days = tuple(lived_days(run.world_log_path).closed.values())
+        days = tuple(lived_days(run.world_log_path).values())
         return cls(run, config, grouping(Run.read(path)), days, tuple(_register(run, days)))
 
 
