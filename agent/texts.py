@@ -42,8 +42,8 @@ JOURNAL_NOT_WRITTEN = (
     "you give with leave."
 )
 
-# Refusals and results of the file tools, and how a file's text is told in part and changed by
-# a passage (`agent.filetext`).
+# Refusals and results of the file tools (`agent.files`), and how a file's text is told in part
+# and changed by a passage.
 OUTSIDE = (
     "{path} is not one of your own files; yours are background.md and those in memory/ and skills/."
 )

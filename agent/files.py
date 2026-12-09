@@ -15,7 +15,6 @@ from typing import Any
 
 from agent import texts
 from agent.directory import AREAS, BACKGROUND, JOURNAL, AgentDirectory
-from agent.filetext import passage_refusal, told_lines
 from agent.port import ToolResult, ToolSpec
 
 
@@ -110,7 +109,7 @@ class FileTools:
         file = self._file(path, writing=False)
         text = file.read_text(encoding="utf-8", errors="replace")
         offset, limit = _number(args, "read_file", "offset"), _number(args, "read_file", "limit")
-        return told_lines(text, path, offset, limit)
+        return _told_lines(text, path, offset, limit)
 
     def _write_file(self, args: dict[str, Any]) -> str:
         path = _text(args, "write_file", "path")
@@ -127,7 +126,7 @@ class FileTools:
         old, new = _text(args, "edit_file", "old_text"), _text(args, "edit_file", "new_text")
         file = self._file(path, writing=True)
         text = file.read_text(encoding="utf-8")
-        if refusal := passage_refusal(text, old, path):
+        if refusal := _passage_refusal(text, old, path):
             raise _Refusal(refusal)
         file.write_text(text.replace(old, new, 1), encoding="utf-8")
         return texts.EDITED.format(path=path)
@@ -185,3 +184,32 @@ def _number(args: dict[str, Any], tool: str, name: str) -> int | None:
     if isinstance(value, bool) or not isinstance(value, int) or value < 1:
         raise _Refusal(texts.NEEDS.format(name=tool, argument=name, kind=texts.NUMBER))
     return value
+
+
+def _told_lines(text: str, path: str, offset: int | None, limit: int | None) -> str:
+    """`text`, the file `path`, as reading it tells it: whole; or, given `offset` (the first line,
+    from 1) or `limit` (how many lines), those lines, headed with where they are in the file, or
+    that it has no line `offset`."""
+    if offset is None and limit is None:
+        return text or texts.EMPTY_FILE.format(path=path)
+    lines = text.splitlines(keepends=True)
+    first = offset or 1
+    if first > len(lines):
+        count = f"{len(lines)} line" + ("" if len(lines) == 1 else "s")
+        return texts.NO_LINE.format(path=path, count=count, first=first)
+    chosen = lines[first - 1 : None if limit is None else first - 1 + limit]
+    last = first + len(chosen) - 1
+    return texts.PART_OF_FILE.format(
+        first=first, last=last, total=len(lines), path=path, text="".join(chosen)
+    )
+
+
+def _passage_refusal(text: str, old: str, path: str) -> str | None:
+    """Why the passage `old` cannot be replaced in `text`, the file `path`: it does not appear
+    in it, or appears more than once; None when it appears exactly once."""
+    count = text.count(old) if old else 0
+    if count == 0:
+        return texts.PASSAGE_MISSING.format(path=path)
+    if count > 1:
+        return texts.PASSAGE_REPEATED.format(count=count, path=path)
+    return None
