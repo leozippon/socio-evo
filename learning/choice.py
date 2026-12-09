@@ -4,16 +4,17 @@ it wants to carry into tomorrow.
 The choice is a bounded session of its own on the person's current adapter. Its account of itself
 heads it as it heads the person's day (`agent.texts.ABOUT_ME`, background.md), then the night's
 words (`texts.TONIGHT`), and it opens on the person's number night by night and the days it has
-worked. The person may go over any day and read any moment, keep up to `keep` of them, or none,
-with its reason if it gives one, and put back what it kept tonight. A moment it kept on an earlier
-night it is told it kept then, and does not keep again; one that holds no exchange
-(`Moment.exchanges`: nothing in it was asked, said or written to the person that it answered) it
-is told has nothing in it to keep, and that refusal does not count against the night's limit. The
-session ends when a reply does nothing (`done`), after `steps` replies (`steps`), when a reply is
-cut off by its token limit again after being asked once more at a lower effort as the runtime asks
-(`cut off`), or when the context outgrows the model's window (`window`). A model error is asked
-again as the runtime asks (`model_attempts`, waiting `retry_wait` and twice as long each time);
-one that outlasts the attempts raises.
+worked. The person may go over any day and read any moment, each told at the length
+`learning.moments` gives it, keep up to `keep` of them, or none, with its reason if it gives one,
+and put back what it kept tonight. A moment it kept on an earlier night it is told it kept then,
+and does not keep again; one that holds no exchange (`Moment.exchanges`: nothing in it was asked,
+said or written to the person that it answered) it is told has nothing in it to keep, and that
+refusal does not count against the night's limit. The session ends when a reply does nothing
+(`done`), after `steps` replies (`steps`), when a reply is cut off by its token limit again after
+being asked once more at a lower effort as the runtime asks (`cut off`), or when the context
+outgrows the model's window (`window`). A model error is asked again as the runtime asks
+(`model_attempts`, waiting `retry_wait` and twice as long each time); one that outlasts the
+attempts raises.
 
 Its trace records every message as it enters the session, every request and every reply in full.
 """
@@ -30,7 +31,7 @@ from typing import Any, Literal
 from pydantic import Field
 
 from agent import texts as runtime_texts
-from agent.runtime import Effort, RuntimeConfig, again, shorten
+from agent.runtime import Effort, RuntimeConfig, again
 from infrastructure.config import StrictModel
 from infrastructure.llm import (
     LLMContextOverflowError,
@@ -119,8 +120,7 @@ async def choose(
             ended = "done"
             break
         for call in reply.tool_calls:
-            answer = shorten(session.answer(call), runtime.tool_result_chars)
-            add(Message(role="tool", content=answer, tool_call_id=call.id))
+            add(Message(role="tool", content=session.answer(call), tool_call_id=call.id))
     kept = tuple(session.kept.values())
     _record(trace, "end", ended=ended, replies=replies, kept=[k.moment for k in kept])
     return Choice(ended=ended, replies=replies, kept=kept)

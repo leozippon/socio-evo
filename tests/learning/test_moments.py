@@ -1,6 +1,6 @@
 """A working life cut into moments from its session and trace, each with the exchanges it holds,
-as a day's look back and a moment's reading tell them; and a trace that is not as its checkpoints
-committed it."""
+as a day's look back and a moment's reading tell them; what the reading tells whole and what it
+cuts; and a trace that is not as its checkpoints committed it."""
 
 from __future__ import annotations
 
@@ -9,16 +9,22 @@ from datetime import date
 
 import pytest
 
+from agent import texts as runtime_texts
+from agent.runtime import shorten
 from learning.exchanges import Exchange
-from learning.moments import digest, life, rendering
+from learning.moments import MOMENT_CHARS, RESULT_CHARS, digest, life, rendering
 from tests.learning.office import (
     BESIDE,
     CLIENT,
     PAID,
     THOUGHT,
+    Call,
+    Reply,
+    Turn,
     a_day,
     at,
     checkpoint,
+    live,
     percept,
     person,
 )
@@ -71,12 +77,63 @@ def test_a_working_life_is_its_waking_turns_each_with_the_exchanges_it_holds(tmp
     )
     assert f"A message has come for you: request 1.\n\n{asked}" in told
     assert told.endswith(
-        f"You thought: {BESIDE}\n\n"
-        f"You did: answer(request: 1, text: {json.dumps(answer)})\n→ {PAID}"
+        f"You thought: {BESIDE}\n\nYou did: answer(request: 1, text: “{answer}”)\n→ {PAID}"
     )
     assert rendering(talk, START).endswith(
-        'You did: say(text: "Yes, at one.")\n→ You said: “Yes, at one.”'
+        "You did: say(text: “Yes, at one.”)\n→ You said: “Yes, at one.”"
     )
+
+
+def test_a_moment_is_read_with_what_the_person_wrote_whole_and_only_what_its_calls_came_to_cut(
+    tmp_path,
+):
+    ana = person(tmp_path / "Ana")
+    asked = CLIENT.format(message="Please send the invoice for March.", pay=120)
+    lines = "\n".join(f'{n}. "March" as agreed, line {n}.' for n in range(1, 101))
+    answer = f"Dear Harlow & Sons,\n\n{lines}\n\nAna"
+    said = 'Two things, Ben:\n"Harlow" is paid, and lunch is at one.'
+    journal = "Harlow paid.\n\nTomorrow: the ledger."
+    ledger = "\n".join(f"{n:04d} carried forward" for n in range(500))
+    heard = f"Ben said to you: “{'The Harlow file, again. ' * 60}”"
+    path, left = {"path": "ledger.md"}, "You left for the day."
+    answering = Call("answer", {"request": 1, "text": answer}, PAID, sent=("r1", asked))
+    live(
+        ana,
+        [
+            Turn(
+                at(1, 9),
+                [("request", f"A message has come for you: request 1.\n\n{asked}")],
+                [
+                    Reply(calls=[Call("read_file", path, ledger, news=[("speech", heard)])]),
+                    Reply(BESIDE, [answering]),
+                    Reply(calls=[Call("say", {"text": said, "to": "Ben"}, "Ben is not here.")]),
+                    Reply(calls=[Call("leave", {"likes": ["Ben"], "journal": journal}, left)]),
+                ],
+            ),
+            Turn(
+                at(1, 19),
+                [("time", "It is seven.")],
+                [Reply(calls=[Call("read_file", path, ledger)] * 20)],
+            ),
+        ],
+    )
+    checkpoint(ana.root, 1)
+    working, evening = life(ana.root, 1).moments
+    told = rendering(working, START)
+    # Every text the person gave in a call stands as it wrote it, however long, sent or not.
+    assert len(answer) > RESULT_CHARS
+    assert f"You did: answer(request: 1, text: “{answer}”)\n→ {PAID}\n\n" in told
+    assert f"You did: say(text: “{said}”, to: “Ben”)\n→ Ben is not here.\n\n" in told
+    assert told.endswith(f'You did: leave(likes: ["Ben"], journal: “{journal}”)\n→ {left}')
+    # What a call came to is cut, its middle left out; news told ahead of it is not.
+    cut = shorten(ledger, RESULT_CHARS)
+    assert len(heard) > RESULT_CHARS // 2 and len(cut) < len(ledger) // 4
+    came = runtime_texts.NEWS_AHEAD.format(news=heard, result=cut).replace("\n", "\n  ")
+    assert f"You did: read_file(path: “ledger.md”)\n→ {came}\n\n" in told
+    # A moment that ran on is cut as a whole.
+    late = rendering(evening, START)
+    assert late.startswith("Moment 2, Monday 2 March, 19:00 to 19:05.\n\nIt is seven.")
+    assert MOMENT_CHARS < len(late) < MOMENT_CHARS + 100 and late.endswith("0499 carried forward")
 
 
 def test_a_trace_that_is_not_as_its_checkpoints_committed_it_is_refused(tmp_path):

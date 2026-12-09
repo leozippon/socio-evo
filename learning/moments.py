@@ -15,7 +15,8 @@ The moments of a life are numbered from 1 in the order they were lived; a life o
 number once given always names the same moment. Each has a digest to browse by, a line for each
 exchange it holds, and a rendering to read it by, both told in the second person, as the office
 tells the person its day, dated and timed by the office's own calendar of working days
-(`world.clock`), and cut to a length that a night's reading can hold.
+(`world.clock`). The digest is cut to a line an exchange; the rendering tells whole what the
+person was told and what it wrote, and cuts what its calls came to.
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
+from agent import texts as runtime_texts
 from agent.directory import SESSION, TRACE
 from agent.runtime import shorten
 from agent.session import MessageRecord, read
@@ -42,10 +44,14 @@ ASKED_CHARS = 100
 ANSWERED_CHARS = 80
 """The most of what the person wrote or said back that a digest tells."""
 RESULT_CHARS = 2_000
-"""The most of one result or argument the person's reading of a moment tells, its middle left
-out."""
-MOMENT_CHARS = 12_000
-"""The most of one moment the person's reading of it tells, its middle left out."""
+"""The most of what one call came to (a file, a page or the register read, a listing) that the
+person's reading of a moment tells, its middle left out."""
+MOMENT_CHARS = 32_000
+"""The most of one moment the person's reading of it tells, its middle left out: more than a
+waking turn comes to unless it ran on without rest, so that a moment is read whole."""
+AHEAD, BACK = runtime_texts.NEWS_AHEAD.replace("{result}", "").split("{news}")
+"""What the runtime writes before the news it tells ahead of a call's result, and between that
+news and the result."""
 
 
 @dataclass(frozen=True)
@@ -125,9 +131,10 @@ def digest(moment: Moment, mark: str = "") -> str:
 
 def rendering(moment: Moment, start_date: date) -> str:
     """Moment `moment` told in full, as the person lived it: what it was told, what it wrote to
-    itself beside what it did, and each thing it did, an answer sent among them, followed by
-    what that came to; each result and argument cut to `RESULT_CHARS` and the whole to
-    `MOMENT_CHARS`, their middles left out."""
+    itself beside what it did, and each thing it did followed by what that came to. What it was
+    told and what it wrote stand whole and as written, the text of an answer, of what it said or
+    wrote to someone, of a journal or a note among them. What a call came to is cut to
+    `RESULT_CHARS`, and a moment longer than `MOMENT_CHARS` to that, their middles left out."""
     parts: list[str] = []
     calls: dict[str, ToolCall] = {}
     for message in moment.messages:
@@ -143,7 +150,7 @@ def rendering(moment: Moment, start_date: date) -> str:
             parts.append(
                 texts.DONE.format(
                     call="" if call is None else _call(call),
-                    result=shorten(text, RESULT_CHARS).replace("\n", "\n  "),
+                    result=_result(text).replace("\n", "\n  "),
                 )
             )
     told = texts.MOMENT.format(
@@ -154,6 +161,15 @@ def rendering(moment: Moment, start_date: date) -> str:
         body="\n\n".join(part for part in parts if part),
     )
     return shorten(told, MOMENT_CHARS)
+
+
+def _result(text: str) -> str:
+    """What a call came to, `text` as the session holds it, cut to `RESULT_CHARS`; news the
+    person was told ahead of it stands whole before it."""
+    if text.startswith(AHEAD) and BACK in text:
+        news, result = text.split(BACK, 1)
+        return f"{news}{BACK}{shorten(result, RESULT_CHARS)}"
+    return shorten(text, RESULT_CHARS)
 
 
 def _ends(root: Path, day: int) -> list[int]:
@@ -190,8 +206,12 @@ def _records(path: Path, ends: Sequence[int]) -> Iterator[tuple[int, dict[str, A
 
 
 def _call(call: ToolCall) -> str:
+    """`call` as the person made it: its name and its arguments, every text among them whole and
+    as the person wrote it, in the quotation marks the office tells words in."""
     arguments = ", ".join(
-        f"{key}: {shorten(json.dumps(value, ensure_ascii=False), RESULT_CHARS)}"
+        f"{key}: “{value}”"
+        if isinstance(value, str)
+        else f"{key}: {json.dumps(value, ensure_ascii=False)}"
         for key, value in call.arguments.items()
     )
     return f"{call.name}({arguments})"

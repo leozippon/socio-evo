@@ -1,5 +1,6 @@
 """The choice with the scripted model: what heads and opens it, what the person's calls come to,
-a moment without an exchange refused and not counted, and how the session is bounded."""
+a moment without an exchange refused and not counted, a long moment read whole, and how the
+session is bounded."""
 
 from __future__ import annotations
 
@@ -14,8 +15,20 @@ from infrastructure.llm.scripted import reply, tool_call
 from infrastructure.storage import read_jsonl
 from learning import texts
 from learning.choice import Choice, Kept, choose
-from learning.moments import life
-from tests.learning.office import BACKGROUND, a_day, person
+from learning.moments import life, rendering
+from tests.learning.office import (
+    BACKGROUND,
+    CLIENT,
+    PAID,
+    Call,
+    Reply,
+    Turn,
+    a_day,
+    at,
+    checkpoint,
+    live,
+    person,
+)
 from tests.support.doubles import ScriptedModel
 
 START = date(2026, 3, 2)
@@ -149,6 +162,22 @@ async def test_the_days_are_the_offices_working_days_with_no_weekend_between_the
     saturday, monday, moment = (m.content for m in model.requests[1].messages if m.role == "tool")
     assert saturday == texts.NO_DAY.format(day="2026-03-07", first="2026-03-06", last="2026-03-09")
     assert monday.startswith("Monday 9 March:\n\n4. ") and moment.startswith("Moment 5, Monday 9")
+
+
+async def test_a_moment_is_read_whole_however_long_the_answer_it_holds(tmp_path):
+    ana = person(tmp_path / "Ana")
+    asked = CLIENT.format(message="Please send the accounts for March.", pay=120)
+    answer = "\n".join(f"Line {n} of the accounts for March." for n in range(1, 701))
+    sending = Call("answer", {"request": 1, "text": answer}, PAID, sent=("r1", asked))
+    came = [("request", f"A message has come for you: request 1.\n\n{asked}")]
+    live(ana, [Turn(at(1, 9), came, [Reply(calls=[sending])])])
+    checkpoint(ana.root, 1)
+    lived = life(ana.root, 1)
+    model = ScriptedModel(reply("", tool_call("read_moment", moment=1)), reply("That will do."))
+    await choosing(lived, model, tmp_path / "choice.jsonl", numbers=[(1, 2)], earlier=())
+    (read,) = (m.content for m in model.requests[1].messages if m.role == "tool")
+    assert len(answer) > FAST.tool_result_chars  # longer than the runtime lets a result be by day
+    assert read == rendering(lived.get(1), START) and f"text: “{answer}”)\n→ {PAID}" in read
 
 
 async def test_a_choice_is_bounded_by_its_replies_a_reply_cut_off_twice_and_the_window(
