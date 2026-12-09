@@ -4,7 +4,7 @@
 // it and computes nothing of its own. The address after "#" is /RUN/VIEW/WHICH, WHICH being the
 // day shown in the office or the person shown among the people.
 
-const FORMAT = 13;
+const FORMAT = 14;
 const OUTCOMES = { paid: "answered and paid", unpaid: "answered, not paid", withdrawn: "withdrawn", held: "still held" };
 const loaded = new Map();
 
@@ -43,7 +43,8 @@ const table = (head, rows) =>
 const link = (...parts) => "#/" + parts.filter((part) => part !== undefined).map(encodeURIComponent).join("/");
 
 // The office through a day: who is in which room at the moment the slider shows, and what was
-// said, written and announced, what is still to come dimmed.
+// said, written and announced, what is still to come dimmed. The notice of the close has nobody
+// who says it and is shown as its text alone.
 async function office(run, entry, which) {
   if (!entry.closed.length) return [h("p", {}, "No working day has closed yet.")];
   const number = entry.closed.includes(Number(which)) ? Number(which) : entry.closed[entry.closed.length - 1];
@@ -66,8 +67,7 @@ async function office(run, entry, which) {
         "li",
         { "data-t": s.t, click: () => ((slider.value = s.t), draw()) },
         h("time", {}, clock(s.t)),
-        h("b", {}, s.who),
-        ` ${words[s.kind]}${s.to.length ? ` to ${s.to.join(", ")}` : ""}: `,
+        s.who && [h("b", {}, s.who), ` ${words[s.kind]}${s.to.length ? ` to ${s.to.join(", ")}` : ""}: `],
         s.text,
       ),
     ),

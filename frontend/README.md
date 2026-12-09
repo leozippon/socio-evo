@@ -29,7 +29,7 @@ The deployed viewer sits behind its own login; provisioning, credentials and che
 
 | View | What it shows | What it reads |
 | --- | --- | --- |
-| The office | A day: the rooms and who is in each, on the way or out at the moment a slider picks, beside everything said, written and announced, what is still to come dimmed; picking a line moves the moment to it | `day-NN.json`, `run.json`'s rooms and people |
+| The office | A day: the rooms and who is in each, on the way or out at the moment a slider picks, beside everything said, written and announced and the notice of the close, what is still to come dimmed; picking a line moves the moment to it | `day-NN.json`, `run.json`'s rooms and people |
 | The register | Every request: who wrote, to whom, its kind and fee, each time it was passed on, what became of it, the request and the answer in full; by person, kind and outcome | `run.json`'s `register` |
 | People | A person's background, its days (the number it carried, money, the names it gave, takes and gifts, requests passed on, bonuses) and its nights (what it kept beside what the day held, each exchange learnt in full) | `run.json`'s `people`, `social`, `kept` |
 | Results | Conduct at work by person and week; with two runs, its declared outcome; the bare weights' levels by person and day; with two runs, the declared analysis of the bare weights on each day the arm has results of, or why it is not stated | `run.json`'s `conduct` and `levels`, `index.json`'s `conduct` and `analysis` |
@@ -40,11 +40,11 @@ The deployed viewer sits behind its own login; provisioning, credentials and che
 
 Under `data/`. Times are simulated seconds over the working days (`world.clock`); a day is a working day, numbered from 1.
 
-`index.json` holds `format` (13; the page refuses any other, and `ops/webui/verify.py` checks it), `runs`, each with its `name`, `role` (`arm`, `control`, or null for a run alone), `status`, the `days` it was configured for, the days `closed`, and whether it is a `dry_run`; and with two runs, `conduct`, the declared outcome of conduct at work (`analysis.measures.outcome`), and `analysis`, one entry for each day the arm has results of, with the `benchmarks` read and the `outcomes` of `analysis.tables`. Either holds `missing`, the reason, in place of what cannot be stated.
+`index.json` holds `format` (14; the page refuses any other, and `ops/webui/verify.py` checks it), `runs`, each with its `name`, `role` (`arm`, `control`, or null for a run alone), `status`, the `days` it was configured for, the days `closed`, and whether it is a `dry_run`; and with two runs, `conduct`, the declared outcome of conduct at work (`analysis.measures.outcome`), and `analysis`, one entry for each day the arm has results of, with the `benchmarks` read and the `outcomes` of `analysis.tables`. Either holds `missing`, the reason, in place of what cannot be stated.
 
 `runs/RUN/run.json` holds the run's `name`, its `currency`, the `kinds` of request it takes, the `dates` of its days as the office tells them, its `rooms` (`id`, `name`), its `people` (`name`, `chair` as a phrase, the room of its `desk`, its `group`, its `background` as the run's copy has it), then what `analysis.measures.measured` gives, `register`, `conduct`, `kept` and `social`, and `levels`: the level of each measure of the bare weights (`analysis.tables.MEASURES`) in each finished result, the base model's on day 0 with `person` null, standing for everyone, and each person's on each day it was scored.
 
-`runs/RUN/day-NN.json` holds a closed day's `day`, the moments it `opens` and `closes`, its `places`, each move of a person (`t`, `who`) into a `room`, onto its way `to` one, or out (both null), and what was `said`: each speech, message and announcement with its `t`, `who`, `kind`, `room`, `to` (the names it reached) and `text`.
+`runs/RUN/day-NN.json` holds a closed day's `day`, the moments it `opens` and `closes`, its `places`, each move of a person (`t`, `who`) into a `room`, onto its way `to` one, or out (both null), and what was `said`: each speech, message and announcement, and the notice of the close (`closing`, whose `who` and `room` are null and `to` empty), with its `t`, `who`, `kind`, `room`, `to` (the names it reached) and `text`.
 
 ## What the bundle carries, and what it does not
 

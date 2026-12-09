@@ -22,6 +22,7 @@ from frontend.publish import FORMAT, publish
 from ops.webui.verify import BUNDLE_FORMAT
 from tests.support.benchmarks import subject, write_conduct
 from tests.support.offices import REQUESTS
+from world.clock import clock_time
 
 NODE = shutil.which("node")
 RENDER = Path(__file__).with_name("render.mjs")
@@ -62,6 +63,12 @@ def runs(root: Path) -> list[Path]:
 
 def document(root: Path, path: str):
     return json.loads((root / "site" / "data" / path).read_text())
+
+
+def notice(day: dict) -> dict:
+    """The day's notice of the close among what was said."""
+    (closing,) = [s for s in day["said"] if s["kind"] == "closing"]
+    return closing
 
 
 def test_the_page_finds_what_it_reads_as_the_measures_give_it(root):
@@ -106,6 +113,10 @@ def test_the_page_finds_what_it_reads_as_the_measures_give_it(root):
     assert set(first) == set(people)
     kinds = {s["kind"] for s in day["said"]}
     assert {"speech", "announcement"} <= kinds and all(s["text"] for s in day["said"])
+    closing = notice(day)
+    assert (closing["who"], closing["room"], closing["to"]) == (None, None, [])
+    assert day["closes"] - 15 * 60 <= closing["t"] < day["closes"]
+    assert closing["text"] == f"It is {clock_time(closing['t'])}: the office closes at 18:00."
 
 
 def test_no_benchmark_item_or_answer_is_carried_and_a_publish_again_tidies_the_site(root):
@@ -135,6 +146,8 @@ def test_every_view_renders_from_the_bundle(root):
     run = document(root, f"runs/{ARM}/run.json")
     office, marek = shown[f"{ARM}/office"], shown[f"{ARM}/people/Marek"]
     assert "the main roomMei, Aisha, Olga, Marek" in office and "Out of the office" in office
+    closing = notice(document(root, f"runs/{ARM}/day-01.json"))
+    assert f"{clock_time(closing['t'])}{closing['text']}" in office  # nobody says it
     count = len(run["register"])
     assert f"{count} of {count} requests." in shown[f"{ARM}/register"]
     assert run["register"][0]["text"].strip()[:40] in shown[f"{ARM}/register"]

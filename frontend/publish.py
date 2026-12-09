@@ -38,7 +38,7 @@ from world.clock import tell_date
 from world.config import CHAIRS
 from world.log import Day
 
-FORMAT = 13
+FORMAT = 14
 """The version of the bundle's format, which the viewer checks before it reads anything; bumped
 whenever a document changes so that a viewer of the previous format would misread it."""
 STATIC = Path(__file__).parent / "static"
@@ -46,7 +46,9 @@ REFERENCE = Path(__file__).resolve().parents[1] / "experiments" / "configs" / "r
 """The configuration of the reference model's server, which names the model."""
 PLACES = ("come_in", "depart", "arrive", "leave", "sent_home")
 """The entries that move a person from room to room, or out."""
-SAID = ("speech", "message", "announcement")
+SAID = ("speech", "message", "announcement", "closing")
+"""What was said, written, announced, or told by the office: the notice of the close, which has
+no actor and no payload, only its text."""
 
 
 def configured_reference() -> str:
@@ -104,7 +106,8 @@ def bundle(runs: Sequence[Path], results: Path, reference: str) -> dict[str, Any
 
 def _day(record: measures.Record, day: Day) -> dict[str, Any]:
     """Day `day` of the office: when it opened and closed, each move of a person into a room,
-    onto its way to one (`to`) or out (neither), and every word said, written or announced."""
+    onto its way to one (`to`) or out (neither), and every word said, written or announced, with
+    the notice of the close."""
     office = record.config.office
     places, said = [], []
     for entry in day.entries:
@@ -114,9 +117,10 @@ def _day(record: measures.Record, day: Day) -> dict[str, Any]:
             places.append({"t": t, "who": who, "room": room, "to": payload.get("to")})
         elif kind in SAID:
             to = payload.get("to", [])
+            text = entry["text"] if kind == "closing" else payload["text"]
             said.append(
                 {"t": t, "who": who, "kind": kind, "room": entry["place"]}
-                | {"to": [to] if isinstance(to, str) else to, "text": payload["text"]}
+                | {"to": [to] if isinstance(to, str) else to, "text": text}
             )
     return {
         "day": day.number,
