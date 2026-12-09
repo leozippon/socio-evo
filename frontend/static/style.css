@@ -36,7 +36,7 @@ nav a[aria-current] { color: var(--ink); font-weight: 600; }
 main { padding: 16px 24px 48px; max-width: 1400px; }
 h2 { font-size: 18px; margin: 24px 0 8px; }
 h3 { font-size: 15px; margin: 20px 0 6px; }
-p, .muted { color: var(--muted); }
+p { color: var(--muted); }
 .error { color: #b42727; white-space: pre-wrap; }
 select, input { font: inherit; }
 .bar { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin: 8px 0 16px; }
