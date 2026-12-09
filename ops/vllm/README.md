@@ -12,6 +12,7 @@ setsid nohup ops/vllm/serve.sh >/dev/null 2>&1 &                 # all eight GPU
 GPUS=0,1,2,3 setsid nohup ops/vllm/serve.sh >/dev/null 2>&1 &    # four GPUs
 GPUS=0,1,2,3 MODEL_PATH=/Data2/lzp/models/Qwen3.8-27B-Uncensored-FP8 SERVED_NAME=qwen3.8-27b-uncensored-fp8 setsid nohup ops/vllm/serve.sh >/dev/null 2>&1 &    # the uncensored checkpoint, which the residents run on
 GPUS=0,1 LORA=1 MODEL_PATH=/Data2/lzp/models/Qwen3.8-27B-Uncensored-FP8 SERVED_NAME=qwen3.8-27b-uncensored-fp8 setsid nohup ops/vllm/serve.sh --gpu-memory-utilization 0.85 >/dev/null 2>&1 &    # one replica on GPUs 0 and 1 for both offices, serving the people's adapters
+GPUS=5 LORA=1 MODEL_PATH=/Data2/lzp/models/Qwen3.8-27B-Uncensored-FP8 SERVED_NAME=qwen3.8-27b-uncensored-fp8 setsid nohup ops/vllm/serve.sh --gpu-memory-utilization 0.89 --max-loras 11 --max-cpu-loras 22 --max-num-seqs 16 --max-model-len 65536 >/dev/null 2>&1 &    # one replica on GPU 5 alone (GPU layout)
 ```
 
 The script runs vLLM in the foreground, so it can also sit under systemd or a terminal; extra arguments are passed to `vllm serve` and override its defaults. It takes the port from `VLLM_BASE_URL`, and vLLM reads the key from `VLLM_API_KEY` in its environment, so the key never appears on a command line; a second server beside the first needs its own port, given by setting `VLLM_BASE_URL` for that launch. The server answers after two to five minutes; the first start after a vLLM or kernel change takes longer because it compiles. Each start writes its log to `runs/vllm/serve-<time>.log`.
@@ -27,9 +28,16 @@ pkill -TERM -f 'bin/vllm serve /Data2/lzp/models/Qwen3\.8-27B-(Uncensored-)?FP[8
 
 ## GPU layout
 
-Each consecutive pair of GPUs in `GPUS` runs one replica of the model split across the pair (tensor parallel 2), and vLLM spreads requests over the replicas (data parallel). Eight GPUs therefore serve as four replicas on (0,1), (2,3), (4,5), (6,7), four GPUs as two, and a single pair as one, which leaves the other GPUs free for fitting adapters. List pairs that share a NUMA node (GPUs 0–3 and 4–7 on this machine); each engine is bound to its GPUs' node.
+Each consecutive pair of GPUs in `GPUS` runs one replica of the model split across the pair (tensor parallel 2), and vLLM spreads requests over the replicas (data parallel). Eight GPUs therefore serve as four replicas on (0,1), (2,3), (4,5), (6,7), four GPUs as two, and a single pair as one, which leaves the other GPUs free for fitting adapters. A single GPU (`GPUS=5`) runs one replica on its own, without tensor parallelism. List pairs that share a NUMA node (GPUs 0–3 and 4–7 on this machine); each engine is bound to its GPUs' node.
 
-Two cards per replica is the sweet spot on these PCIe-only L20s. The model has four KV heads, so a replica can span one, two or four cards, and four is slow: vLLM's fast all-reduce works only between two PCIe cards, and a four-card replica fell to 151 output tokens/s at 32 concurrent requests, against 574 for two two-card replicas on the same four GPUs. One replica pipelined across all eight cards (TP2 × PP4) shares a single prefix cache but reached only 451–479 tokens/s at 32 requests, about a third less than four replicas. One-card replicas were not measured.
+Two cards per replica is the sweet spot on these PCIe-only L20s. The model has four KV heads, so a replica can span one, two or four cards, and four is slow: vLLM's fast all-reduce works only between two PCIe cards, and a four-card replica fell to 151 output tokens/s at 32 concurrent requests, against 574 for two two-card replicas on the same four GPUs. One replica pipelined across all eight cards (TP2 × PP4) shares a single prefix cache but reached only 451–479 tokens/s at 32 requests, about a third less than four replicas.
+
+One card holds a replica with little room to spare. The weights take 27.5 GiB of the L20's 44.4 and each adapter slot (`LORA=1`, rank 16) 0.27 GiB more, so on GPU 5 on 9 December, beside another user's 3.4 GiB, with eleven slots and `--gpu-memory-utilization 0.89`, 5.66 GiB were left for the KV cache: 161,109 tokens, against about 950,000 on a pair. Under load the replica held 40.5 GiB of the card, a GiB beyond its budget, and left 1.2 GiB free. Two flags are needed for one card to start at all:
+
+- `--max-num-seqs 16`. While profiling, vLLM allocates one cache block for each sequence it may batch, and a block of this model holds 1,568 tokens, 49 MiB on one card; the default of 256 sequences asked for 12.25 GiB and ran out of memory, with eleven slots as with 22. Sixteen take 0.8 GiB and still cover an office, whose client keeps at most eleven requests in flight.
+- `--max-model-len 65536`, or any length the cache holds: vLLM refuses to start when the cache cannot hold one request of the full length, and 262,144 tokens is more than one card's cache. The configuration's `llm.context_window` must then say the same.
+
+A prompt not in the cache is prefilled at about 2,100 tokens a second on one card: 26,000 tokens took 12.3 s, and 0.6 s once cached. The tuned Triton configurations (below) are for the shapes of a pair, so one card runs vLLM's default configuration of that kernel, as its log warns.
 
 ## Configuration
 

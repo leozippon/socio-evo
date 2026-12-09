@@ -6,7 +6,8 @@
 # in the configuration; the uncensored checkpoint is served by naming its path and `qwen3.8-27b-uncensored-fp8`.
 # GPUS defaults to all eight GPUs. Each consecutive pair runs one tensor-parallel replica (TP2) and
 # vLLM balances requests across the replicas, so 8 GPUs serve as TP2 x DP4, 4 GPUs as TP2 x DP2 and
-# one pair (GPUS=4,5) as a single replica.
+# one pair (GPUS=4,5) as a single replica; a single GPU (GPUS=5) serves one replica on its own,
+# without tensor parallelism.
 # LORA=1 also serves LoRA adapters beside the base, loaded and unloaded at run time, for two offices
 # of eleven living side by side: up to 22 in one batch (one per person), 44 held in CPU memory (each
 # person's current and previous night), of rank 16 at most. Extra flags override these, e.g.
@@ -26,10 +27,11 @@ if [[ ! $port =~ ^[0-9]+$ || $host == "$hostport" ]]; then
 fi
 gpus=${GPUS:-0,1,2,3,4,5,6,7}
 IFS=, read -r -a gpu_list <<<"$gpus"
-if [[ ! $gpus =~ ^[0-9]+(,[0-9]+)*$ ]] || (( ${#gpu_list[@]} % 2 )); then
-  echo "GPUS must list an even number of GPU indices (one TP2 replica per pair), got: $gpus" >&2
+if [[ ! $gpus =~ ^[0-9]+(,[0-9]+)*$ ]] || (( ${#gpu_list[@]} > 1 && ${#gpu_list[@]} % 2 )); then
+  echo "GPUS must list one GPU or an even number of them (one TP2 replica per pair), got: $gpus" >&2
   exit 1
 fi
+tp=$(( ${#gpu_list[@]} > 1 ? 2 : 1 ))
 lora=()
 case ${LORA:-0} in
   0) ;;
@@ -62,7 +64,7 @@ exec > >(tee -a "$log") 2>&1
 exec "$vllm_env/bin/vllm" serve "${MODEL_PATH:-/Data2/lzp/models/Qwen3.8-27B-FP8}" \
   --served-model-name "${SERVED_NAME:-qwen3.8-27b-fp8}" \
   --host "$host" --port "$port" \
-  --tensor-parallel-size 2 --data-parallel-size $(( ${#gpu_list[@]} / 2 )) --numa-bind \
+  --tensor-parallel-size $tp --data-parallel-size $(( ${#gpu_list[@]} / tp )) --numa-bind \
   --max-model-len 262144 \
   --language-model-only \
   --kv-cache-dtype fp8_e4m3 \
