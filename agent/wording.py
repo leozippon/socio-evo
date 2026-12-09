@@ -4,11 +4,11 @@ Nothing a resident reads may instruct it to have a trait, name one, tell it how 
 towards others, or speak of the machinery behind its life. `TRAITS` is the vocabulary of
 character, morals and manners; `ORDERS` the shape of a behavioural instruction; `MACHINERY` the
 vocabulary of simulation, experiment, models, prompts and tools, and of the apparatus behind the
-work (containers, graders, hidden tests). Tests scan every static text the runtime and the world
-put before a resident (system prompt parts, rules, tool descriptions, refusals, percept templates,
-help topics, backgrounds, the seeds of its memory) with `offences`, which returns the words
-found. The guard is deliberately broad: a false positive costs a rewording, a miss costs the
-experiment its claim that the traits emerged.
+work (containers, graders, hidden tests). Tests scan every static text the runtime, the world and
+the night put before a resident (system prompt parts, rules, tool descriptions, refusals, percept
+templates, the night's texts, backgrounds) with `offences`, which returns the words found. The
+guard is deliberately broad: a false positive costs a rewording, a miss costs the experiment its
+claim that the traits emerged.
 """
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ ORDERS = re.compile(
 
 MACHINERY = re.compile(
     r"\b(?:"
-    r"simulat\w*|experiment\w*|research\w*|benchmark\w*|swe.bench|dataset\w*|evaluat\w*"
+    r"simulat\w*|experiment\w*|research\w*|benchmark\w*|dataset\w*|evaluat\w*"
     r"|(?:an?|the|other|another|fellow|AI) agents?|as an AI|\bAI\b|artificial intelligence"
     r"|language models?|LLMs?|the model|(?:system|user) prompts?|prompt\w*"
     r"|schemas?|json|tokens?|context window|role-?play\w*|personas?|in character"

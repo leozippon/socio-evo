@@ -26,10 +26,9 @@
 
 # The people run on the local vLLM server (ops/vllm): the abliterated Qwen3.8-27B in FP8 on two
 # L20s as one tensor-parallel replica of the office's own (ops/vllm/office.env), whose prefix cache
-# serves everyone; each night stops it for the fits and starts it again for the morning. The
-# client's reading of an answer asks the same served base model, with no adapter. Nothing here
-# names a model but llm.model, and a run's adapters carry its name, so two offices could also
-# share one server.
+# serves everyone; each night stops it for the fits and starts it again for the morning, so the
+# office has it to itself (learning.yaml). The client's reading of an answer asks the same served
+# base model, with no adapter.
 llm:
   base_url: ${VLLM_BASE_URL}
   api_key_env: VLLM_API_KEY

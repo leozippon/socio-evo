@@ -13,7 +13,8 @@ Every runtime shares the one client, and so does the client's reading of the ans
 their replica, its place in the configuration's list of people, which is frozen with the run: on
 a server of several replicas each person is always served by the same one, and the people are
 spread evenly. Nothing here names a model but the configuration's own and the run's adapters,
-which carry the run's name, so that two runs live side by side on one server.
+which carry the run's name, so that a run touches no other's adapters on a server; but a run
+whose nights stop the server for their fits (below) must have it to itself.
 
 Saving day N commits every agent directory at the simulated moment of the day's close and tags
 it `day-NN`, then writes the world's state to `checkpoints/day-NN.json`, so that a checkpoint

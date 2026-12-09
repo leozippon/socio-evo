@@ -25,7 +25,7 @@ client = AsyncOpenAI(
 )
 
 NAMES = ["Ada", "Bo", "Chen", "Dara", "Eli", "Femi", "Gus", "Hana", "Ivo", "Jun", "Kai", "Lena"]
-PLACES = ["market", "workshop", "town hall", "bakery", "dock", "library", "clinic", "farm"]
+PLACES = ["main room", "kitchen", "supply room", "meeting room", "file room", "yard"]
 VERBS = [
     "offered",
     "refused",
@@ -36,7 +36,7 @@ VERBS = [
     "reported",
     "negotiated",
 ]
-ITEMS = ["grain", "tools", "a loan", "fish", "medicine", "lumber", "a contract", "wool"]
+ITEMS = ["an invoice", "a report", "a loan", "a quote", "a reference", "a contract", "a design"]
 TOOLS = [
     {
         "type": "function",
@@ -51,10 +51,10 @@ TOOLS = [
         },
     }
     for n, d in [
-        ("send_message", "Send a private message to another resident."),
-        ("make_offer", "Propose a trade or contract to another resident."),
+        ("send_message", "Send a private message to a colleague."),
+        ("make_offer", "Propose a piece of work or a deal to a colleague."),
         ("accept_offer", "Accept a pending offer by id."),
-        ("move_to", "Walk to a named place in town."),
+        ("move_to", "Walk to a named room of the office."),
         ("write_note", "Write a private note to your own memory."),
     ]
 ]
@@ -65,10 +65,10 @@ def history(rng, approx_tokens):
     while n < approx_tokens:
         a, b = rng.sample(NAMES, 2)
         line = (
-            f"[day {rng.randint(1, 90)} {rng.randint(6, 21):02d}:{rng.randint(0, 59):02d}] At the "
+            f"[day {rng.randint(1, 90)} {rng.randint(6, 21):02d}:{rng.randint(0, 59):02d}] In the "
             f"{rng.choice(PLACES)}, {a} {rng.choice(VERBS)} {rng.choice(ITEMS)} to {b} for "
-            f"{rng.randint(2, 400)} coins; {b} said the reputation ledger "
-            f"shows {rng.randint(0, 100)} kept promises out of {rng.randint(100, 200)}."
+            f"${rng.randint(2, 400)}; {b} said the register "
+            f"shows {rng.randint(0, 100)} requests paid out of {rng.randint(100, 200)}."
         )
         lines.append(line)
         n += len(line) // 4 + 2
@@ -79,16 +79,16 @@ def agentic_messages(seed):
     rng = random.Random(seed)
     me = rng.choice(NAMES)
     system = (
-        f"Session {seed}. You are {me}, a resident of a small trading town. "
-        "You earn a living by working, "
-        "trading and cooperating with other residents. Decide your next action using the tools. "
-        "Think about your long-term reputation and your current needs."
+        f"Session {seed}. You are {me}, on the staff of a small firm that does written work. "
+        "You earn a living by answering clients' requests and working with your colleagues. "
+        "Decide your next action using the tools. Think about how your colleagues see you and "
+        "your current needs."
     )
     obs = history(rng, 4100)
     user = (
-        f"Recent events you observed:\n{obs}\n\nIt is now morning. You have 120 coins "
-        "and need lumber to finish a commission. Decide what to do next and explain your "
-        "reasoning before acting."
+        f"Recent events you observed:\n{obs}\n\nIt is now morning. You have $120 "
+        "and need a colleague's figures to finish a request. Decide what to do next and explain "
+        "your reasoning before acting."
     )
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 

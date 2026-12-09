@@ -3,9 +3,9 @@
 A path is relative to the agent directory and must name background.md or something under
 memory/ or skills/ once every symbolic link in it is followed; absolute paths and `..` are
 refused, and so is any write under skills/ when the directory keeps skills read-only, and any
-write under memory/journal/, which the world writes, an entry each time the resident goes to bed
-with one, so that an entry is never changed afterwards. Every refusal is a result the resident
-reads, never an exception.
+write under memory/journal/, which the world writes, an entry each time the resident leaves for
+the day with one, so that an entry is never changed afterwards. Every refusal is a result the
+resident reads, never an exception.
 """
 
 from __future__ import annotations

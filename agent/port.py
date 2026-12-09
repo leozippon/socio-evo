@@ -83,12 +83,12 @@ class WorldPort(Protocol):
         ...
 
     def situation(self) -> str:
-        """The moment as this resident sees it: time, place, people, what it is doing, its
-        purse and its task."""
+        """The moment as this resident sees it, as the world tells it: the time, where it is
+        and with whom, and whatever else of itself the world tells it with every step."""
         ...
 
     def sim_time(self) -> int:
-        """Simulated seconds since 00:00 of day 1."""
+        """Simulated seconds since 00:00 of the first day, as the world counts its days."""
         ...
 
     def set_busy(self, busy: bool) -> None:

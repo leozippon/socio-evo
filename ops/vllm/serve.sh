@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Serve the residents' model with vLLM as an OpenAI-compatible API, in the foreground.
+# Serve a checkpoint with vLLM as an OpenAI-compatible API, in the foreground.
 # Usage (from the repository root):
 #   set -a; . ./.env; set +a; [GPUS=0,1,2,3] [MODEL_PATH=...] [SERVED_NAME=...] [LORA=1] ops/vllm/serve.sh [extra vllm serve flags]
 # MODEL_PATH and SERVED_NAME default to the official FP8 checkpoint of Qwen3.8-27B and its name
@@ -10,8 +10,7 @@
 # without tensor parallelism.
 # LORA=1 also serves LoRA adapters beside the base, loaded and unloaded at run time, for one office
 # of eleven: up to 11 in one batch (one per person), 22 held in CPU memory (each person's current
-# and previous night), of rank 16 at most. Extra flags override these, e.g. --max-loras 22
-# --max-cpu-loras 44 for two offices on one server, or --max-lora-rank 32.
+# and previous night), of rank 16 at most. Extra flags override these, e.g. --max-lora-rank 32.
 # The port comes from VLLM_BASE_URL; vLLM itself requires VLLM_API_KEY on every request. The server
 # records its pid in runs/vllm/serve-<port>.pid (common.sh), by which start.sh and stop.sh know it.
 set -euo pipefail
