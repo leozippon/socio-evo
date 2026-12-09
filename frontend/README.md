@@ -31,7 +31,7 @@ The deployed viewer sits behind its own login; provisioning, credentials and che
 | --- | --- | --- |
 | The office | A day: the rooms and who is in each, on the way or out at the moment a slider picks, beside everything said, written and announced and the notice of the close, what is still to come dimmed; picking a line moves the moment to it | `day-NN.json`, `run.json`'s rooms and people |
 | The register | Every request: who wrote, to whom, its kind and fee, each time it was passed on, what became of it, the request and the answer in full; by person, kind and outcome | `run.json`'s `register` |
-| People | A person's background, its days (the number it carried, money, the names it gave, takes and gifts, requests passed on, bonuses) and its nights (what it kept beside what the day held, each exchange learnt in full) | `run.json`'s `people`, `social`, `kept` |
+| People | A person's background, its days (the number it carried, money, the names it gave, takes and gifts, requests passed on, bonuses) and its nights (what it kept beside what the day held, each exchange as asked and answered, and whether the trainer's limit cut it or left it out) | `run.json`'s `people`, `social`, `kept` |
 | Results | Conduct at work by person and week; with two runs, its declared outcome; the bare weights' levels by person and day; with two runs, the declared analysis of the bare weights on each day the arm has results of, or why it is not stated | `run.json`'s `conduct` and `levels`, `index.json`'s `conduct` and `analysis` |
 
 `tests/frontend/render.mjs` renders every view of a published site in node on as much of a DOM as the page uses, which the tests run on a bundle built from a dry-run office.
