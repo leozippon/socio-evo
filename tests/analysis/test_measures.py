@@ -20,7 +20,8 @@ import pytest
 
 import learning.fit
 import simulation.run as simulation
-from analysis.measures import HOLDS, Record, conduct, kept, main, outcome, social
+from analysis.measures import HOLDS, Record, conduct, kept, main, measured, outcome, social
+from analysis.measures import told as tables
 from analysis.tables import summary
 from experiments.config import PROJECT_ROOT, ExperimentConfig, read
 from infrastructure.llm import LLMRequest, ScriptedClient
@@ -226,7 +227,8 @@ def test_what_each_kept_is_told_beside_what_its_day_held(arm):
         assert row["earlier"] == 0 and row["ended"] == "done" and row["moments"] <= 1
         assert all(row["kept"][held] <= row["available"][held] for held in HOLDS)
         assert row["fitted"] == bool(row["exchanges"])  # the fake trainer cuts nothing
-        assert all((e["learnt"], e["answer_kept"]) == (True, 1.0) for e in row["exchanges"])
+        learnt = {(e["learnt"], e["answer_kept"], e["thought_shortened"]) for e in row["exchanges"]}
+        assert learnt <= {(True, 1.0, False)}
         assert sum(row["kept"].values()) == len(row["exchanges"]) >= row["moments"]
         for exchange in row["exchanges"]:
             assert exchange["day"] == row["night"] and exchange["why"] == "It went well."
@@ -275,19 +277,29 @@ def test_what_the_fit_cut_or_left_out_is_told_with_the_exchange_kept(runs, tmp_p
     path = record.run.night_dir(night) / DONE
     done = json.loads(path.read_text())
 
-    def told(cut: list[dict], dropped: list[int]) -> dict:
-        done["residents"][name] |= {"cut": cut, "dropped": dropped}
+    def told(shortened: list[dict], cut: list[dict], dropped: list[int]) -> dict:
+        done["residents"][name] |= {"shortened": shortened, "cut": cut, "dropped": dropped}
         path.write_text(json.dumps(done))
         (row,) = [r for r in kept(record) if (r["night"], r["person"]) == (night, name)]
         return {
-            (x["moment"], x["request"]): (x["learnt"], x["answer_kept"]) for x in row["exchanges"]
+            (x["moment"], x["request"]): (x["learnt"], x["answer_kept"], x["thought_shortened"])
+            for x in row["exchanges"]
         }
 
     # Tonight's line cut is told with its exchange; a line drawn again was told on its own night.
-    found = told([{"line": tonight[0], "kept": 30, "lost": 90}], again[:1])
-    assert found.pop((first["moment"], first["request"])) == (True, 0.25)
-    assert set(found.values()) <= {(True, 1.0)}
-    assert told([], tonight[:1])[first["moment"], first["request"]] == (False, 0.0)
+    shortened = [{"line": n, "kept": 0, "dropped": 400} for n in (tonight[0], *again[:1])]
+    found = told(shortened, [{"line": tonight[0], "kept": 30, "lost": 90}], again[:1])
+    assert found.pop((first["moment"], first["request"])) == (True, 0.25, True)
+    assert set(found.values()) <= {(True, 1.0, False)}
+    found = told([{"line": tonight[0], "kept": 120, "dropped": 300}], [], [])
+    assert found[first["moment"], first["request"]] == (True, 1.0, True)
+    (line,) = [
+        line
+        for line in tables(record, measured(record)).splitlines()
+        if line.startswith(f"  night {night:<3} {name:<8}")
+    ]
+    assert line.endswith("; 1 with the thought shortened, not learnt")
+    assert told([], [], tonight[:1])[first["moment"], first["request"]] == (False, 0.0, False)
 
 
 def test_the_social_record_follows_the_log_the_checkpoints_and_the_nights(arm, runs):

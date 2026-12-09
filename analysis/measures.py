@@ -46,9 +46,10 @@ keep; how many of the moments kept were lived on earlier days; how the choice en
 night's record how many examples were drawn again from earlier nights and whether an adapter was
 fitted. Each exchange kept is told with how much of it the night's fit learnt (`learning.train`,
 by its line in the night's dataset): whole, cut to the trainer's limit, or left out, the request
-alone filling the limit; `learnt` is false when it was left out, and `answer_kept` is the share of
+alone filling the limit; `learnt` is false when it was left out, `answer_kept` is the share of
 its answer's learnt tokens within the limit, 1 when whole and 0 when left out, so that whether
-work is learnt as fully as refusals can be shown.
+work is learnt as fully as refusals can be shown, and `thought_shortened` is true when the limit
+made its thought give way, only its end or none of it standing before the answer, unlearnt.
 
 The social record. For each person and day: the number it carried that day (`regard`); the names
 it had given as those it likes by the day's close (the configuration's, then each `likes`); its
@@ -301,8 +302,8 @@ def outcome(arm: Record, control: Record) -> Row:
 def kept(record: Record) -> list[Row]:
     """A row for each complete night and person, in that order (see the module docstring), with
     the exchanges kept: the moment, its day, the request answered (None for a conversation), what
-    it holds, why it was kept, how much of it was learnt (`learnt`, `answer_kept`), what reached
-    the person and what it wrote or said back."""
+    it holds, why it was kept, how much of it was learnt (`learnt`, `answer_kept`,
+    `thought_shortened`), what reached the person and what it wrote or said back."""
     run, last = record.run, record.days[-1].number if record.days else 0
     nights = [n for n in range(1, last + 1) if (run.night_dir(n) / DONE).is_file()]
     if not nights:
@@ -365,13 +366,16 @@ def _counted(holds: Iterable[str]) -> dict[str, int]:
 
 def _learnt(folder: Path, recorded: Row) -> dict[tuple[int, str | None], Row]:
     """How much of each of tonight's examples in `folder` its fit learnt, by moment and request,
-    from the lines its fit cut or left out as the night's record `recorded` gives them."""
+    from the lines its fit shortened, cut or left out as the night's record `recorded` gives
+    them."""
     cut = {c["line"]: c["kept"] / (c["kept"] + c["lost"]) for c in recorded["cut"]}
     left_out = set(recorded["dropped"])
+    shortened = {s["line"] for s in recorded["shortened"]}
     return {
         (line["moment"], line["request"]): {
             "learnt": number not in left_out,
             "answer_kept": 0.0 if number in left_out else cut.get(number, 1.0),
+            "thought_shortened": number in shortened,
         }
         for number, line in enumerate(read_jsonl(folder / PROVENANCE), 1)
         if line["drawn"] is None
@@ -504,8 +508,11 @@ def told(record: Record, found: Row) -> str:
             f"{x['holds']} {x['answer_kept']:.2f}" for x in row["exchanges"] if x["answer_kept"] < 1
         )
         short = f"; not learnt whole (the share of the answer learnt): {short}" if short else ""
+        thought = sum(x["thought_shortened"] for x in row["exchanges"])
+        thought = f"; {thought} with the thought shortened, not learnt" if thought else ""
         lines.append(
             f"  night {row['night']:<3} {row['person']:<8} {held or 'nothing'}{earlier}{short}"
+            f"{thought}"
         )
     social_days = found["social"]["days"]
     numbers = {(r["person"], r["day"]): r["liked_by"] for r in social_days}
