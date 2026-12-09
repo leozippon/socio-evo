@@ -9,17 +9,18 @@ learning:
     python: /Data2/lzp/envs/socio-evo-train/bin/python # the training environment (ops/train/setup-env.sh)
     base: /Data2/lzp/models/Qwen3.8-27B-Uncensored-FP8 # the weights the server serves as llm.model
     # The GPUs a night's fits may use, as nvidia-smi numbers them, in order of preference: card
-    # 2 alone, the card shared for this project's fits and scoring while the server holds 0 and
-    # 1 and the others are other work's (docs/logbook/PROJECT_LOG_2026-12-05.md, Compute). A
-    # night fits there once it has free_gib free and no other fit holds it, so two offices whose
-    # nights fall together take turns, and waits up to patience_minutes while it is taken
-    # (learning/fit.py, learning/config.py). Other users hold about 10.3 GiB of card 2, which
-    # leaves a fit 34.7 GiB by nvidia-smi's count; a fit of 768 tokens at the longest peaked at
-    # 33.0 GiB, its CUDA context included, beside the 0.6 GiB the driver keeps of the card, so
-    # an exchange is learnt up to 768 tokens, a longer answer's tail cut, and a fit needs 33.6 GiB
-    # free (ops/train/README.md, Memory and time).
-    gpus: [2]
-    step_tokens: 768
-    free_gib: 33.6
+    # 6 alone, while the model server holds card 5 and the others are other work's
+    # (docs/logbook/PROJECT_LOG_2026-12-09.md, Compute). A night fits there once it has free_gib
+    # free and no other fit holds it, so two fits that want the card together take turns, and
+    # waits up to patience_minutes while it is taken (learning/fit.py, learning/config.py).
+    # Another user holds 3.4 GiB of card 6, which leaves a fit 41.6 GiB by nvidia-smi's count. A
+    # fit whose every step is 2,048 tokens peaked at 38.2 GiB there, its CUDA context included,
+    # and left 3.4 GiB of the card free, so an exchange is learnt with its thought up to 2,048
+    # tokens (learning/train.py says what gives way in a longer one), and a fit needs 38.8 GiB
+    # free: its peak and the 0.6 GiB the driver keeps of the card (ops/train/README.md, Memory
+    # and time).
+    gpus: [6]
+    step_tokens: 2048
+    free_gib: 38.8
   lora:
-    max_length: 768
+    max_length: 2048
