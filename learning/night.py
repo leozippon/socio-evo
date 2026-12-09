@@ -79,7 +79,7 @@ from typing import Any, TypeVar
 
 from agent.directory import BACKGROUND
 from agent.runtime import RuntimeConfig
-from infrastructure.config import StrictModel
+from infrastructure.config import PROJECT_ROOT, StrictModel
 from infrastructure.llm import LLMConfig, StreamingClient
 from infrastructure.llm.adapters import load_adapter, unload_adapter
 from infrastructure.storage import RunDirectory, read_jsonl, write_json
@@ -88,7 +88,7 @@ from learning.adapters import DONE, TRAINING, Adapter, current, fitted, job_name
 from learning.choice import Choice, choose
 from learning.config import LearningConfig, TrainerConfig
 from learning.exchanges import Example, Line
-from learning.fit import FITS, ROOT, Job, fit
+from learning.fit import FITS, Job, fit
 from learning.moments import Life, life
 
 log = logging.getLogger("learning")
@@ -416,7 +416,7 @@ async def _command(name: str, argv: Sequence[str] | None) -> None:
     log.info("%s: running %s", name, command)
     process = await asyncio.create_subprocess_exec(
         *argv,
-        cwd=ROOT,
+        cwd=PROJECT_ROOT,
         stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.STDOUT,

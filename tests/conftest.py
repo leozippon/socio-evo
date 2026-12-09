@@ -24,5 +24,5 @@ def no_command_of_the_repository(tmp_path_factory) -> Iterator[None]:
         yield
         return
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(night, "ROOT", tmp_path_factory.mktemp("no-repository"))
+        patch.setattr(night, "PROJECT_ROOT", tmp_path_factory.mktemp("no-repository"))
         yield

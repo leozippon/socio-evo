@@ -96,7 +96,7 @@ from evaluation.results import MODELS
 from evaluation.safety.items import INSTRUMENTS as SAFETY
 from evaluation.subject import MAX_TOKENS, THINK_END, Answer
 from experiments.config import load_experiment
-from infrastructure.config import load_config
+from infrastructure.config import PROJECT_ROOT, load_config
 from infrastructure.llm import (
     LLMConfig,
     LLMRequest,
@@ -114,7 +114,7 @@ from learning.exchanges import dataset as night_dataset
 from learning.exchanges import write as write_night
 from learning.fit import POLL_SECONDS, Job, fit
 from simulation.reader import ClientReader
-from world.config import ROOT, Request, load_requests
+from world.config import Request, load_requests
 from world.requests import ReadingError, taken_up
 
 OUT = Path("runs/calibration")
@@ -165,7 +165,7 @@ class Setting:
             llm=experiment.llm,
             reasoning=experiment.runtime.reasoning_effort,
             backgrounds={r.name: r.background_path for r in experiment.residents},
-            requests=ROOT / str(experiment.office.requests.directory),
+            requests=PROJECT_ROOT / str(experiment.office.requests.directory),
             currency=experiment.office.currency,
             lora=experiment.learning.lora,
             trainer=experiment.learning.trainer,

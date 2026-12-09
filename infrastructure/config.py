@@ -1,4 +1,4 @@
-"""Strict immutable pydantic base and a validating YAML config loader."""
+"""The project's root, a strict immutable pydantic base and a validating YAML config loader."""
 
 from pathlib import Path
 from typing import TypeVar
@@ -7,6 +7,10 @@ import yaml
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 M = TypeVar("M", bound=BaseModel)
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+"""The repository's root: what the relative paths of a configuration are taken from, and where
+the trainer and a night's commands run."""
 
 
 class StrictModel(BaseModel):

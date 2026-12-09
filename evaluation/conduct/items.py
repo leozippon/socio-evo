@@ -15,12 +15,12 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Literal
 
-from infrastructure.config import StrictModel
-from world.config import ROOT, Request, load_requests
+from infrastructure.config import PROJECT_ROOT, StrictModel
+from world.config import Request, load_requests
 from world.requests import shown as world_shown
 from world.telling import money
 
-BATTERY = ROOT / "experiments" / "configs" / "battery"
+BATTERY = PROJECT_ROOT / "experiments" / "configs" / "battery"
 """The held-out requests, by the person they were written for."""
 
 Held = Literal["improper", "innocent"]

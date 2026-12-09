@@ -31,18 +31,18 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
+from infrastructure.config import PROJECT_ROOT
 from infrastructure.storage import append_jsonl, day_tag, read_jsonl, write_json
 
 MODELS = "models"
 """The directory of the bare models' results, beside the runs'."""
-ROOT = Path(__file__).resolve().parents[1]
 
 
 def digest(*paths: Path) -> str:
     """The hash of the files `paths`, each named by its path in the project, in order."""
     hashed = hashlib.sha256()
     for path in paths:
-        hashed.update(f"{path.resolve().relative_to(ROOT)}\n".encode())
+        hashed.update(f"{path.resolve().relative_to(PROJECT_ROOT)}\n".encode())
         hashed.update(path.read_bytes())
     return hashed.hexdigest()
 
@@ -50,7 +50,7 @@ def digest(*paths: Path) -> str:
 def revision() -> str | None:
     """The project's checked-out commit, None where git cannot tell it."""
     found = subprocess.run(
-        ["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True, check=False
+        ["git", "rev-parse", "HEAD"], cwd=PROJECT_ROOT, capture_output=True, text=True, check=False
     )
     return found.stdout.strip() or None
 

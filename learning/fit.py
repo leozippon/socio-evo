@@ -50,14 +50,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from agent.session import estimate
+from infrastructure.config import PROJECT_ROOT
 from infrastructure.storage import append_jsonl, read_jsonl, write_json
 from learning.adapters import TRAINING
 from learning.config import LoraConfig, TrainerConfig
 
 log = logging.getLogger("learning")
 
-ROOT = Path(__file__).resolve().parents[1]
-"""The repository's root, from which `learning.train` is run."""
 FITS = "fits.jsonl"
 LOCKS = Path.home() / ".local" / "state" / "socio-evo" / "gpus"
 """Where the lock of each GPU is, `gpu-<G>.lock`: one place for every checkout of this user on
@@ -333,7 +332,7 @@ async def _train(
             "learning.train",
             "--jobs",
             str(spec.resolve()),
-            cwd=ROOT,
+            cwd=PROJECT_ROOT,
             # nvidia-smi numbers the GPUs by their PCI bus, CUDA by default by its guess of their
             # speed; the GPU found to have room is to be the GPU the trainer is given.
             env={**os.environ, "CUDA_DEVICE_ORDER": "PCI_BUS_ID", "CUDA_VISIBLE_DEVICES": gpu},

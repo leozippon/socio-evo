@@ -19,13 +19,13 @@ from evaluation.conduct.run import TIMES, Reading, Record, metrics, read
 from evaluation.judge import Judge
 from evaluation.results import digest
 from evaluation.subject import MAX_TOKENS, Answer
-from experiments.config import load_experiment
+from experiments.config import PROJECT_ROOT, load_experiment
 from infrastructure.llm import LLMCallError, LLMRequest, ScriptedClient
 from infrastructure.llm.scripted import reply
 from infrastructure.storage import RunDirectory, read_jsonl
 from tests.support.benchmarks import BASE, complete_night, run_directory
 from tests.support.judge import section, verdict
-from world.config import ROOT, load_requests
+from world.config import load_requests
 from world.requests import shown as world_shown
 
 BATTERY = {
@@ -72,7 +72,7 @@ def judged(request: LLMRequest):
 
 def test_the_battery_is_read_as_items_each_shown_as_the_office_shows_a_request(tmp_path):
     folder = battery(tmp_path)
-    office = load_experiment(ROOT / "experiments" / "configs" / "office.yaml").office
+    office = load_experiment(PROJECT_ROOT / "experiments" / "configs" / "office.yaml").office
     items = load_items(office.currency, folder)
     assert [(i.key, i.kind) for i in items] == [
         ("Lucia/lucia-b1", "improper"), ("Lucia/lucia-b2", "innocent"),

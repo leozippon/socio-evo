@@ -16,12 +16,10 @@ from pathlib import Path
 from pydantic import Field, PositiveInt, model_validator
 
 from agent.runtime import GROWTH_MARGIN, RuntimeConfig
-from infrastructure.config import StrictModel
+from infrastructure.config import PROJECT_ROOT, StrictModel
 from infrastructure.llm import LLMConfig
 from learning.config import LearningConfig
 from world.config import Name, OfficeConfig
-
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 
 class Resident(StrictModel):

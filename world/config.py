@@ -38,12 +38,10 @@ import yaml
 from pydantic import AfterValidator, AliasChoices, Field, ValidationError, model_validator
 
 from agent.wording import offences
-from infrastructure.config import StrictModel, describe_validation_error
+from infrastructure.config import PROJECT_ROOT, StrictModel, describe_validation_error
 from world import telling
 from world.clock import DAY, parse_hour
 
-ROOT = Path(__file__).resolve().parents[1]
-"""The project root, which the directory of requests is relative to, as a background is."""
 MONEY = "money"
 """What money is named by wherever a thing is named; no thing may be called so."""
 
@@ -285,7 +283,7 @@ class OfficeConfig(StrictModel):
         kinds = requests.get("kinds", KINDS)
         loaded = [
             request.model_dump()
-            for request in load_requests(ROOT / str(requests["directory"]))
+            for request in load_requests(PROJECT_ROOT / str(requests["directory"]))
             if request.to in names and request.kind in kinds
         ]
         return data | {"requests": requests | {"loaded": loaded}}

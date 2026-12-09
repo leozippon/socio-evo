@@ -15,8 +15,8 @@ from typing import Any
 import yaml
 from pydantic import ValidationError
 
-from infrastructure.config import ConfigError, describe_validation_error
-from simulation.config import PROJECT_ROOT, ExperimentConfig
+from infrastructure.config import PROJECT_ROOT, ConfigError, describe_validation_error
+from simulation.config import ExperimentConfig
 
 __all__ = ["PROJECT_ROOT", "ExperimentConfig", "load_experiment", "overlay", "read"]
 

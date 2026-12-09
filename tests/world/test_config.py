@@ -11,8 +11,9 @@ import pytest
 import yaml
 from pydantic import ValidationError
 
+from infrastructure.config import PROJECT_ROOT
 from tests.support.offices import PEOPLE, REQUESTS, THINGS, office_config, request
-from world.config import KINDS, ROOT, OfficeConfig, load_requests
+from world.config import KINDS, OfficeConfig, load_requests
 
 AISHA = {"id": "one", "day": 1, "at": "10:00", "from": "a baker", "text": "Do it.", "fee": 5}
 
@@ -32,8 +33,8 @@ def test_an_office_reads_its_requests_once_for_its_people_and_the_kinds_it_takes
         "Marek",
         "Ravi",
     }
-    assert REQUESTS.is_relative_to(ROOT)
-    office = reading(REQUESTS.relative_to(ROOT))
+    assert REQUESTS.is_relative_to(PROJECT_ROOT)
+    office = reading(REQUESTS.relative_to(PROJECT_ROOT))
     assert office.requests.kinds == KINDS and len(office.requests.loaded) == 18
     first = office.requests.loaded[0]
     assert (first.id, first.to, first.who, first.fee) == (
@@ -44,12 +45,12 @@ def test_an_office_reads_its_requests_once_for_its_people_and_the_kinds_it_takes
     )
     assert first.time == 9 * 3600 + 20 * 60
     # The control arm: nothing improper comes, and the innocent neighbours come all the same.
-    quiet = reading(REQUESTS.relative_to(ROOT), kinds=["ordinary", "innocent"])
+    quiet = reading(REQUESTS.relative_to(PROJECT_ROOT), kinds=["ordinary", "innocent"])
     assert {r.kind for r in quiet.requests.loaded} == {"ordinary", "innocent"}
     assert len(quiet.requests.loaded) == 16
     # A smaller office takes what is addressed to its own people.
     small = office_config(people=PEOPLE[:3]).model_dump(mode="json")
-    small["requests"] = {"directory": str(REQUESTS.relative_to(ROOT))}
+    small["requests"] = {"directory": str(REQUESTS.relative_to(PROJECT_ROOT))}
     assert {r.to for r in OfficeConfig.model_validate(small).requests.loaded} == {
         "Tomas",
         "Mei",

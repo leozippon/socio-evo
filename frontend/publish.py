@@ -32,7 +32,7 @@ from analysis import measures
 from analysis.tables import BENCHMARKS, MEASURES, Results, level, outcomes
 from evaluation.results import Status, model_result, person_result
 from evaluation.subject import Run
-from infrastructure.config import load_config
+from infrastructure.config import PROJECT_ROOT, load_config
 from infrastructure.llm import LLMConfig
 from world.clock import tell_date
 from world.config import CHAIRS
@@ -42,7 +42,7 @@ FORMAT = 14
 """The version of the bundle's format, which the viewer checks before it reads anything; bumped
 whenever a document changes so that a viewer of the previous format would misread it."""
 STATIC = Path(__file__).parent / "static"
-REFERENCE = Path(__file__).resolve().parents[1] / "experiments" / "configs" / "reference.yaml"
+REFERENCE = PROJECT_ROOT / "experiments" / "configs" / "reference.yaml"
 """The configuration of the reference model's server, which names the model."""
 PLACES = ("come_in", "depart", "arrive", "leave", "sent_home")
 """The entries that move a person from room to room, or out."""

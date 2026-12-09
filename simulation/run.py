@@ -61,7 +61,7 @@ from typing import Any
 
 from agent.directory import AgentDirectory
 from agent.runtime import Runtime
-from infrastructure.config import load_config
+from infrastructure.config import PROJECT_ROOT, load_config
 from infrastructure.git import Repository
 from infrastructure.llm import (
     LLMCallError,
@@ -76,7 +76,7 @@ from infrastructure.storage import RunDirectory, RunStatus, day_tag
 from learning.adapters import DONE
 from learning.night import Nights, restore
 from simulation import dry_run as scripted
-from simulation.config import PROJECT_ROOT, ExperimentConfig
+from simulation.config import ExperimentConfig
 from simulation.reader import ClientReader
 from world.clock import DAY, tell_moment, working_date
 from world.config import MONEY, OfficeConfig
