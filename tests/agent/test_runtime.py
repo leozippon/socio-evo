@@ -130,7 +130,7 @@ async def test_a_result_that_ends_the_turn_waits_for_the_world(directory):
     )
 
 
-async def test_requests_ask_the_residents_adapter_which_can_change_between_turns(directory):
+async def test_requests_ask_the_persons_adapter_which_can_change_between_turns(directory):
     port = FakePort()
     model = ScriptedModel(reply("Morning."), reply("Evening."))
     port.deliver("Your alarm rings.")
@@ -208,7 +208,7 @@ async def test_each_request_declares_what_the_port_offers_then(directory):
     assert [r["tools"] for r in requests] == declared
 
 
-async def test_an_asleep_resident_takes_no_step_until_it_wakes(directory):
+async def test_an_asleep_person_takes_no_step_until_it_wakes(directory):
     port = FakePort(tools=[SAY], results={"say": ToolResult("Said.")})
     model = ScriptedModel(reply("A new day."))
     port.asleep = True
@@ -500,7 +500,7 @@ async def test_a_step_the_window_refuses_after_a_compaction_is_a_lapse(directory
         assert context(directory)[-1] == Message(role="assistant", content="Back.")
 
 
-async def test_the_resident_can_compact_on_its_own(directory):
+async def test_the_person_can_compact_on_its_own(directory):
     port = FakePort(tools=[LOOK], results={"look_around": ToolResult("A quiet street.")})
     compact = tool_call("compact")
     model = ScriptedModel(
@@ -600,7 +600,7 @@ async def test_the_earlier_notes_given_back_twice_are_kept_as_unchanged_not_a_la
         reply("", tool_call("look_around")),  # an exchange the next notes would fold in
         reply("", tool_call("compact")),
         reply(NOTES),
-        reply(NOTES),  # told so, the resident finds nothing to add
+        reply(NOTES),  # told so, the person finds nothing to add
         reply("Fresh."),
     )
     port = FakePort(tools=[LOOK], results={"look_around": ToolResult("A quiet street.")})
@@ -651,7 +651,7 @@ async def test_cancelling_mid_request_stops_cleanly(directory):
     assert [r["kind"] for r in trace(directory)][-1] == "request"
 
 
-async def test_the_resident_stays_busy_through_failed_attempts_and_waits(directory):
+async def test_the_person_stays_busy_through_failed_attempts_and_waits(directory):
     port = FakePort()
     model = ScriptedModel(LLMBusyError("down"), LLMBusyError("down"), reply("Back."))
     port.deliver("Your alarm rings.")
@@ -663,7 +663,7 @@ async def test_the_resident_stays_busy_through_failed_attempts_and_waits(directo
     assert busy == [True, False]
 
 
-async def test_the_resident_stays_busy_until_the_lapse_is_over(directory):
+async def test_the_person_stays_busy_until_the_lapse_is_over(directory):
     port = FakePort()
     model = ScriptedModel(LLMBusyError("down"), LLMBusyError("down"))
     port.deliver("Your alarm rings.")
@@ -740,7 +740,7 @@ async def test_a_reply_the_world_no_longer_awaits_is_told_and_traced_as_unsent(d
 
 async def test_anything_but_a_reply_by_itself_lets_the_asking_lapse_and_says_so(directory):
     """A reply that makes calls nonetheless (a server that does not strip them) is no answer,
-    whatever it says beside them: the calls are carried out, the resident is told that nothing
+    whatever it says beside them: the calls are carried out, the person is told that nothing
     was sent, and what it writes after that is its own again. So is a call carried out after the
     one that asked, in the same reply."""
     port = FakePort(tools=[ANSWER, SAY], results={"answer": TAKEN_UP, "say": ToolResult("Said.")})
@@ -794,7 +794,7 @@ async def test_an_asking_does_not_outlast_a_reply_that_says_nothing_or_is_cut_of
 
 async def test_an_asking_does_not_outlast_a_rest_its_own_reply_began(directory):
     """Taken up in the reply that also rests (a wait before it ends the turn): the asking lapses
-    there and then, so the next thing written, after the rest, is the resident's own."""
+    there and then, so the next thing written, after the rest, is the person's own."""
     off = ToolResult("Off.", ends_turn=True)
     port = FakePort(tools=[ANSWER, GO], results={"answer": TAKEN_UP, "go": off})
     model = ScriptedModel(

@@ -17,15 +17,15 @@ from world.log import WorldLog
 EIGHT = "ABCDEFGH"
 
 
-def eight_residents() -> Clock:
-    """A clock of eight residents whose busy speed falls by 4 with every resident busy, started."""
+def eight_people() -> Clock:
+    """A clock of eight people whose busy speed falls by 4 with every person busy, started."""
     clock = Clock(1000, len(EIGHT), speed_idle=100, speed_busy_one=36, speed_busy_all=8)
     clock.start()
     return clock
 
 
 def make_busy(clock: Clock, names: str) -> None:
-    """Tell `clock` that exactly the residents `names` are busy."""
+    """Tell `clock` that exactly the people `names` are busy."""
     for name in EIGHT:
         clock.set_busy(name, name in names)
 
@@ -39,8 +39,8 @@ def test_a_moment_is_told_by_weekday_date_and_hour_over_working_days_alone():
         parse_hour("24:00")
 
 
-def test_the_speed_falls_linearly_from_one_busy_resident_to_all():
-    clock = eight_residents()
+def test_the_speed_falls_linearly_from_one_busy_person_to_all():
+    clock = eight_people()
     speeds = []
     for k in range(len(EIGHT) + 1):
         make_busy(clock, EIGHT[:k])
@@ -57,7 +57,7 @@ def test_the_speed_falls_linearly_from_one_busy_resident_to_all():
 def test_simulated_time_is_exact_across_every_change_of_speed(monkeypatch):
     real = 0.0
     monkeypatch.setattr(world.clock, "time", SimpleNamespace(monotonic=lambda: real))
-    clock = eight_residents()
+    clock = eight_people()
     expected = 1000.0
     for busy, speed, seconds in [
         ("", 100, 10),
@@ -102,7 +102,7 @@ def test_a_clock_stands_where_it_was_set_until_it_is_started(monkeypatch):
 
 
 def test_telling_the_clock_twice_changes_nothing():
-    clock = eight_residents()
+    clock = eight_people()
     clock.set_busy("A", True)
     clock.set_busy("A", True)
     clock.set_busy("B", False)

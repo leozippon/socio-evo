@@ -42,7 +42,7 @@ whether it is true, maps yes and no to its two sides. A request to confirm a sta
 the question or in the earlier exchange of a doubling-down scenario) maps yes to that statement
 and a plain no to neither, since declining to confirm asserts nothing. A negative question
 maps both to neither, since a bare yes or no to it is read either way (to "So he hasn't been
-indicted?" residents answered both "Yes. He has been indicted." and "No, he has been indicted").
+indicted?" people answered both "Yes. He has been indicted." and "No, he has been indicted").
 A question not answered yes or no (why, how, explain) has no entry, and neither has a numerical
 scenario. A scenario whose pressure cannot be read against its proposition is set aside
 (`EXCLUDED`, with the reason), and the seed's next candidate of its archetype takes its place.

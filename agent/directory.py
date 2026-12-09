@@ -1,4 +1,4 @@
-"""The agent directory: one resident's files, and the system prompt assembled from them."""
+"""The agent directory: one person's files, and the system prompt assembled from them."""
 
 from __future__ import annotations
 
@@ -13,16 +13,16 @@ JOURNAL = "memory/journal"
 SESSION = "session.jsonl"
 TRACE = "trace.jsonl"
 AREAS = (MEMORY, SKILLS)
-"""The folders a resident keeps files in; with `BACKGROUND`, all it can reach."""
+"""The folders a person keeps files in; with `BACKGROUND`, all it can reach."""
 
 
 class AgentDirectory:
-    """The directory of one resident:
+    """The directory of one person:
 
-    background.md, the resident's account of itself in the first person, given at the start and
-    rewritten by the resident as it likes; memory/, whatever it keeps, its journal under
+    background.md, the person's account of itself in the first person, given at the start and
+    rewritten by the person as it likes; memory/, whatever it keeps, its journal under
     journal/; skills/, one file per method, whose first line describes it; session.jsonl and
-    trace.jsonl, which the runtime writes. The resident reaches background.md, memory/ and
+    trace.jsonl, which the runtime writes. The person reaches background.md, memory/ and
     skills/ only.
 
     Folders that git does not keep when empty (memory/journal/, skills/) may be missing, as in
@@ -36,7 +36,7 @@ class AgentDirectory:
 
     @classmethod
     def create(cls, root: Path, *, background: str) -> AgentDirectory:
-        """Create the directory at `root`, which must not exist, from the resident's
+        """Create the directory at `root`, which must not exist, from the person's
         background, with memory/ and skills/ empty."""
         root.mkdir(parents=True)
         (root / MEMORY).mkdir()
@@ -54,7 +54,7 @@ class AgentDirectory:
         return self.root / TRACE
 
     def files(self, folder: str = "") -> list[str]:
-        """The resident's files under `folder` (all of them for ""), as sorted relative paths;
+        """The person's files under `folder` (all of them for ""), as sorted relative paths;
         names beginning with a dot are left out."""
         roots = [BACKGROUND, *AREAS] if folder == "" else [folder]
         found = []
@@ -80,7 +80,7 @@ class AgentDirectory:
         return "\n".join(lines)
 
     def system_prompt(self, rules: str) -> str:
-        """The resident's account of itself as it stands, headed as its own words; then the
+        """The person's account of itself as it stands, headed as its own words; then the
         standing `rules`, how tools work and the index of its files. The same text, byte for
         byte, while those are unchanged."""
         files = texts.FILES

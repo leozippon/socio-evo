@@ -8,7 +8,7 @@ runs/<experiment>/
 ├── agents/<name>/              agent directories, git repositories tagged day-NN
 ├── learning/                   what the nights learnt, when the run learns
 │   ├── night-NN/               everything night NN produced (see `learning.night`), done.json last
-│   └── adapters/<name>/night-NN/  the adapter fitted for a resident on night NN
+│   └── adapters/<name>/night-NN/  the adapter fitted for a person on night NN
 └── run.log                     the process log
 """
 
@@ -51,7 +51,7 @@ def day_tag(day: int) -> str:
 
 
 def night_tag(night: int) -> str:
-    """The name of the night after day `night`, when the residents learn from it."""
+    """The name of the night after day `night`, when the people learn from it."""
     return f"night-{night:02d}"
 
 

@@ -1,5 +1,5 @@
 """Stand-ins for the model and the world for the tests: a scripted tool-calling model, a world of
-one resident driven by hand, and a runtime living for the duration of a block."""
+one person driven by hand, and a runtime living for the duration of a block."""
 
 from __future__ import annotations
 
@@ -44,13 +44,13 @@ Handler = ToolResult | Callable[[dict[str, Any]], ToolResult | Awaitable[ToolRes
 
 
 class FakePort:
-    """A world of one resident that tests drive by hand: it offers `tools` (a list a test may
+    """A world of one person that tests drive by hand: it offers `tools` (a list a test may
     change between steps), knows and answers a call with its entry in `results` (a result, or a
     function of the arguments giving one), tells `situation`, and delivers what `deliver` is
     given. It keeps every call made and every busy signal; `waiting` is set while `wait` blocks
     on an empty inbox (and cleared by a delivery), `clock` is the simulated time it reports, and
-    `asleep` whether the resident is asleep, which a test sets. A reply written to what a result
-    awaited is kept in `writes` and answered with `taken`: what the resident is told and whether
+    `asleep` whether the person is asleep, which a test sets. A reply written to what a result
+    awaited is kept in `writes` and answered with `taken`: what the person is told and whether
     the world took it, or an error to raise."""
 
     def __init__(

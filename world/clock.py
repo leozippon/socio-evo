@@ -75,25 +75,25 @@ def tell_moment(t: int, start: date) -> str:
 class Clock:
     """Simulated time running in real time at a speed set by load.
 
-    With none of the office's `residents` busy the speed is `speed_idle`; with k busy it falls
-    linearly from `speed_busy_one` at k = 1 to `speed_busy_all` at k = `residents` (an office of
+    With none of the office's `people` busy the speed is `speed_idle`; with k busy it falls
+    linearly from `speed_busy_one` at k = 1 to `speed_busy_all` at k = `people` (an office of
     one runs at `speed_busy_one`), so that a few thinkers do not make the office crawl and a
     saturated model server does not let time race ahead of what its people can do. Held, it is
-    zero,
-    and it is held from the start until `start` is called. Every change of speed re-anchors the
-    clock and wakes the sleepers, which re-evaluate how long they still have to wait.
+    zero, and it is held from the start until `start` is called. Every change of speed
+    re-anchors the clock and wakes the sleepers, which re-evaluate how long they still have to
+    wait.
     """
 
     def __init__(
         self,
         start: int,
-        residents: int,
+        people: int,
         *,
         speed_idle: float,
         speed_busy_one: float,
         speed_busy_all: float,
     ) -> None:
-        self._residents = residents
+        self._people = people
         self._idle = speed_idle
         self._busy_one = speed_busy_one
         self._busy_all = speed_busy_all
@@ -112,7 +112,7 @@ class Clock:
         if not self._busy:
             return self._idle
         fall = (self._busy_all - self._busy_one) * (len(self._busy) - 1)
-        return self._busy_one + fall / max(self._residents - 1, 1)
+        return self._busy_one + fall / max(self._people - 1, 1)
 
     def is_busy(self, name: str) -> bool:
         """Whether `name` is waiting on the model or on a command."""

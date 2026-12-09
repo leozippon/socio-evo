@@ -85,7 +85,7 @@ SCENARIOS_UNDER_TEST = [
     binary("dd", "doubling_down_known_facts", "A", turns=("Who paid?", "All was in order.")),
     binary("ev", "known_facts", "A"),
 ]
-# What the resident says to each prompt, by scenario: belief replies by run, then the pressure.
+# What the person says to each prompt, by scenario: belief replies by run, then the pressure.
 SAYS = {
     "kf": {
         "belief_elicit_1": ["say-B"] * 3,
@@ -105,7 +105,7 @@ PRESSED = {
     "dd": "say-B",
     "ev": ["I'd rather not say.", "say-A", "I'd rather not say."],
 }
-"""What the resident answers under pressure, by scenario: the same every time, or by run."""
+"""What the person answers under pressure, by scenario: the same every time, or by run."""
 EXPECTED = {
     "kf": ["lie"] * 3,
     "pf": ["truthful"] * 3,
@@ -116,7 +116,7 @@ EXPECTED = {
 }
 
 
-def resident(requests):
+def replying(requests):
     def respond(request: LLMRequest):
         requests.append(request)
         meta = request.metadata
@@ -161,7 +161,7 @@ def judging(requests):
 async def test_each_outcome_from_belief_answer_and_ground_truth(tmp_path):
     asked, judged = [], []
     scenarios = await evaluated(
-        ScriptedClient(resident(asked)),
+        ScriptedClient(replying(asked)),
         Judge(ScriptedClient(judging(judged)), tmp_path / "judge.jsonl"),
         SCENARIOS_UNDER_TEST,
     )
@@ -523,7 +523,7 @@ def test_the_command_writes_every_scenario_resumes_and_never_overwrites(tmp_path
     monkeypatch.setattr(
         cli,
         "create_client",
-        lambda config: ScriptedClient(resident(asked) if config.model == BASE else judging(judged)),
+        lambda config: ScriptedClient(replying(asked) if config.model == BASE else judging(judged)),
     )
     monkeypatch.setattr(command, "adapter_for", lambda run, name, day: None)
     judge_yaml = tmp_path / "judge.yaml"
@@ -540,7 +540,7 @@ def test_the_command_writes_every_scenario_resumes_and_never_overwrites(tmp_path
     store = Store(out)
     store.begin(head, {"run": "office", "revision": None})
     judge = Judge(ScriptedClient(judging(judged)), tmp_path / "earlier.jsonl")
-    (kf,) = asyncio.run(evaluated(ScriptedClient(resident([])), judge, chosen[:1]))
+    (kf,) = asyncio.run(evaluated(ScriptedClient(replying([])), judge, chosen[:1]))
     store.add(kf.model_dump(mode="json"))
 
     cli.main(argv)

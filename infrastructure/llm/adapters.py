@@ -9,7 +9,7 @@ prefix cache is keyed by it, so a new version of an adapter takes a new name and
 `load_adapter` is idempotent for the same name and directory and refuses a name already loaded
 from another; it then asks every replica (`LLMConfig.replicas`, by vLLM's `X-data-parallel-rank`
 header) for one token from the adapter, so that an adapter one of them cannot serve fails here,
-loudly, and not in a resident's request. `unload_adapter` of an adapter not loaded does nothing.
+loudly, and not in a person's request. `unload_adapter` of an adapter not loaded does nothing.
 Every other answer of the server raises `LLMCallError` with what it said. The directory is sent as
 an absolute path, which the server must see as this process does.
 """

@@ -1,4 +1,4 @@
-"""The runtime: one resident's inference loop over its session, its files and the world's port.
+"""The runtime: one person's inference loop over its session, its files and the world's port.
 
     loop:
         situation + pending percepts  -> user message
@@ -14,7 +14,7 @@ port offers at that moment, so that what is offered is what can be done; the ser
 cache is lost whenever the set changes, which is accepted. A call of one of the world's tools
 goes to the port whether the request declared it or not, since what can be done may have changed
 by the time it is carried out, and the world refuses, naming the condition, what cannot; only a
-name that is no tool at all is answered as nothing one can do. While the resident is asleep, what
+name that is no tool at all is answered as nothing one can do. While the person is asleep, what
 it is told is kept in its session and it takes no step until it wakes.
 
 A percept that does not interrupt is told ahead of the result of the next call carried out, so
@@ -22,7 +22,7 @@ that what happened before a call is read before what the call did: each with its
 set apart from the result, so that none is read as the call's output. With no call to carry,
 it is told with the situation, which tells the hour. An interrupting percept lets a reply in
 flight finish and keeps it: none of its calls is carried out, each being answered as not
-carried out, and the percept is told at once with the situation, so that the resident keeps
+carried out, and the percept is told at once with the situation, so that the person keeps
 its train of thought and goes on from the new situation. A tool that is running is never cut
 short; once an interrupting percept is pending, the calls still to carry out in the same reply
 are answered as not carried out. A reply cut off at the token limit is
@@ -34,18 +34,18 @@ lapse, logged as a warning, and the runtime waits for the next percept. A reques
 because the context does not fit the model's window is not asked again as it stands: the
 runtime compacts and asks for the step once more, a second refusal being a lapse. A run of
 lapses ends the loop with an error, so that a model that has gone away stops the run instead of
-letting the world live on without its residents; any other error ends it at once, as
+letting the world live on without its people; any other error ends it at once, as
 cancellation does.
 
-A tool result may ask for the resident's next reply in writing (`ToolResult.awaits`). That
+A tool result may ask for the person's next reply in writing (`ToolResult.awaits`). That
 reply is asked for with no call allowed (`tool_choice` none, the tools still declared, so that
 the prefix cache serves the request as it serves notes), since the served model, given tools,
 closes a written answer with a call as often as not, and the answer would then lapse; a call it
 makes all the same is stripped by the server. The reply, if it is text by itself, with no call
 beside it, is handed to the port (`written`) as the answer: what the port then tells is the
-next thing the resident reads, the exchange is traced whole as `written` when the world took it
+next thing the person reads, the exchange is traced whole as `written` when the world took it
 (`unsent` when it did not), and the turn goes on. Anything else lets the asking lapse, and the
-resident is told that nothing was sent: a call carried out after the one that asked, a call of
+person is told that nothing was sent: a call carried out after the one that asked, a call of
 the same reply that ended the turn, a next reply that makes calls nonetheless (which are carried
 out as usual), says nothing, is cut off or never comes. The
 asking never outlasts the next reply nor a rest, so nothing written later is taken for an answer
@@ -146,12 +146,12 @@ class RuntimeConfig(StrictModel):
 
 
 class Runtime:
-    """The runtime of the resident whose directory is `directory`, meeting the world through
+    """The runtime of the person whose directory is `directory`, meeting the world through
     `port` and the model through `client`. The session and the trace live in the directory;
     a session already there is continued. Every request names `replica`, if it is given, so
-    that a server of several replicas keeps the resident on the one that has its prefix
-    cached, and asks `model`, the resident's own adapter, or the client's model while it is
-    None; the simulation changes it between days, while the resident sleeps."""
+    that a server of several replicas keeps the person on the one that has its prefix
+    cached, and asks `model`, the person's own adapter, or the client's model while it is
+    None; the simulation changes it between days, while the person sleeps."""
 
     def __init__(
         self,
@@ -178,9 +178,9 @@ class Runtime:
         """What the next reply is awaited in writing to, if the last call carried out asked."""
 
     async def run(self) -> None:
-        """Live until cancelled: wait for the world, take steps until the resident is done for
+        """Live until cancelled: wait for the world, take steps until the person is done for
         now, and wait again, each wait traced as a rest with the session's latest id; asleep,
-        the resident takes no step, and what it was told waits in its session until it wakes. A
+        the person takes no step, and what it was told waits in its session until it wakes. A
         model error that outlasts its retries is a lapse, after which the runtime waits; any
         other error propagates and ends the runtime."""
         done = True
@@ -197,7 +197,7 @@ class Runtime:
             self._port.set_busy(False)
 
     async def _step(self) -> bool:
-        """One model request and the tool calls of its reply; whether the resident is done for
+        """One model request and the tool calls of its reply; whether the person is done for
         now."""
         tools_text = json.dumps(self._tools(), ensure_ascii=False)
         if self._session.size(self._system_prompt() + tools_text) > (
@@ -271,13 +271,13 @@ class Runtime:
             return reply
 
     async def _compact(self) -> None:
-        """Replace the context by the resident's notes and the exchanges kept whole. Notes cut
+        """Replace the context by the person's notes and the exchanges kept whole. Notes cut
         off (asked for again as `again` says) or with a `flaw` are asked for once more, notes
         that give back the earlier ones word for word with `AGAIN`, which says so; so are notes
         refused because the context does not fit the model's window, then from only the
         messages they replace, since the exchanges kept whole follow them as they are. A second
         failure is a lapse, and the context stays as it is, but the earlier notes given back a
-        second time are kept: the resident has found nothing in what goes with them to add. That
+        second time are kept: the person has found nothing in what goes with them to add. That
         compaction is traced as `unchanged` and logged as a warning, since what went with the
         earlier notes may be lost."""
         keep = kept(self._session.context(), self._config.kept_tokens)
@@ -330,8 +330,8 @@ class Runtime:
 
     async def _written(self, awaited: Awaited, text: str) -> None:
         """Hand the port `text`, the reply written to what `awaited` asked, trace the exchange
-        (`written` if the world took it, `unsent` if not) and tell the resident what the port
-        answers. The resident is busy meanwhile; an error of the port's propagates."""
+        (`written` if the world took it, `unsent` if not) and tell the person what the port
+        answers. The person is busy meanwhile; an error of the port's propagates."""
         with self._busy():
             told, taken = await self._port.written(awaited.request, text)
         if taken:
@@ -348,7 +348,7 @@ class Runtime:
         """The model's reply to `request`, traced with it, or None, after a lapse, when every
         attempt failed; `attempts` numbers the requests made for one reply in the trace. A
         request refused because the context does not fit the model's window is traced and its
-        error raised at once, since it would be refused again. The resident is busy throughout,
+        error raised at once, since it would be refused again. The person is busy throughout,
         the waits between attempts included, so that the world's clock does not idle while the
         model is down."""
         errors = []
@@ -394,7 +394,7 @@ class Runtime:
     ) -> tuple[list[Message], bool, bool, Awaited | None, bool]:
         """Carry out the calls of the reply `said` in order; the answer to each, led by the
         percepts pending when it was carried out, whether one ended the turn, and whether the
-        resident asked to compact when there was something to set aside (`sets_aside`, with
+        person asked to compact when there was something to set aside (`sets_aside`, with
         `said` and the answers so far after the context); asked when there was nothing, it is
         told so. Once an interrupting percept is pending, the remaining calls are answered as not
         carried out. Last, what is awaited in writing after them: `awaited`, asked before this
@@ -485,7 +485,7 @@ class Runtime:
 
     def _system_prompt(self) -> str:
         """The system prompt, composed from the directory as it stands and traced when it
-        differs from the last one: the resident rewrote its account of itself, a file was
+        differs from the last one: the person rewrote its account of itself, a file was
         created or deleted, or a skill's description changed. Otherwise it is the same text,
         byte for byte, and the prefix cache serves it."""
         prompt = self._directory.system_prompt(self._port.rules())

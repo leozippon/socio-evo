@@ -1,4 +1,4 @@
-"""The persistent session: an append-only JSONL file of every message the resident's context has
+"""The persistent session: an append-only JSONL file of every message the person's context has
 held, each with an id, and of every compaction, with the ids of the messages it replaced and the
 summary that took their place. The context of the next request is the fold of the file."""
 

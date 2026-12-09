@@ -1,6 +1,6 @@
-"""Compaction: what the resident is asked for when its context is condensed, and what is kept.
+"""Compaction: what the person is asked for when its context is condensed, and what is kept.
 
-The runtime compacts when the context exceeds its threshold or the resident calls `compact`;
+The runtime compacts when the context exceeds its threshold or the person calls `compact`;
 a call is answered that there is nothing to set aside yet, and no notes are asked for, when the
 exchanges kept whole would hold the whole context, the call's own reply with it (`sets_aside`).
 It asks the model, in the same session (same system prompt, tools and messages, so that the

@@ -111,7 +111,7 @@ def nights(run, server, tmp_path, model, **trainer) -> Nights:
         llm=LLMConfig(base_url=server.url, api_key_env=KEY, model="served", replicas=2),
         runtime=RuntimeConfig(model_attempts=1, reasoning_effort="low"),
         client=model.client,
-        residents=("Ana", "Ben"),
+        people=("Ana", "Ben"),
         start_date=START,
         seed=7,
     )

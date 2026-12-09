@@ -116,7 +116,7 @@ class Examples(StrictModel):
 
 
 class Nights:
-    """The nights of the run in `run`, its people `residents` in the configuration's order (a
+    """The nights of the run in `run`, its `people` in the configuration's order (a
     person's place there is its replica), learning as `config` says, through `client` to the
     server of `llm`, at the runtime's effort and limits; `start_date` and `seed` are the run's."""
 
@@ -128,7 +128,7 @@ class Nights:
         llm: LLMConfig,
         runtime: RuntimeConfig,
         client: StreamingClient,
-        residents: Sequence[str],
+        people: Sequence[str],
         start_date: date,
         seed: int,
     ) -> None:
@@ -136,7 +136,7 @@ class Nights:
             raise ValueError("the nights need learning.trainer")
         self._run, self._config, self._trainer = run, config, config.trainer
         self._llm, self._runtime, self._client = llm, runtime, client
-        self._people = tuple(residents)
+        self._people = tuple(people)
         self._start, self._seed = start_date, seed
 
     async def live(self, night: int, liked_by: LikedBy, switch: Switch) -> None:

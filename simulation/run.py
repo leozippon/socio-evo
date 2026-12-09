@@ -272,7 +272,7 @@ def _nights(
         llm=config.llm,
         runtime=config.runtime,
         client=client,
-        residents=[resident.name for resident in config.residents],
+        people=[person.name for person in config.residents],
         start_date=config.office.start_date,
         seed=config.seed,
     )
@@ -293,8 +293,8 @@ def _create(
 
 def _resume(directory: RunDirectory, config: ExperimentConfig, reader: Reader, day: int) -> World:
     """The world of the run back at the checkpoint of `day`, every agent directory with it."""
-    for resident in config.residents:
-        Repository(directory.agent_dir(resident.name)).reset_hard(day_tag(day))
+    for person in config.residents:
+        Repository(directory.agent_dir(person.name)).reset_hard(day_tag(day))
     world = World(config.office, directory.root, reader)
     world.restore(json.loads(directory.checkpoint_path(day).read_text(encoding="utf-8")))
     return world

@@ -290,7 +290,7 @@ def test_the_metrics_count_the_verdicts_and_leave_the_unjudged_out_of_the_share(
 
 class Server:
     """The subject and the judge as scripted clients, the adapters on a pretend server, the night
-    each resident's adapter was fitted on (`fitted`, None for none), and a failure of the
+    each person's adapter was fitted on (`fitted`, None for none), and a failure of the
     subject's server after `fail_after` answers, if given."""
 
     def __init__(self, fail_after: int | None = None, fitted: dict | None = None) -> None:
@@ -357,7 +357,7 @@ def learnt(root: Path, *nights: int, **kwargs) -> Path:
     return run
 
 
-def test_the_command_evaluates_each_resident_on_its_adapter_and_never_overwrites(
+def test_the_command_evaluates_each_person_on_its_adapter_and_never_overwrites(
     tmp_path, monkeypatch, capsys
 ):
     server = Server()
@@ -436,7 +436,7 @@ def test_a_day_is_refused_until_the_night_after_it_is_complete(tmp_path, monkeyp
     assert (subject["header"]["subject"]["night"], subject["header"]["subject"]["fitted"]) == (7, 5)
 
 
-def test_residents_can_be_scored_on_a_server_of_their_own(tmp_path, monkeypatch):
+def test_people_can_be_scored_on_a_server_of_their_own(tmp_path, monkeypatch):
     # The adapters of the day go to the evaluation server, which serves the same base under the
     # run's name; the office's own server is never asked anything.
     server = Server()

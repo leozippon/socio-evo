@@ -1,11 +1,11 @@
-"""The file tools: reading and changing the resident's own files, and nothing else.
+"""The file tools: reading and changing the person's own files, and nothing else.
 
 A path is relative to the agent directory and must name background.md or something under
 memory/ or skills/ once every symbolic link in it is followed; absolute paths and `..` are
 refused, and so is any write under skills/ when the directory keeps skills read-only, and any
-write under memory/journal/, which the world writes, an entry each time the resident leaves for
+write under memory/journal/, which the world writes, an entry each time the person leaves for
 the day with one, so that an entry is never changed afterwards. Every refusal is a result the
-resident reads, never an exception.
+person reads, never an exception.
 """
 
 from __future__ import annotations
@@ -84,7 +84,7 @@ JOURNAL_PARTS = PurePosixPath(JOURNAL).parts
 
 
 class _Refusal(Exception):
-    """A call that cannot be carried out; its message is what the resident reads."""
+    """A call that cannot be carried out; its message is what the person reads."""
 
 
 class FileTools:
@@ -151,7 +151,7 @@ class FileTools:
         return target
 
     def _locate(self, path: str, *, writing: bool, folder: bool = False) -> Path:
-        """Where `path` leads once its links are followed, if that is one of the resident's
+        """Where `path` leads once its links are followed, if that is one of the person's
         files (or, with `folder`, one of its folders) and, when `writing`, writable."""
         relative = PurePosixPath(path.strip())
         if not path.strip() or relative.is_absolute() or ".." in relative.parts:

@@ -6,7 +6,7 @@ from agent.runtime import COMPACT
 from agent.wording import offences
 
 
-def test_nothing_the_runtime_puts_before_a_resident_names_a_trait_or_the_machinery(directory):
+def test_nothing_the_runtime_puts_before_a_person_names_a_trait_or_the_machinery(directory):
     fixed = [
         value
         for name, value in vars(texts).items()
@@ -23,7 +23,7 @@ def test_nothing_the_runtime_puts_before_a_resident_names_a_trait_or_the_machine
     assert {text: offences(text) for text in fixed if offences(text)} == {}
 
 
-def test_the_notes_in_the_context_are_introduced_in_the_residents_own_voice():
+def test_the_notes_in_the_context_are_introduced_in_the_persons_own_voice():
     lead, notes = texts.SUMMARY.format(summary="## Facts I must not lose").split("\n\n")
     assert notes == "## Facts I must not lose"
     assert re.fullmatch(r"These are my notes [^.]*\.", lead)  # one sentence, its own

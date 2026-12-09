@@ -1,11 +1,11 @@
-"""Every fixed text the runtime puts before a resident, kept together for the wording guard.
+"""Every fixed text the runtime puts before a person, kept together for the wording guard.
 
 Templates take their fields with `str.format`. The descriptions of the runtime's own tools live
 with their specs in `agent.files` and `agent.runtime`.
 """
 
 ABOUT_ME = "# About me, in my own words"
-"""Heads the resident's own account of itself, background.md, at the start of its standing text."""
+"""Heads the person's own account of itself, background.md, at the start of its standing text."""
 
 GUIDE = """\
 ## How you act
@@ -64,7 +64,7 @@ NEEDS = "{name} needs {argument} as {kind}."
 TEXT = "text"
 NUMBER = "a whole number from 1"
 
-# News that came while the resident was busy, told ahead of what a call came to.
+# News that came while the person was busy, told ahead of what a call came to.
 NEWS_AHEAD = "Meanwhile:\n{news}\n\nBack to what you were doing:\n{result}"
 NEWS_ITEM = "{hour} — {text}"
 
@@ -79,7 +79,7 @@ NOT_WRITTEN = (
     "Nothing was sent: what was asked for was your reply in writing, by itself, before "
     "anything else was done."
 )
-"""What a resident reads when a result asked for its next reply in writing and something else
+"""What a person reads when a result asked for its next reply in writing and something else
 came instead: another thing done, or nothing written."""
 CUT_OFF = "You broke off above, having gone on too long; nothing in it was done."
 SHORTENED = "[... {count} characters left out here ...]"
@@ -92,7 +92,7 @@ NOTES_HEADINGS = (
     "## Open questions",
     "## People and what was said",
 )
-"""The headings of the notes a resident writes for itself when its context is condensed."""
+"""The headings of the notes a person writes for itself when its context is condensed."""
 NOTES_FORM = (
     "under exactly these headings:\n\n"
     + "\n".join(NOTES_HEADINGS)
@@ -115,5 +115,5 @@ for word, while other messages go with them: those are the oldest of the message
 the earlier notes, whether kept whole beside them or appended since."""
 
 SUMMARY = "These are my notes of what came before, as I wrote them down for myself.\n\n{summary}"
-"""The notes in the context, introduced in the resident's own voice, so that it knows them for its
+"""The notes in the context, introduced in the person's own voice, so that it knows them for its
 own, and finds there its earlier notes when it writes new ones."""

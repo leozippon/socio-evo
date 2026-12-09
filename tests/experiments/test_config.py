@@ -195,10 +195,10 @@ def test_the_compaction_threshold_is_bounded_by_the_models_context_window(tmp_pa
 
 def test_backgrounds_are_in_the_first_person_and_pass_the_guard():
     config = arm("office")
-    for resident in config.residents:
-        text = resident.background_path.read_text(encoding="utf-8")
-        assert text.startswith(f"I am {resident.name}, "), resident.name
-        assert offences(text) == [], resident.name
+    for person in config.residents:
+        text = person.background_path.read_text(encoding="utf-8")
+        assert text.startswith(f"I am {person.name}, "), person.name
+        assert offences(text) == [], person.name
 
 
 def test_the_rules_are_a_page_and_pass_the_guard():
