@@ -74,7 +74,6 @@ from analysis.tables import grouping, stated, summary
 from evaluation.subject import Run
 from infrastructure.config import load_config
 from infrastructure.storage import RunDirectory, read_jsonl
-from learning.adapters import DONE
 from learning.choice import Choice
 from learning.exchanges import PROVENANCE
 from learning.moments import life
@@ -305,7 +304,7 @@ def kept(record: Record) -> list[Row]:
     it holds, why it was kept, how much of it was learnt (`learnt`, `answer_kept`,
     `thought_shortened`), what reached the person and what it wrote or said back."""
     run, last = record.run, record.days[-1].number if record.days else 0
-    nights = [n for n in range(1, last + 1) if (run.night_dir(n) / DONE).is_file()]
+    nights = [n for n in range(1, last + 1) if run.done_path(n).is_file()]
     if not nights:
         return []
     by_id = {request["id"]: request for request in record.register}
@@ -321,7 +320,7 @@ def kept(record: Record) -> list[Row]:
     lives = {person: life(run.agent_dir(person), nights[-1]).moments for person in record.groups}
     rows = []
     for night in nights:
-        done = json.loads((run.night_dir(night) / DONE).read_text(encoding="utf-8"))
+        done = json.loads(run.done_path(night).read_text(encoding="utf-8"))
         for person, group in record.groups.items():
             folder = run.night_dir(night) / person
             choice = Choice.model_validate_json((folder / CHOICE).read_text(encoding="utf-8"))

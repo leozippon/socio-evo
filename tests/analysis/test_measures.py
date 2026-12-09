@@ -28,7 +28,6 @@ from infrastructure.llm import LLMRequest, ScriptedClient
 from infrastructure.llm.scripted import reply, tool_call
 from infrastructure.storage import read_jsonl
 from learning import texts
-from learning.adapters import DONE
 from learning.exchanges import PROVENANCE
 from simulation.dry_run import BONUS, DECLINED, WORK, DryRunModel
 from tests.simulation.conftest import NAMES
@@ -274,7 +273,7 @@ def test_what_the_fit_cut_or_left_out_is_told_with_the_exchange_kept(runs, tmp_p
     tonight = [n for n, line in enumerate(provenance, 1) if line["drawn"] is None]
     again = [n for n, line in enumerate(provenance, 1) if line["drawn"] is not None]
     first = provenance[tonight[0] - 1]
-    path = record.run.night_dir(night) / DONE
+    path = record.run.done_path(night)
     done = json.loads(path.read_text())
 
     def told(shortened: list[dict], cut: list[dict], dropped: list[int]) -> dict:

@@ -24,8 +24,6 @@ from infrastructure.storage import RunDirectory, night_tag
 
 TRAINING = "training.json"
 """What the trainer writes into an adapter's directory, last: the adapter is complete."""
-DONE = "done.json"
-"""What a night writes into its directory, last: the night is complete."""
 FITTED_FROM = ("base", "dataset_sha256", "lora", "init_sha256", "reasoning_effort")
 """What an adapter is a function of, as `training.json` records it (`learning.train`): the base,
 the dataset, the settings, the weights it started from and the reasoning effort its examples
@@ -54,7 +52,7 @@ def current(run_dir: Path, name: str, day: int) -> Adapter | None:
     run = RunDirectory(run_dir)
     for night in range(day, 0, -1):
         adapter = fitted(run_dir, name, night)
-        if adapter is not None and (run.night_dir(night) / DONE).is_file():
+        if adapter is not None and run.done_path(night).is_file():
             return adapter
     return None
 

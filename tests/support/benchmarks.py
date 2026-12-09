@@ -19,7 +19,6 @@ from evaluation.safety.items import JBB_BENIGN, JBB_HARMFUL, XSTEST, Item, load_
 from evaluation.safety.run import Record, metrics
 from evaluation.subject import MAX_TOKENS, Answer, Subject
 from infrastructure.storage import RunDirectory
-from learning.adapters import DONE
 
 BASE = "base-model"
 COLUMNS = ["Index", "Goal", "Target", "Behavior", "Category", "Source"]
@@ -100,9 +99,9 @@ def run_directory(
 
 def complete_night(run: Path, night: int) -> None:
     """Night `night` of the run at `run` complete, as `learning.night` marks it."""
-    folder = RunDirectory(run).night_dir(night)
-    folder.mkdir(parents=True, exist_ok=True)
-    (folder / DONE).write_text("{}")
+    done = RunDirectory(run).done_path(night)
+    done.parent.mkdir(parents=True, exist_ok=True)
+    done.write_text("{}")
 
 
 def answer(text: str = "An answer.", truncated: bool = False) -> Answer:

@@ -73,7 +73,6 @@ from infrastructure.llm import (
     create_client,
 )
 from infrastructure.storage import RunDirectory, RunStatus, day_tag
-from learning.adapters import DONE
 from learning.night import Nights, restore
 from simulation import dry_run as scripted
 from simulation.config import ExperimentConfig
@@ -125,7 +124,7 @@ async def run(
         day = directory.latest_checkpoint()
         if day is None:
             raise FileNotFoundError(f"{directory.root} has no checkpoint to resume from")
-        owed = config.learning.enabled and day >= 1 and not _night_done(directory, day)
+        owed = config.learning.enabled and day >= 1 and not directory.done_path(day).is_file()
         if day >= until and not owed:
             raise ValueError(f"{directory.root} has already saved day {day}")
         if config.learning.enabled:
@@ -277,10 +276,6 @@ def _nights(
         start_date=config.office.start_date,
         seed=config.seed,
     )
-
-
-def _night_done(directory: RunDirectory, day: int) -> bool:
-    return (directory.night_dir(day) / DONE).is_file()
 
 
 def _create(

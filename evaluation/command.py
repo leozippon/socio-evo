@@ -39,7 +39,7 @@ from infrastructure.config import ConfigError, load_config
 from infrastructure.llm import LLMConfig
 from infrastructure.llm.adapters import load_adapter, unload_adapter
 from infrastructure.storage import RunDirectory, day_tag
-from learning.adapters import DONE, adapter_for
+from learning.adapters import adapter_for
 
 NAME = re.compile(r"[\w.-]+")
 """What a model's name must be to name its results' files."""
@@ -112,7 +112,7 @@ def subjects_of(
         parser.error(f"{run.name} does not learn: its people are the base model, scored on day 0")
     names = args.person or run.people
     person = {"base": run.llm.model, "run": run.name, "day": args.day}
-    done = RunDirectory(run.path).night_dir(args.day) / DONE
+    done = RunDirectory(run.path).done_path(args.day)
     if not done.is_file():
         parser.error(
             f"day {args.day}: the night after it is not complete ({done} is missing), so the "

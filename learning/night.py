@@ -84,7 +84,7 @@ from infrastructure.llm import LLMConfig, StreamingClient
 from infrastructure.llm.adapters import load_adapter, unload_adapter
 from infrastructure.storage import RunDirectory, read_jsonl, write_json
 from learning import exchanges
-from learning.adapters import DONE, TRAINING, Adapter, current, fitted, job_name
+from learning.adapters import TRAINING, Adapter, current, fitted, job_name
 from learning.choice import Choice, choose
 from learning.config import LearningConfig, TrainerConfig
 from learning.exchanges import Example, Line
@@ -146,7 +146,7 @@ class Nights:
         if night < 1:
             raise ValueError(f"no night {night}: the first is the night after day 1")
         root, folder = self._run.root, self._run.night_dir(night)
-        complete = (folder / DONE).is_file()
+        complete = self._run.done_path(night).is_file()
         before = {name: current(root, name, night - 1) for name in self._people}
         summaries: dict[str, dict[str, Any]] = {}
         if not complete:
@@ -168,13 +168,15 @@ class Nights:
                 for name, a in adapters.items()
             }
             fits = list(read_jsonl(folder / FITS)) if (folder / FITS).is_file() else []
-            write_json(folder / DONE, {"night": night, "residents": people, "fits": fits})
+            write_json(
+                self._run.done_path(night), {"night": night, "residents": people, "fits": fits}
+            )
             log.info("night %d complete: %s", night, _names(adapters))
 
     def _require_earlier(self, night: int) -> None:
         """Raise unless every night before `night` is complete: a night reads them all, and a
         gap among them means the run's days and nights went astray."""
-        missing = [n for n in range(1, night) if not (self._run.night_dir(n) / DONE).is_file()]
+        missing = [n for n in range(1, night) if not self._run.done_path(n).is_file()]
         if missing:
             raise RuntimeError(
                 f"night {night} cannot be lived: night {missing[0]} was never completed "
@@ -187,7 +189,7 @@ class Nights:
         on (none before the first)."""
         if night < 1:
             return
-        done = json.loads((self._run.night_dir(night) / DONE).read_text(encoding="utf-8"))
+        done = json.loads(self._run.done_path(night).read_text(encoding="utf-8"))
         for name, adapter in adapters.items():
             recorded, found = done["residents"][name]["adapter"], adapter and adapter.name
             if recorded != found:

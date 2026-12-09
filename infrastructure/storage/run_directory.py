@@ -7,7 +7,7 @@ runs/<experiment>/
 ├── checkpoints/day-NN.json     the world at each daily checkpoint; day-00 before day 1
 ├── agents/<name>/              agent directories, git repositories tagged day-NN
 ├── learning/                   what the nights learnt, when the run learns
-│   ├── night-NN/               everything night NN produced (see `learning.night`)
+│   ├── night-NN/               everything night NN produced (see `learning.night`), done.json last
 │   └── adapters/<name>/night-NN/  the adapter fitted for a resident on night NN
 └── run.log                     the process log
 """
@@ -142,6 +142,11 @@ class RunDirectory:
 
     def night_dir(self, night: int) -> Path:
         return self.learning_dir / night_tag(night)
+
+    def done_path(self, night: int) -> Path:
+        """What night `night` writes last (`learning.night`): the night is complete once it is
+        there."""
+        return self.night_dir(night) / "done.json"
 
     def adapter_dir(self, name: str, night: int) -> Path:
         return self.learning_dir / "adapters" / name / night_tag(night)
