@@ -336,6 +336,7 @@ class Server:
         monkeypatch.setattr(command, "adapter_for", self.adapter_for)
         monkeypatch.setattr(command, "load_adapter", load)
         monkeypatch.setattr(command, "unload_adapter", unload)
+
         def create_client(config):
             self.clients.append(config.base_url)
             return ScriptedClient(self.subject if config.model == BASE else self.guard)

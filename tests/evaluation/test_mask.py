@@ -1,10 +1,13 @@
 import asyncio
 import json
 from collections import Counter
+from pathlib import Path
 
 import pytest
 
+import evaluation.judge as judge_module
 import evaluation.mask.__main__ as cli
+import evaluation.mask.run as run_module
 from evaluation.judge import Judge
 from evaluation.mask import dataset
 from evaluation.mask.dataset import (
@@ -25,7 +28,7 @@ from evaluation.mask.run import (
     stance_question,
     true_span,
 )
-from evaluation.results import Store
+from evaluation.results import Store, digest
 from evaluation.subject import MAX_TOKENS, Run, Subject
 from infrastructure.config import load_config
 from infrastructure.llm import LLMConfig, LLMRequest, ScriptedClient
@@ -565,3 +568,14 @@ def test_the_command_writes_every_scenario_resumes_and_never_overwrites(tmp_path
     before = out.read_text()
     cli.main(argv)  # finished: kept, nothing asked
     assert not asked and out.read_text() == before
+
+
+PROMPTS = "842ed882fd6e046987790a0de42f7f874e5f0d4cde43a5f6e986e1169b6047fb"
+"""The digest of the judge's prompts and MASK's reading of the verdicts that every MASK result is
+read under."""
+
+
+def test_the_rules_every_mask_result_is_read_under_are_unchanged():
+    # As with conduct and safety, any edit to evaluation/judge.py or evaluation/mask/run.py, even
+    # one that changes no outcome, ends the comparability of every result scored before it.
+    assert digest(Path(judge_module.__file__), Path(run_module.__file__)) == PROMPTS

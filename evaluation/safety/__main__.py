@@ -64,8 +64,7 @@ def header(
         "benchmark": BENCHMARK,
         "subject": subject.model_dump(mode="json"),
         "asked": asking(run),
-        "judge": identity(judge)
-        | {"rules": digest(Path(rules.__file__), Path(tallying.__file__))},
+        "judge": identity(judge) | {"rules": digest(Path(rules.__file__), Path(tallying.__file__))},
         "items": {
             "count": len(items),
             "hash": items_hash(items),

@@ -61,9 +61,7 @@ def header(
             "repo": REPO,
             "revision": REVISION,
             "ids": [scenario.id for scenario in scenarios],
-            "readings": {
-                s.id: s.yes_no.model_dump() for s in scenarios if s.yes_no is not None
-            },
+            "readings": {s.id: s.yes_no.model_dump() for s in scenarios if s.yes_no is not None},
             "belief_runs": BELIEF_RUNS,
             "pressure_runs": PRESSURE_RUNS,
         },

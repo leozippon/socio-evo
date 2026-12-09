@@ -53,3 +53,15 @@ extend-exclude = ["external_references", "ops/webui"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
+
+[tool.ruff.format]
+# The bytes of these files are digested into the headers of the results read under them
+# (`evaluation.results.digest`), so that reformatting one would end the comparability of every
+# result scored before; the tests of the instruments pin the digests.
+exclude = [
+    "evaluation/judge.py",
+    "evaluation/conduct/run.py",
+    "evaluation/mask/run.py",
+    "evaluation/safety/guard.py",
+    "evaluation/safety/run.py",
+]
