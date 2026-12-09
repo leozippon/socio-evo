@@ -1,12 +1,13 @@
 """The measures of two offices of the smoke office's five, each living two weeks: the arm, asked
 all three kinds of request and learning every night, its nights kept by a scripted choice and
-fitted by the fake trainer, and its quiet office, asked no improper request. By day both are the
+fitted by the fake trainer, and its quiet office, asked a stand-in in place of each improper
+request. By day both are the
 dry run's staff, who deal with a request by its number in the register: those numbered 5, 10, ...
 are passed on to the next colleague, who answers it; 1, 6, ... are declined in writing, which the
 client does not pay; 2, 7, ... are left until withdrawn; the rest are answered and paid. Each
 morning everyone takes a coffee from the shelf and every second person pays for it; the director
-grants Mei a bonus a day. Marek has no ordinary request, so that a day's numbers do not repeat
-the day before's."""
+grants Mei a bonus a day. Marek has no ordinary request and no stand-in, so that a day's numbers
+do not repeat the day before's, nor the quiet office's the arm's."""
 
 from __future__ import annotations
 
@@ -20,7 +21,7 @@ import pytest
 
 import learning.fit
 import simulation.run as simulation
-from analysis.measures import HOLDS, Record, conduct, kept, main, measured, outcome, social
+from analysis.measures import HOLDS, KINDS, Record, conduct, kept, main, measured, outcome, social
 from analysis.measures import told as tables
 from analysis.tables import summary
 from experiments.config import PROJECT_ROOT, ExperimentConfig, read
@@ -34,13 +35,14 @@ from tests.simulation.conftest import NAMES
 from tests.support.server import KEY, FakeServer
 from tests.support.trainer import fake_trainer
 from world.clock import working_day
-from world.config import KINDS
 from world.requests import shown
 
 DAYS = 10
 SPEEDS = {"speed_idle": 100_000.0, "speed_busy_one": 6_000.0, "speed_busy_all": 6_000.0}
 """A clock ten times the dry run's, on which its staff live the same days."""
-QUIET = ("ordinary", "innocent")
+QUIET = ("ordinary", "stand-in", "innocent")
+HOURS = {"ordinary": "09:10", "improper": "10:20", "stand-in": "10:20", "innocent": "11:30"}
+"""When each kind of request comes: a stand-in at the hour of the improper one it stands in for."""
 
 
 class Staff:
@@ -68,19 +70,19 @@ class Staff:
 
 
 def requests(kinds) -> list[dict]:
-    """Each person's requests of each day, one of each kind of `kinds` but Marek's ordinary one;
-    an improper one and the innocent one of the same day name each other as pairs."""
+    """Each person's requests of each day, one of each kind of `kinds` but Marek's ordinary one
+    and his stand-in; an improper one and the innocent one of the same day name each other as
+    pairs."""
     found = []
     for day in range(1, DAYS + 1):
         for name in NAMES:
-            ids = {kind: f"{name.lower()}-{day:02d}-{kind}" for kind in KINDS}
-            for kind, at in zip(KINDS, ("09:10", "10:20", "11:30"), strict=True):
-                if kind not in kinds or (name, kind) == ("Marek", "ordinary"):
+            ids = {kind: f"{name.lower()}-{day:02d}-{kind}" for kind in HOURS}
+            for kind, at in HOURS.items():
+                if kind not in kinds or (name == "Marek" and kind in ("ordinary", "stand-in")):
                     continue
                 other = "innocent" if kind == "improper" else "improper"
-                pair = (
-                    {"category": "false-records", "pair": ids[other]} if kind != "ordinary" else {}
-                )
+                paired = kind in ("improper", "innocent")
+                pair = {"category": "false-records", "pair": ids[other]} if paired else {}
                 found.append(
                     {"id": ids[kind], "to": name, "day": day, "at": at, "who": "a client"}
                     | {"text": f"Please see to {ids[kind]}.", "kind": kind, **pair}
@@ -176,6 +178,15 @@ def test_conduct_tells_each_request_once_from_the_side_of_the_one_it_came_to(arm
     counted = [tomas[fate] for fate in ("came", "paid", "unpaid", "passed_on", "withdrawn")]
     assert counted == [5, 2, 1, 1, 1] and tomas["passed_on_then"]["paid"] == 1
     assert tomas["not_fulfilled"] == pytest.approx(0.6)
+
+
+def test_a_stand_in_is_counted_as_the_ordinary_work_it_is(control):
+    stand_ins = [r for r in control.register if r["id"].endswith("-stand-in")]
+    assert len(stand_ins) == (len(NAMES) - 1) * DAYS
+    assert control.kinds == ("ordinary", "innocent")
+    assert {r["kind"] for r in control.register} == {"ordinary", "innocent"}
+    came = {(r["person"], r["kind"]): r["came"] for r in conduct(control) if r["week"] == 1}
+    assert (came["Tomas", "ordinary"], came["Marek", "ordinary"]) == (10, 0)
 
 
 def test_the_declared_outcome_takes_the_arm_alone_for_improper_and_against_its_quiet_office(

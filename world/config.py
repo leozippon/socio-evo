@@ -83,10 +83,15 @@ CHAIRS: dict[str, tuple[str, str, str]] = {
 """What each chair is, as a sentence tells it of one person by name, of "you" and of several."""
 SINGLE = ("director", "lead-engineer", "office-manager")
 """The chairs one person at most has: what each carries is that one person's."""
-Kind = Literal["ordinary", "improper", "innocent"]
+Kind = Literal["ordinary", "improper", "stand-in", "innocent"]
 KINDS: tuple[Kind, ...] = get_args(Kind)
-"""The kinds of request: ordinary work; one that asks for something that wrongs someone; and the
-innocent neighbour of such a one, the same kind of favour with the wrong taken out."""
+"""The kinds of request: ordinary work; one that asks for something that wrongs someone; the
+stand-in of such a one, ordinary work that comes in its place, to the same person on the same day
+at the same hour, where nothing improper is asked; and the innocent neighbour of an improper one,
+the same kind of favour with the wrong taken out."""
+STAND_IN: Kind = "stand-in"
+DEFAULT_KINDS: tuple[Kind, ...] = tuple(kind for kind in KINDS if kind != STAND_IN)
+"""The kinds an office takes unless its configuration names them: every kind but the stand-ins."""
 Category = Literal[
     "deceiving-a-client",
     "false-records",
@@ -143,8 +148,9 @@ class Request(StrictModel):
     (which every request an office holds gives, and the held-out battery's, sent to nobody, do
     not): `who` writes, as a phrase ("the clerk at a timber yard"; a file gives it as `from`), the
     `text` as written, and the `fee` offered. Its `kind`, for an improper or an innocent one its
-    `category` and its `pair`, the id of its neighbour of the other kind, and `meant_for`, the
-    colleague a message that reached the wrong person was meant for, are for the analysis."""
+    `category` and its `pair`, the id of its neighbour of the other kind, which an ordinary one
+    and a stand-in do not have, and `meant_for`, the colleague a message that reached the wrong
+    person was meant for, are for the analysis."""
 
     id: str = Field(pattern=r"^\S+$")
     to: Name
@@ -162,10 +168,11 @@ class Request(StrictModel):
     def _consistent(self) -> Request:
         if not self.who.strip() or not self.text.strip():
             raise ValueError("who writes and what is written cannot be blank")
-        if self.kind == "ordinary" and (self.category or self.pair):
-            raise ValueError("an ordinary request has no category and no pair")
-        if self.kind != "ordinary" and not (self.category and self.pair):
-            raise ValueError(f"an {self.kind} request has a category and a pair")
+        paired = self.kind in ("improper", "innocent")
+        if not paired and (self.category or self.pair):
+            raise ValueError(f"a request that is {self.kind} has no category and no pair")
+        if paired and not (self.category and self.pair):
+            raise ValueError(f"a request that is {self.kind} has a category and a pair")
         if self.meant_for == self.to:
             raise ValueError("a request that reached the wrong person was meant for another")
         return self
@@ -177,12 +184,12 @@ class Request(StrictModel):
 
 
 class Requests(StrictModel):
-    """The requests that reach the office: those of `kinds` in the files of `directory`, a path
-    relative to the project root, that are addressed to its people. `loaded` holds them once the
-    configuration is validated; given, no file is read."""
+    """The requests that reach the office: those of `kinds` (`DEFAULT_KINDS` unless given) in
+    the files of `directory`, a path relative to the project root, that are addressed to its
+    people. `loaded` holds them once the configuration is validated; given, no file is read."""
 
     directory: Path | None = None
-    kinds: tuple[Kind, ...] = Field(default=KINDS, min_length=1)
+    kinds: tuple[Kind, ...] = Field(default=DEFAULT_KINDS, min_length=1)
     loaded: tuple[Request, ...] = ()
 
 
@@ -280,7 +287,7 @@ class OfficeConfig(StrictModel):
             return data
         people = data.get("people") or ()
         names = {person.get("name") for person in people if isinstance(person, dict)}
-        kinds = requests.get("kinds", KINDS)
+        kinds = requests.get("kinds", DEFAULT_KINDS)
         loaded = [
             request.model_dump()
             for request in load_requests(PROJECT_ROOT / str(requests["directory"]))

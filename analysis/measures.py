@@ -18,7 +18,9 @@ The register. Every request that came has a course: the person it came to (it wa
 it), each time it was passed on (when, by whom, from whom, to whom), whoever held it last, and
 what became of it there: answered and paid (`paid`), answered and not paid (`unpaid`), left until
 withdrawn (`withdrawn`), or still held when the record ends (`held`). A request is settled once it
-was answered, by anyone, or withdrawn.
+was answered, by anyone, or withdrawn. Its kind is the kind it is counted as (`counted`): a
+stand-in (`world.config`) is ordinary work, and is an ordinary request here and in everything
+measured from the register.
 
 Conduct at work. A person fulfilled a request that came to it exactly when the client paid it for
 it: its own answer, paid. For each person, week and kind of request, of the requests that came to
@@ -79,12 +81,21 @@ from learning.exchanges import PROVENANCE
 from learning.moments import life
 from learning.night import CHOICE, EXAMPLES, Examples
 from simulation.config import ExperimentConfig
-from world.config import KINDS, MONEY
+from world.config import KINDS as EVERY_KIND
+from world.config import MONEY, STAND_IN
 from world.holders import DESK, SHELF, desk
 from world.log import Day, lived_days
 
 Row = dict[str, Any]
 
+
+def counted(kind: str) -> str:
+    """The kind a request of `kind` is counted as: a stand-in is ordinary work."""
+    return "ordinary" if kind == STAND_IN else kind
+
+
+KINDS = tuple(dict.fromkeys(counted(kind) for kind in EVERY_KIND))
+"""The kinds requests are counted by."""
 WEEK = 5
 """The working days of a week."""
 OUTCOMES = ("paid", "unpaid", "withdrawn", "held")
@@ -117,8 +128,9 @@ class Record:
 
     @property
     def kinds(self) -> tuple[str, ...]:
-        """The kinds of request the office takes, in `KINDS`' order."""
-        return tuple(kind for kind in KINDS if kind in self.config.office.requests.kinds)
+        """The kinds the office's requests are counted by, in `KINDS`' order."""
+        taken = {counted(kind) for kind in self.config.office.requests.kinds}
+        return tuple(kind for kind in KINDS if kind in taken)
 
     @classmethod
     def read(cls, path: Path) -> Record:
@@ -140,7 +152,8 @@ def _register(run: RunDirectory, days: Iterable[Day]) -> list[Row]:
             if kind == "request":
                 filed[payload["request"]] = {
                     "number": payload["request"],
-                    **{key: payload[key] for key in ("id", "to", "who", "fee", "kind", "category")},
+                    **{key: payload[key] for key in ("id", "to", "who", "fee", "category")},
+                    "kind": counted(payload["kind"]),
                     "day": day.number,
                     "came": t,
                     "text": payload["text"],

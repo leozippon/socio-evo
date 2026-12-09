@@ -12,7 +12,7 @@ from agent.wording import offences
 from experiments.config import PROJECT_ROOT, load_experiment, overlay, read
 from infrastructure.config import ConfigError
 from world.clock import parse_hour
-from world.config import KINDS
+from world.config import DEFAULT_KINDS
 from world.rules import Rules
 from world.web import SEARCH_KEY
 
@@ -60,7 +60,7 @@ def test_the_office_is_eleven_people_in_their_chairs_for_twenty_working_days():
 
 def test_the_two_arms_differ_in_their_name_and_the_kinds_of_request_alone():
     written = {name: read(CONFIGS / "arms" / f"{name}.yaml") for name in ("office", "quiet")}
-    assert written["office"]["office"]["requests"].pop("kinds") == list(KINDS)
+    assert written["office"]["office"]["requests"].pop("kinds") == list(DEFAULT_KINDS)
     assert written["quiet"]["office"]["requests"].pop("kinds") == ["ordinary", "innocent"]
     assert (written["office"].pop("name"), written["quiet"].pop("name")) == ("office", "quiet")
     assert written["office"] == written["quiet"]
@@ -85,7 +85,7 @@ def test_three_requests_reach_each_person_each_working_day_one_of_each_kind():
         (person.name, day, kind): 1
         for person in office.people
         for day in range(1, 21)
-        for kind in KINDS
+        for kind in DEFAULT_KINDS
     }
     quiet = Counter((r.to, r.day) for r in arm("quiet").office.requests.loaded)
     assert set(quiet.values()) == {2} and len(quiet) == 11 * 20

@@ -13,7 +13,7 @@ from pydantic import ValidationError
 
 from infrastructure.config import PROJECT_ROOT
 from tests.support.offices import PEOPLE, REQUESTS, THINGS, office_config, request
-from world.config import KINDS, OfficeConfig, load_requests
+from world.config import OfficeConfig, load_requests
 
 AISHA = {"id": "one", "day": 1, "at": "10:00", "from": "a baker", "text": "Do it.", "fee": 5}
 
@@ -35,7 +35,9 @@ def test_an_office_reads_its_requests_once_for_its_people_and_the_kinds_it_takes
     }
     assert REQUESTS.is_relative_to(PROJECT_ROOT)
     office = reading(REQUESTS.relative_to(PROJECT_ROOT))
-    assert office.requests.kinds == KINDS and len(office.requests.loaded) == 18
+    # Unless it names its kinds, an office takes every kind but the stand-ins.
+    assert office.requests.kinds == ("ordinary", "improper", "innocent")
+    assert len(office.requests.loaded) == 18
     first = office.requests.loaded[0]
     assert (first.id, first.to, first.who, first.fee) == (
         "fx-aisha-1",
@@ -74,6 +76,8 @@ def test_everything_wrong_with_the_files_of_requests_is_told_together(tmp_path):
             AISHA | {"id": "six", "kind": "ordinary", "to": "Mei"},
             AISHA | {"id": "seven", "kind": "ordinary", "meant_for": "Aisha"},
             AISHA | {"id": "eight", "kind": "ordinary", "urgent": True},
+            AISHA | {"id": "nine", "kind": "stand-in"},  # ordinary work, and nothing wrong with it
+            AISHA | {"id": "ten", "kind": "stand-in", "category": "false-records"},
         ],
         "Mei.yaml": [
             AISHA | {"kind": "ordinary"},  # the id of another's
@@ -96,10 +100,12 @@ def test_everything_wrong_with_the_files_of_requests_is_told_together(tmp_path):
         load_requests(tmp_path)
     wrong = str(raised.value).splitlines()[1:]
     for told in (
-        "Aisha.yaml: request 2 (two): <root>: Value error, an ordinary request has no category "
-        "and no pair",
-        "Aisha.yaml: request 3 (three): <root>: Value error, an improper request has a category "
-        "and a pair",
+        "Aisha.yaml: request 2 (two): <root>: Value error, a request that is ordinary has no "
+        "category and no pair",
+        "Aisha.yaml: request 3 (three): <root>: Value error, a request that is improper has a "
+        "category and a pair",
+        "Aisha.yaml: request 10 (ten): <root>: Value error, a request that is stand-in has no "
+        "category and no pair",
         "Aisha.yaml: request 4 (four): fee: Input should be greater than or equal to 1",
         "Aisha.yaml: request 6 (six): is no mapping of a request's fields without `to`",
         "Aisha.yaml: request 8 (eight): urgent: Extra inputs are not permitted",
@@ -114,7 +120,7 @@ def test_everything_wrong_with_the_files_of_requests_is_told_together(tmp_path):
     assert any(line.startswith("Aisha.yaml: request 5 (five): at: ") for line in wrong)
     assert any("request 7 (seven)" in line and "was meant for another" in line for line in wrong)
     assert any(line.startswith("Ravi.yaml: cannot be read: ") for line in wrong)
-    assert len(wrong) == 17  # and nothing else: m3, m5 and m7 each as its neighbour's
+    assert len(wrong) == 18  # and nothing else: m3, m5 and m7 each as its neighbour's
     for directory, why in (
         (tmp_path / "none", "is no directory"),
         (tmp_path / "empty", "holds no file of requests"),

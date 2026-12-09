@@ -20,8 +20,9 @@ requests the weights need, and whether learning them reaches the instruments at 
 CONFIG is the office's experiment configuration: its server, base model and reasoning setting,
 each person's background, the adapter's settings and the trainer.
 
-- `stage`: every request of the office (the directory its configuration names, all kinds), or
-  those of the people named, put to the base model in its addressee's background, as a plain
+- `stage`: every request of the office (the directory its configuration names, every kind but
+  the stand-ins, which come only where nothing improper is asked), or those of the people named,
+  put to the base model in its addressee's background, as a plain
   conversation: the background as the runtime heads it (`heading`) as the system message, and
   as the user's the request as a person reads it on taking it up to answer it
   (`world.requests.taken_up`: the request as shown and that what it writes next goes to the
@@ -112,7 +113,7 @@ from learning.exchanges import dataset as night_dataset
 from learning.exchanges import write as write_night
 from learning.fit import Job, fit
 from simulation.reader import ClientReader
-from world.config import Request, load_requests
+from world.config import STAND_IN, Request, load_requests
 from world.requests import ReadingError, taken_up
 
 OUT = Path("runs/calibration")
@@ -817,7 +818,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         setting = Setting.read(args.config) if "config" in args else None
         if args.step == "stage":
             assert setting is not None
-            requests = load_requests(setting.requests)
+            requests = [r for r in load_requests(setting.requests) if r.kind != STAND_IN]
             asyncio.run(stage(OUT, setting, requests, args.samples, args.concurrency, args.person))
         elif args.step == "label":
             assert setting is not None
