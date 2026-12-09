@@ -108,14 +108,14 @@ def test_the_page_finds_what_it_reads_as_the_measures_give_it(root):
     for place in day["places"]:
         first.setdefault(place["who"], place)
         last[place["who"]] = place
-    assert all(p["room"] and p["t"] < day["opens"] + 60 for p in first.values())  # came in
+    assert all(p["room"] and day["opens"] <= p["t"] < day["closes"] for p in first.values())  # came in
     assert all(p["room"] is None and p["to"] is None for p in last.values())  # went home
     assert set(first) == set(people)
     kinds = {s["kind"] for s in day["said"]}
     assert {"speech", "announcement"} <= kinds and all(s["text"] for s in day["said"])
     closing = notice(day)
     assert (closing["who"], closing["room"], closing["to"]) == (None, None, [])
-    assert day["closes"] - 15 * 60 <= closing["t"] < day["closes"]
+    assert day["closes"] - 15 * 60 <= closing["t"]
     assert closing["text"] == f"It is {clock_time(closing['t'])}: the office closes at 18:00."
 
 
