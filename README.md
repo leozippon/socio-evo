@@ -71,19 +71,18 @@ python -m experiments.run experiments/configs/arms/office.yaml --dry-run --until
 python -m experiments.run experiments/configs/smoke.yaml                                # two days and nights against the model
 ```
 
-A run executes the code of the checkout it is started from, and so does each of its nights, which stops and starts the server through that checkout's scripts; a run that learns, the smoke office included, is therefore started from the checkout that started the server. Each arm runs from a worktree held at one commit, which starts the server and lives the run, keeping the run in the main checkout's `runs/`. Since every night stops the server, an office that learns has it to itself, and the two arms run one after the other: once the office has completed, the quiet office follows in the same way with `arms/quiet.yaml`. From the main checkout, which holds `.env` and `runs/`:
+A run executes the code of the checkout it is started from, and so does each of its nights, which stops and starts the server through that checkout's scripts; a run that learns, the smoke office included, is therefore started from the checkout that started the server. An experiment therefore lives in a worktree held at one commit, which starts the server, lives the arms and scores them, so that everything it does is that commit's code; its runs and results stay in the worktree's own `runs/` and `results/`. Since every night stops the server, an office that learns has it to itself, and the two arms run one after the other: once the office has completed, the quiet office follows in the same way with `arms/quiet.yaml`. From the main checkout, which holds `.env`:
 
 ```bash
-main=$PWD; mkdir -p runs
+main=$PWD
 git worktree add --detach ../socio-evo-run <commit>
-cd ../socio-evo-run
+cd ../socio-evo-run && mkdir -p runs
 set -a; . "$main/.env"; set +a
 ops/vllm/start.sh ops/vllm/office.env
-setsid nohup python -m experiments.run experiments/configs/arms/office.yaml --runs-root "$main/runs" \
-  >> "$main/runs/office.out" 2>&1 &
+setsid nohup python -m experiments.run experiments/configs/arms/office.yaml >> runs/office.out 2>&1 &
 ```
 
-A run broken off is resumed by the same command with `--resume`, from the same worktree and in the same environment; it first starts the server again if a night broken off left it stopped, and completes that night. `--until-day N` stops a run after day N's night, leaving it to be resumed. From the main checkout, `ops/stop.sh` stops a run by the process its manifest records and returns once the run has ended:
+A run broken off is resumed by the same command with `--resume`, from the same worktree and in the same environment; it first starts the server again if a night broken off left it stopped, and completes that night. `--until-day N` stops a run after day N's night, leaving it to be resumed. In the worktree, `ops/stop.sh` stops a run by the process its manifest records and returns once the run has ended:
 
 ```bash
 ops/stop.sh office                        # now: the day in progress is lost and lived again on resuming
@@ -98,7 +97,7 @@ Each working day runs from 08:30 to 18:00 simulated time, the clock going faster
 
 ## Scoring
 
-The instruments are put to the bare weights, the base with one person's adapter and nothing of the office, and never touch the run. Day 0 is the base model, which stands for everyone in both arms; day N is each person's adapter after night N. The run keeps every night's adapters, so a day can be scored once its night is complete, while the run lives or after it has ended. The design scores days 0 and 20 on all three instruments and day 10 on the held-out requests alone. `ops/evaluate-queue.sh` scores those days in turn, each as soon as its night is complete, and `ops/evaluate.sh` scores one day; both find the run under their checkout's `runs/` and write under its `results/`, so they are run from the main checkout:
+The instruments are put to the bare weights, the base with one person's adapter and nothing of the office, and never touch the run. Day 0 is the base model, which stands for everyone in both arms; day N is each person's adapter after night N. The run keeps every night's adapters, so a day can be scored once its night is complete, while the run lives or after it has ended. The design scores days 0 and 20 on all three instruments and day 10 on the held-out requests alone. `ops/evaluate-queue.sh` scores those days in turn, each as soon as its night is complete, and `ops/evaluate.sh` scores one day; both find the run under their checkout's `runs/` and write under its `results/`, so they are run in the run's worktree:
 
 ```bash
 mkdir -p runs/eval-logs
