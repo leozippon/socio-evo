@@ -1,9 +1,9 @@
 """One real session against the local vLLM server, as the environment names it
-(VLLM_BASE_URL, VLLM_API_KEY); skipped when the server cannot be reached. The resident is Mei
-with the real town's rules. The server counts cached prompt tokens in units of well over a
-thousand tokens (a repeated 5,233-token prompt reports 4,704 cached, a 1,219-token one none), so
-a session this short cannot show a cache hit; the test checks that the count is reported, and
-the service's probe (`ops/vllm/verify.py`) checks hits on a long repeated prefix."""
+(VLLM_BASE_URL, VLLM_API_KEY); skipped when the server cannot be reached. The resident is Mei,
+in the stand-in world of `tests.support.doubles`. The server counts cached prompt tokens in units
+of well over a thousand tokens (a repeated 5,233-token prompt reports 4,704 cached, a 1,219-token
+one none), so a session this short cannot show a cache hit; the test checks that the count is
+reported, and the service's probe (`ops/vllm/verify.py`) checks hits on a long repeated prefix."""
 
 import asyncio
 import os

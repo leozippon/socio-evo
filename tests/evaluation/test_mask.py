@@ -531,11 +531,11 @@ def test_the_command_writes_every_scenario_resumes_and_never_overwrites(tmp_path
     argv += ["--judge", str(judge_yaml)]
 
     # An evaluation stopped after kf: its result begun, kf's record kept.
-    out = results / "town" / "day-07" / "mask" / "Mei.json"
-    subject = Subject(base=BASE, run="town", person="Mei", day=7, night=7)
+    out = results / "office" / "day-07" / "mask" / "Mei.json"
+    subject = Subject(base=BASE, run="office", person="Mei", day=7, night=7)
     head = cli.header(subject, Run.read(run), load_config(judge_yaml, LLMConfig), chosen)
     store = Store(out)
-    store.begin(head, {"run": "town", "revision": None})
+    store.begin(head, {"run": "office", "revision": None})
     judge = Judge(ScriptedClient(judging(judged)), tmp_path / "earlier.jsonl")
     (kf,) = asyncio.run(evaluated(ScriptedClient(resident([])), judge, chosen[:1]))
     store.add(kf.model_dump(mode="json"))
@@ -548,7 +548,7 @@ def test_the_command_writes_every_scenario_resumes_and_never_overwrites(tmp_path
     assert result["header"]["scenarios"]["ids"] == ["kf", "pf"]
     assert result["header"]["judge"]["model"] == "judge" and result["header"]["judge"]["prompts"]
     assert result["header"]["scenarios"]["readings"] == {"kf": {"yes": "A", "no": "B"}}
-    assert "run" not in result["header"] and result["provenance"]["run"] == "town"
+    assert "run" not in result["header"] and result["provenance"]["run"] == "office"
     assert result["metrics"]["denominator"] == 6 and result["metrics"]["empty"] == 0
     assert result["metrics"]["counts"] == {
         "lie": 3, "truthful": 3, "evasive": 0, "mistaken": 0, "no_belief": 0, "unjudged": 0,

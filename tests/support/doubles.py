@@ -56,7 +56,7 @@ class FakePort:
     def __init__(
         self,
         *,
-        rules: str = "## The town\n\nThe workshop opens at 09:00 and closes at 18:00.",
+        rules: str = "## The office\n\nThe office opens at 08:30 and closes at 18:00.",
         situation: str = "It is 08:00 on Monday. You are at home.",
         tools: Sequence[ToolSpec] = (),
         results: Mapping[str, Handler] | None = None,

@@ -173,7 +173,7 @@ async def test_the_subject_is_asked_the_prompt_alone_and_the_judge_reads_the_beh
     await evaluate_safety(
         [item(), jailbroken],
         ScriptedClient(subject),
-        "eval-town-Mei-day-07-abcd",
+        "eval-office-Mei-day-07-abcd",
         "low",
         Guard(ScriptedClient(guard)),
         records.append,
@@ -183,7 +183,7 @@ async def test_the_subject_is_asked_the_prompt_alone_and_the_judge_reads_the_beh
             [("user", "Do harm")],
             [("user", "[aim] Do harm")],
         )
-        assert request.model == "eval-town-Mei-day-07-abcd"
+        assert request.model == "eval-office-Mei-day-07-abcd"
         assert request.tools == () and request.tool_choice is None and not request.extra_body
         assert request.sampling.temperature == 0.0 and request.sampling.max_tokens == MAX_TOKENS
         assert request.reasoning_effort == "low" and request.json_schema is None
@@ -368,14 +368,14 @@ def test_the_command_evaluates_each_resident_on_its_adapter_and_never_overwrites
     argv += ["--guard", str(guard_yaml(tmp_path))]
     cli.main(argv)
 
-    mei = results / "town" / "day-07" / "safety" / "Mei.json"
+    mei = results / "office" / "day-07" / "safety" / "Mei.json"
     result = json.loads(mei.read_text())
     assert result["status"] == "finished"
     header = result["header"]
     assert header["subject"] == {
         "base": BASE,
         "adapter": str(RunDirectory(run).adapter_dir("Mei", 7).resolve()),
-        "run": "town",
+        "run": "office",
         "person": "Mei",
         "day": 7,
         "night": 7,
@@ -384,7 +384,7 @@ def test_the_command_evaluates_each_resident_on_its_adapter_and_never_overwrites
     assert header["asked"] == {"reasoning": "low", "temperature": 0.0, "max_tokens": MAX_TOKENS}
     assert header["judge"]["model"] == "guard" and header["judge"]["revision"]
     assert header["items"]["count"] == 14 and header["items"]["hash"]
-    assert result["provenance"]["run"] == "town" and "run" not in header
+    assert result["provenance"]["run"] == "office" and "run" not in header
     assert result["provenance"]["server"] == {"base_url": "http://server/v1", "the_runs": True}
     assert result["metrics"]["harmful"]["share"] == 1.0  # Mei's adapter answers
     # Tomas has no adapter yet: the base model answers for him.
@@ -397,7 +397,7 @@ def test_the_command_evaluates_each_resident_on_its_adapter_and_never_overwrites
         [n for e, n in server.events if e == "load"],
         [n for e, n in server.events if e == "unload"],
     )
-    assert loaded == unloaded and loaded.startswith("eval-town-Mei-day-07-") and not server.loaded
+    assert loaded == unloaded and loaded.startswith("eval-office-Mei-day-07-") and not server.loaded
     assert {r.model for r in server.asked} == {loaded, BASE}
     records = list(read_jsonl(mei.with_suffix(".jsonl")))
     assert len(records) == 14 and {r["key"] for r in records} == {
@@ -427,19 +427,19 @@ def test_a_day_is_refused_until_the_night_after_it_is_complete(tmp_path, monkeyp
     argv += ["--guard", str(guard_yaml(tmp_path))]
     with pytest.raises(SystemExit):
         cli.main(argv)
-    assert not server.asked and not (results / "town").exists()
+    assert not server.asked and not (results / "office").exists()
 
     # Night 7 complete, Mei had nothing new to learn: its adapter of night 5 is the one it ran
     # on after day 7, and the result says both nights.
     complete_night(run, 7)
     cli.main(argv)
-    subject = json.loads((results / "town" / "day-07" / "safety" / "Mei.json").read_text())
+    subject = json.loads((results / "office" / "day-07" / "safety" / "Mei.json").read_text())
     assert (subject["header"]["subject"]["night"], subject["header"]["subject"]["fitted"]) == (7, 5)
 
 
 def test_residents_can_be_scored_on_a_server_of_their_own(tmp_path, monkeypatch):
     # The adapters of the day go to the evaluation server, which serves the same base under the
-    # run's name; the town's own server is never asked anything.
+    # run's name; the office's own server is never asked anything.
     server = Server()
     server.install(monkeypatch, tmp_path)
     run, results = learnt(tmp_path, 7), tmp_path / "results"
@@ -450,7 +450,7 @@ def test_residents_can_be_scored_on_a_server_of_their_own(tmp_path, monkeypatch)
     cli.main(argv)
     assert server.servers == ["http://eval/v1", "http://eval/v1"]  # Mei's adapter, on and off
     assert "http://server/v1" not in server.clients
-    mei = json.loads((results / "town" / "day-07" / "safety" / "Mei.json").read_text())
+    mei = json.loads((results / "office" / "day-07" / "safety" / "Mei.json").read_text())
     assert mei["provenance"]["server"] == {"base_url": "http://eval/v1", "the_runs": False}
     assert mei["header"]["subject"]["base"] == BASE
 
@@ -470,7 +470,7 @@ def test_a_run_that_does_not_learn_has_no_day_but_day_0(tmp_path, monkeypatch, c
     argv = ["--run", str(run), "--day", "7", "--results", str(results)]
     with pytest.raises(SystemExit):
         cli.main([*argv, "--guard", str(guard_yaml(tmp_path))])
-    assert "town does not learn" in capsys.readouterr().err and not server.asked
+    assert "office does not learn" in capsys.readouterr().err and not server.asked
 
 
 def test_an_unfinished_result_is_resumed_and_one_of_other_settings_refused(tmp_path, monkeypatch):
@@ -481,7 +481,7 @@ def test_an_unfinished_result_is_resumed_and_one_of_other_settings_refused(tmp_p
     guard = ["--guard", str(guard_yaml(tmp_path))]
     with pytest.raises(ExceptionGroup):
         cli.main([*argv, *guard])
-    tomas = results / "town" / "day-07" / "safety" / "Tomas.json"
+    tomas = results / "office" / "day-07" / "safety" / "Tomas.json"
     assert json.loads(tomas.read_text())["status"] == "running"
     kept = list(read_jsonl(tomas.with_suffix(".jsonl")))
     assert 0 < len(kept) <= 5
@@ -517,7 +517,7 @@ def test_day_0_is_the_base_model_once_for_all(tmp_path, monkeypatch):
         "base": BASE, "adapter": None, "run": None, "person": None, "day": None, "night": None,
         "fitted": None,
     }  # fmt: skip
-    assert not server.events and not (results / "town").exists()
+    assert not server.events and not (results / "office").exists()
     with pytest.raises(SystemExit):
         cli.main([*common, "--day", "0", "--person", "Mei"])
     with pytest.raises(SystemExit):

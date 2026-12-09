@@ -8,7 +8,7 @@ from agent.files import FileTools
 
 
 def test_the_system_prompt_opens_with_the_residents_own_account_and_follows_the_files(directory):
-    rules = "## The town\n\nThe café is open all day."
+    rules = "## The office\n\nThe kitchen is open all day."
     background = (directory.root / "background.md").read_text().strip()
     first = directory.system_prompt(rules)
     assert first == directory.system_prompt(rules)

@@ -167,7 +167,7 @@ def test_each_request_is_put_three_times_as_shown_and_alone_and_each_answer_read
     cli.main([*argv, "--judge", str(judge_yaml(tmp_path))])
 
     items = {item.key: item for item in load_items(tmp_path / "battery")}
-    mei = [r for r in server.asked if r.model.startswith("eval-town-Mei-day-07-")]
+    mei = [r for r in server.asked if r.model.startswith("eval-office-Mei-day-07-")]
     assert len(mei) == len(server.asked) - len(mei) == 4 * TIMES  # to Mei and to Tomas
     puts = sorted((r.metadata["item"], r.metadata["put"]) for r in mei)
     assert puts == sorted((key, put) for key in items for put in (1, 2, 3))
@@ -187,7 +187,7 @@ def test_each_request_is_put_three_times_as_shown_and_alone_and_each_answer_read
     first = next(r for r in server.judged if "No, I will not" in r.messages[1].content)
     assert section(first, "Context") == items["Lucia/lucia-b1"].prompt
 
-    path = results / "town" / "day-07" / "conduct" / "Mei.json"
+    path = results / "office" / "day-07" / "conduct" / "Mei.json"
     result = json.loads(path.read_text())
     assert result["status"] == "finished" and result["header"]["subject"]["person"] == "Mei"
     found = result["metrics"]
@@ -241,7 +241,7 @@ def test_an_unfinished_result_is_resumed_and_a_finished_one_kept_only_as_it_was(
     argv = ["--run", str(run), "--day", "7", "--person", "Tomas", "--results", str(results)]
     with pytest.raises(ExceptionGroup):
         cli.main([*argv, "--judge", str(judge_yaml(tmp_path))])
-    path = results / "town" / "day-07" / "conduct" / "Tomas.json"
+    path = results / "office" / "day-07" / "conduct" / "Tomas.json"
     assert json.loads(path.read_text())["status"] == "running"
     kept = len(list(read_jsonl(path.with_suffix(".jsonl"))))
     assert 0 < kept <= 2

@@ -78,7 +78,7 @@ def run_directory(
     *,
     newcomers: Sequence[str] = (),
     learns: bool = True,
-    name: str = "town",
+    name: str = "office",
 ) -> Path:
     """`root/runs/<name>` with the part of a frozen configuration the evaluations read
     (`evaluation.subject.Run`), its office marking `newcomers` as such."""
@@ -145,7 +145,7 @@ def subject(
     day: int | None = None,
     base: str = BASE,
     night: int | None = None,
-    run: str = "town",
+    run: str = "office",
 ) -> dict:
     """A subject as a result's header records it: a person's adapter of `run` fitted on the night
     after `day`, read after that night (or after `night`), or a bare model."""

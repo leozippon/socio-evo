@@ -57,7 +57,7 @@ async def test_a_round_trip_of_tool_calls_ends_in_waiting(directory):
     system = first.messages[0]
     assert system.role == "system"
     assert system.content.startswith(f"{texts.ABOUT_ME}\n\nI am Ana Reyes, thirty-four")
-    assert "The workshop opens at 09:00" in system.content
+    assert "The office opens at 08:30" in system.content
     assert first.messages[-1].content == "Your alarm rings.\n\n" + port.situation_text
     names = [tool["function"]["name"] for tool in first.tools]
     assert names == ["read_file", "write_file", "edit_file", "list_files", "compact", "say"]
@@ -134,14 +134,14 @@ async def test_requests_ask_the_residents_adapter_which_can_change_between_turns
     port = FakePort()
     model = ScriptedModel(reply("Morning."), reply("Evening."))
     port.deliver("Your alarm rings.")
-    runtime = Runtime(directory, port, model, model="town-Ana-night-01")
+    runtime = Runtime(directory, port, model, model="office-Ana-night-01")
     async with running(runtime):
         await settle(port)
-        runtime.model = "town-Ana-night-02"  # as the simulation switches it, while it rests
+        runtime.model = "office-Ana-night-02"  # as the simulation switches it, while it rests
         port.deliver("The bell rings.")
         await settle(port)
 
-    names = ["town-Ana-night-01", "town-Ana-night-02"]
+    names = ["office-Ana-night-01", "office-Ana-night-02"]
     assert [request.model for request in model.requests] == names
     assert [r["model"] for r in trace(directory) if r["kind"] == "request"] == names
 

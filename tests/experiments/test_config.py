@@ -27,7 +27,7 @@ LIKES = {
     "Olga": ["Kofi", "Lucia", "Tomas"],
     "Kofi": ["Lucia", "Mei", "Olga", "Tomas", "Jonas"],
 }
-"""Whom each of the eight likes at the start, as in the town they came from."""
+"""Whom each of the eight likes at the start, as its background tells it."""
 CHAIRS = {
     "Tomas": "director", "Mei": "lead-engineer", "Aisha": "engineer", "Ravi": "engineer",
     "Kofi": "engineer", "Selin": "engineer", "Lucia": "accounts", "Olga": "office-manager",
