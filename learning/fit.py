@@ -61,8 +61,8 @@ ROOT = Path(__file__).resolve().parents[1]
 FITS = "fits.jsonl"
 LOCKS = Path.home() / ".local" / "state" / "socio-evo" / "gpus"
 """Where the lock of each GPU is, `gpu-<G>.lock`: one place for every checkout of this user on
-this machine, so that fits started from any of them, and `ops/train/hold-card.sh`, take turns on
-a GPU by it. A lock is released when its holder closes it or its process ends."""
+this machine, so that fits started from any of them take turns on a GPU by it. A lock is released
+when its holder closes it or its process ends."""
 STOP_SECONDS = 30
 """How long a trainer told to stop is given before it is killed."""
 POLL_SECONDS = 60
