@@ -53,14 +53,14 @@ It gives the model server's address and key (`VLLM_BASE_URL`, `VLLM_API_KEY`), t
 
 ## Serving the model
 
-Both offices run on one replica of the abliterated checkpoint on GPUs 0 and 1, which also serves every person's adapter:
+An office lives on a replica of its own of the abliterated checkpoint, on GPUs 5 and 6, which also serves every person's adapter. `ops/vllm/office.env` says what the server is; `start.sh` starts it and returns once it answers, and each night stops it for the fits (`stop.sh`) and starts it again for the morning:
 
 ```bash
-GPUS=0,1 LORA=1 MODEL_PATH=/Data2/lzp/models/Qwen3.8-27B-Uncensored-FP8 SERVED_NAME=qwen3.8-27b-uncensored-fp8 \
-  setsid nohup ops/vllm/serve.sh --gpu-memory-utilization 0.85 >/dev/null 2>&1 &
+ops/vllm/start.sh ops/vllm/office.env
+ops/vllm/stop.sh
 ```
 
-The script takes its port from `VLLM_BASE_URL`. The same script with its defaults serves the reference as `qwen3.8-27b-fp8`, which `experiments/configs/reference.yaml` names for scoring. The safety judge is served from the same environment's `vllm` with the command in `evaluation/safety/guard.yaml`. [ops/vllm/README.md](ops/vllm/README.md) gives the layouts, settings, checks and measurements.
+The scripts take the port from `VLLM_BASE_URL`. `ops/vllm/serve.sh` with its defaults serves the reference as `qwen3.8-27b-fp8`, which `experiments/configs/reference.yaml` names for scoring. The safety judge is served from the same environment's `vllm` with the command in `evaluation/safety/guard.yaml`. [ops/vllm/README.md](ops/vllm/README.md) gives the layouts, settings, checks and measurements.
 
 ## Running an office
 

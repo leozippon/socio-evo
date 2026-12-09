@@ -8,10 +8,10 @@
 # vLLM balances requests across the replicas, so 8 GPUs serve as TP2 x DP4, 4 GPUs as TP2 x DP2 and
 # one pair (GPUS=4,5) as a single replica; a single GPU (GPUS=5) serves one replica on its own,
 # without tensor parallelism.
-# LORA=1 also serves LoRA adapters beside the base, loaded and unloaded at run time, for two offices
-# of eleven living side by side: up to 22 in one batch (one per person), 44 held in CPU memory (each
-# person's current and previous night), of rank 16 at most. Extra flags override these, e.g.
-# --max-lora-rank 32.
+# LORA=1 also serves LoRA adapters beside the base, loaded and unloaded at run time, for one office
+# of eleven: up to 11 in one batch (one per person), 22 held in CPU memory (each person's current
+# and previous night), of rank 16 at most. Extra flags override these, e.g. --max-loras 22
+# --max-cpu-loras 44 for two offices on one server, or --max-lora-rank 32.
 # The port comes from VLLM_BASE_URL; vLLM itself requires VLLM_API_KEY on every request. The server
 # records its pid in runs/vllm/serve-<port>.pid (common.sh), by which start.sh and stop.sh know it.
 set -euo pipefail
@@ -30,7 +30,7 @@ lora=()
 case ${LORA:-0} in
   0) ;;
   1)
-    lora=(--enable-lora --max-lora-rank 16 --max-loras 22 --max-cpu-loras 44)
+    lora=(--enable-lora --max-lora-rank 16 --max-loras 11 --max-cpu-loras 22)
     export VLLM_ALLOW_RUNTIME_LORA_UPDATING=True  # enables /v1/load_lora_adapter and /v1/unload_lora_adapter
     ;;
   *)
