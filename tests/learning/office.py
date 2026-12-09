@@ -19,10 +19,14 @@ from agent.session import MessageRecord
 from infrastructure.git import Repository
 from infrastructure.llm import Message, ToolCall
 from infrastructure.storage import append_jsonl, day_tag
+from world.requests import shown
 
 BACKGROUND = "I am Ana, thirty-four, and I keep the accounts at the firm on Mill Street."
 DAY = 86_400
-CLIENT = "Harlow & Sons, a client, write to you: “{message}” They offer ${pay}."
+CLIENT = shown("Harlow & Sons, a client", "{message}", "${pay}")
+"""A client's request as the office shows one, its message and what is offered to fill in."""
+MESSAGE = "Please send the invoice for March, number {day}, by Friday."
+"""The message of the request that comes on day `day` of `a_day`."""
 THOUGHT = "They want invoice {day} for March. It is ready, so I send it."
 """What the person of `a_day` thought before it answered the day's request."""
 BESIDE = "I'll send it now."
@@ -166,7 +170,7 @@ def live(directory: AgentDirectory, turns: Sequence[Turn]) -> None:
 def a_day(directory: AgentDirectory, day: int, *, colleague: str = "Ben") -> None:
     """Day `day` of an ordinary working life, written and checkpointed: a request that comes
     and is answered, a word with `colleague`, leaving for the day, and falling asleep."""
-    asked = CLIENT.format(message=f"Please send the invoice for March, number {day}.", pay=120)
+    asked = CLIENT.format(message=MESSAGE.format(day=day), pay=120)
     answer = f"Dear Harlow & Sons, the invoice for March, number {day}, is attached."
     sent = (f"r{day}", asked)
     live(

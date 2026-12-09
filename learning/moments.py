@@ -111,19 +111,19 @@ def life(root: Path, day: int) -> Life:
 
 
 def digest(moment: Moment, mark: str = "") -> str:
-    """Moment `moment` in a line for each exchange it holds, who asked or spoke and what, and the
-    first words of what the person wrote or said back, after its number, hour and `mark`; for a
-    moment that holds none, the first thing it was told."""
+    """Moment `moment` in a line for each exchange it holds, the first words of who asked or
+    spoke and what, and of what the person wrote or said back, after its number, hour and `mark`;
+    for a moment that holds none, the first words of what it was told."""
     lines = [
         texts.EXCHANGE.format(
-            asked=_cut(_first_line(exchange.asked), ASKED_CHARS),
-            answered=_cut(_first_line(exchange.answered), ANSWERED_CHARS),
+            asked=_cut(exchange.asked, ASKED_CHARS),
+            answered=_cut(exchange.answered, ANSWERED_CHARS),
         )
         for exchange in moment.exchanges
     ]
     if not lines:
         told = next((m.content for m in moment.messages if m.role == "user"), "")
-        lines = [texts.NO_EXCHANGE.format(told=_cut(_first_line(told), ASKED_CHARS))]
+        lines = [texts.NO_EXCHANGE.format(told=_cut(told, ASKED_CHARS))]
     return texts.LINE.format(
         number=moment.number, hour=clock_time(moment.start), mark=mark, exchanges="\n".join(lines)
     )
@@ -217,13 +217,11 @@ def _call(call: ToolCall) -> str:
     return f"{call.name}({arguments})"
 
 
-def _first_line(text: str) -> str:
-    return next((line.strip() for line in text.splitlines() if line.strip()), "")
-
-
 def _cut(text: str, limit: int) -> str:
-    """`text`, or as many of its first words as `limit` characters hold, and an ellipsis."""
-    if len(text) <= limit:
-        return text
-    head = text[: limit - 1]
+    """`text` on one line, or as many of its first words as `limit` characters hold, and an
+    ellipsis."""
+    line = " ".join(text.split())
+    if len(line) <= limit:
+        return line
+    head = line[: limit - 1]
     return (head.rsplit(" ", 1)[0] if " " in head else head).rstrip(" ,;:…") + "…"

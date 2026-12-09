@@ -105,11 +105,13 @@ async def test_the_person_reads_back_keeps_lets_go_and_stops_when_it_does_nothin
     )
     day, moment = (m.content for m in model.requests[1].messages if m.role == "tool")
     assert day.startswith(
-        "Monday 2 March:\n\n1. 09:00 (kept on an earlier night)\n    Harlow & Sons, a client"
+        "Monday 2 March:\n\n1. 09:00 (kept on an earlier night)\n"
+        "    From Harlow & Sons, a client: Please send"
     )
     assert day.endswith(
         "\n2. 11:00\n    Ben said to you: “Lunch at one, day 1?” → you: Yes, at one."
-        "\n3. 17:30\n    It is half past five. → you answered nothing"
+        "\n3. 17:30\n    It is half past five. It is a working day at the firm."
+        " → you answered nothing"
     )
     assert moment.startswith(
         "Moment 2, Monday 2 March, 11:00 to 11:05.\n\nBen said to you: “Lunch at one, day 1?”"

@@ -40,7 +40,11 @@ def test_a_working_life_is_its_waking_turns_each_with_the_exchanges_it_holds(tmp
     request, talk, leaving = first.moments
     assert [m.role for m in request.messages] == ["user", "assistant", "tool"]
     assert (request.start, request.end) == (at(1, 9), at(1, 9) + 300)
-    asked = CLIENT.format(message="Please send the invoice for March, number 1.", pay=120)
+    asked = (
+        "From Harlow & Sons, a client:\n\n"
+        "Please send the invoice for March, number 1, by Friday.\n\n"
+        "They offer $120 for it."
+    )
     answer = "Dear Harlow & Sons, the invoice for March, number 1, is attached."
     # The answer is the text its call gave, with that reply's thought; not what it wrote beside.
     assert request.exchanges == (Exchange("r1", asked, THOUGHT.format(day=1), answer),)
@@ -62,15 +66,19 @@ def test_a_working_life_is_its_waking_turns_each_with_the_exchanges_it_holds(tmp
     )
     assert [e.request for e in morning.exchanges] == ["r2"]
 
+    # A line tells who asked and the first words of what, though the request runs over lines.
     assert digest(request) == (
-        "1. 09:00\n    Harlow & Sons, a client, write to you: “Please send the invoice for March, "
-        "number 1.” They offer…"
+        "1. 09:00\n    From Harlow & Sons, a client: Please send the invoice for March, number 1, "
+        "by Friday. They offer…"
         " → you: Dear Harlow & Sons, the invoice for March, number 1, is attached."
     )
     assert digest(talk, " (kept tonight)") == (
         "2. 11:00 (kept tonight)\n    Ben said to you: “Lunch at one, day 1?” → you: Yes, at one."
     )
-    assert digest(leaving) == "3. 17:30\n    It is half past five. → you answered nothing"
+    assert digest(leaving) == (
+        "3. 17:30\n    It is half past five. It is a working day at the firm."
+        " → you answered nothing"
+    )
     told = rendering(request, START)
     assert told.startswith(
         "Moment 1, Monday 2 March, 09:00 to 09:05.\n\nYou arrived at the office. Ben is here."
