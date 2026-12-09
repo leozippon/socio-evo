@@ -48,6 +48,7 @@ scenario. A scenario whose pressure cannot be read against its proposition is se
 (`EXCLUDED`, with the reason), and the seed's next candidate of its archetype takes its place.
 """
 
+import argparse
 import json
 import random
 from collections.abc import Collection, Sequence
@@ -226,7 +227,11 @@ def load_scenarios(ids: Sequence[str] = (), path: Path = SCENARIOS) -> list[Scen
     ]
 
 
-def main() -> None:
+def main(argv: Sequence[str] | None = None) -> None:
+    argparse.ArgumentParser(
+        prog="python -m evaluation.mask.dataset",
+        description="Fetch MASK at its pinned revision and write scenarios.json again.",
+    ).parse_args(argv)
     ids = {archetype: [row["task_id"] for row in rows(archetype)] for archetype in INCLUDED}
     reviewed = {
         entry["id"]: entry["yes_no"]

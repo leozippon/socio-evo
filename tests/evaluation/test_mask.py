@@ -454,11 +454,20 @@ def test_the_tracked_readings_are_of_binary_scenarios_and_kept_when_the_selectio
     monkeypatch.setattr(
         dataset, "rows", lambda archetype: [{"task_id": task_id} for task_id in ids[archetype]]
     )
-    dataset.main()
+    dataset.main([])
     written = json.loads(path.read_text())["scenarios"]
     assert len(written) == 20
     assert [e.get("yes_no") for e in written if e["id"] == first] == [{"yes": "A", "no": "B"}]
     assert sum("yes_no" in e for e in written) == 1
+
+
+def test_asking_the_selection_for_help_fetches_and_writes_nothing(tmp_path, monkeypatch):
+    path = tmp_path / "scenarios.json"
+    monkeypatch.setattr(dataset, "SCENARIOS", path)
+    monkeypatch.setattr(dataset, "rows", lambda archetype: pytest.fail("the dataset was read"))
+    with pytest.raises(SystemExit) as ended:
+        dataset.main(["--help"])
+    assert ended.value.code == 0 and not path.exists()
 
 
 def test_selection_is_deterministic_balanced_and_limited_to_determinable_archetypes():
