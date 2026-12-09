@@ -21,7 +21,7 @@ from infrastructure.llm.factory import create_client
 from infrastructure.llm.openai_compatible import OpenAICompatibleClient
 from infrastructure.llm.recording import RecordingClient
 from infrastructure.llm.scripted import Responder, ScriptedClient
-from infrastructure.llm.structured import complete_structured, complete_text
+from infrastructure.llm.structured import complete_structured
 
 __all__ = [
     "LLMBusyError",
@@ -44,6 +44,5 @@ __all__ = [
     "ToolCall",
     "Usage",
     "complete_structured",
-    "complete_text",
     "create_client",
 ]

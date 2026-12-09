@@ -1,5 +1,5 @@
-"""Completion with bounded attempts: of free text that is cut off by the token limit or empty,
-and of structured replies that are cut off or invalid, the latter told what was wrong.
+"""Structured completion with bounded attempts: a reply that is cut off by the token limit is
+asked for again, and one that is invalid is told what was wrong.
 
 An attempt also fails when the client gives up on a reply that does not come in time
 (LLMBusyError). After the last attempt StructuredOutputError says how each one failed. Any
@@ -13,7 +13,6 @@ keeps the whole limit, since some valid replies run to thousands of tokens.
 """
 
 import re
-from collections.abc import Callable
 from typing import NamedTuple, TypeVar
 
 from pydantic import BaseModel, ValidationError
@@ -31,59 +30,25 @@ from infrastructure.llm.base import (
 T = TypeVar("T", bound=BaseModel)
 
 TRUNCATED = "cut off by the token limit"
-EMPTY = "empty"
 INVALID = "invalid: {error}"
+CORRECTION = (
+    "That reply was invalid ({error}). Reply again with only a JSON object in the required format."
+)
+"""What the model is told after an invalid reply, with the reply's validation error."""
 
 _ESCAPE = re.compile(r"\\(.)", re.DOTALL)
 _ESCAPED = set('"\\/ntu')
 
-Correction = Callable[[type[BaseModel], ValidationError], str]
-"""What the model is told after an invalid reply, from the reply model and the reply's
-validation error."""
-
-
-def technical(model: type[BaseModel], error: ValidationError) -> str:
-    """The default correction, in technical terms, for models that are not residents."""
-    return (
-        f"That reply was invalid ({describe_validation_error(error)}). "
-        "Reply again with only a JSON object in the required format."
-    )
-
-
-async def complete_text(client: LLMClient, request: LLMRequest, *, attempts: int = 3) -> str:
-    """The text of a reply to `request` that is neither cut off by the token limit nor empty,
-    asked for as it is up to `attempts` times. Each call's metadata gains its `attempt`
-    number."""
-    request = request.model_copy(update={"verdict": _text_failure})
-    failures: list[str] = []
-    text, limit = "", None
-    for attempt in range(1, _check(attempts) + 1):
-        asked = _attempt(request, request.messages, attempt, limit)
-        response = await _call(client, asked, failures)
-        if response is None:
-            continue
-        text, limit = response.text, limit or response.max_tokens
-        failure = _text_failure(response)
-        if failure is None:
-            return text
-        failures.append(failure)
-    raise StructuredOutputError("text", failures, text)
-
 
 async def complete_structured(
-    client: LLMClient,
-    request: LLMRequest,
-    model: type[T],
-    *,
-    attempts: int = 3,
-    correction: Correction = technical,
+    client: LLMClient, request: LLMRequest, model: type[T], *, attempts: int = 3
 ) -> T:
     """Ask for a reply matching `model`'s JSON schema and return it validated.
 
     A reply is read as JSON in which a backslash stands for itself unless it begins a quote, a
     backslash, a slash, a newline, a tab or a unicode escape. A reply cut off by the token
     limit, or not answered in time, is asked for again as it was; an invalid one is sent back
-    with `correction` of its validation error and the reply requested again, this and every
+    with `CORRECTION` of its validation error and the reply requested again, this and every
     later request marked `after_invalid` (a client may then enforce the schema). Each call's
     metadata gains its `attempt` number.
     """
@@ -111,7 +76,10 @@ async def complete_structured(
             messages = (
                 *messages,
                 Message(role="assistant", content=text),
-                Message(role="user", content=correction(model, reply.error)),
+                Message(
+                    role="user",
+                    content=CORRECTION.format(error=describe_validation_error(reply.error)),
+                ),
             )
             request = request.model_copy(update={"after_invalid": True})
     raise StructuredOutputError(model.__name__, failures, text)
@@ -132,13 +100,6 @@ def _read(model: type[T], response: LLMResponse) -> T | _Unread:
         return model.model_validate_json(_lone_backslashes(response.text))
     except ValidationError as error:
         return _Unread(INVALID.format(error=describe_validation_error(error)), error)
-
-
-def _text_failure(response: LLMResponse) -> str | None:
-    """Why a free text reply cannot be used, or None if it is whole."""
-    if response.truncated:
-        return TRUNCATED
-    return None if response.text.strip() else EMPTY
 
 
 async def _call(client: LLMClient, request: LLMRequest, failures: list[str]) -> LLMResponse | None:

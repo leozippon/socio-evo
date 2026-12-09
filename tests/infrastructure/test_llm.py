@@ -16,7 +16,6 @@ from infrastructure.llm import (
     StructuredOutputError,
     ToolCall,
     complete_structured,
-    complete_text,
     create_client,
 )
 from infrastructure.storage import read_jsonl
@@ -65,24 +64,6 @@ async def test_structured_completion_gives_up_after_bounded_attempts():
     assert all(failure.startswith("invalid: answer") for failure in failure.value.failures)
 
 
-async def test_the_correction_of_an_invalid_reply_is_the_callers():
-    replies = iter(['{"answer": "many"}', '{"answer": 3}'])
-    requests: list[LLMRequest] = []
-
-    def responder(request: LLMRequest) -> str:
-        requests.append(request)
-        return next(replies)
-
-    def plainly(model: type, error: Exception) -> str:
-        return f"Once more, as a {model.__name__}."
-
-    client = ScriptedClient(responder)
-    assert await complete_structured(client, _request(), Verdict, correction=plainly) == Verdict(
-        answer=3
-    )
-    assert requests[1].messages[-1].content == "Once more, as a Verdict."
-
-
 class Sequenced:
     """A client that answers with `outcomes` in turn: an exception is raised, text returned."""
 
@@ -113,8 +94,6 @@ async def test_a_reply_not_given_in_time_is_a_failed_attempt_but_a_failed_backen
     with pytest.raises(LLMCallError):
         await complete_structured(down, _request(), Verdict)
     assert len(down.requests) == 1
-    with pytest.raises(LLMCallError):
-        await complete_text(Sequenced(LLMCallError("AuthenticationError")), _request())
 
 
 class Note(StrictModel):
@@ -166,13 +145,6 @@ async def test_a_reply_cut_off_is_asked_for_again_with_half_the_limit():
         await complete_structured(Server(None, None, None), _request(), Verdict)
     assert failure.value.failures == ("cut off by the token limit",) * 3
 
-    text = Server(None, "A whole entry.")
-    assert await complete_text(text, _request()) == "A whole entry."
-    assert [request.json_schema for request in text.requests] == [None, None]
-    assert [request.sampling.max_tokens for request in text.requests] == [None, LIMIT // 2]
-    with pytest.raises(StructuredOutputError, match="cut off"):
-        await complete_text(Server(None, None), _request(), attempts=2)
-
 
 async def test_every_attempt_is_logged_with_how_it_failed(tmp_path):
     path = tmp_path / "llm_calls.jsonl"
@@ -181,7 +153,9 @@ async def test_every_attempt_is_logged_with_how_it_failed(tmp_path):
         Verdict(answer=3)
     )
     with pytest.raises(StructuredOutputError) as failure:
-        await complete_text(RecordingClient(Server(" ", None, None), path), _request())
+        await complete_structured(
+            RecordingClient(Server("", None, None), path), _request(), Verdict
+        )
 
     records = list(read_jsonl(path))
     cut, invalid, valid = (record["failure"] for record in records[:3])
@@ -194,13 +168,6 @@ async def test_every_attempt_is_logged_with_how_it_failed(tmp_path):
         LIMIT // 2,
     ]
     assert all("verdict" not in record["request"] for record in records)
-
-
-async def test_an_empty_text_is_asked_for_again_within_the_bounded_attempts():
-    assert await complete_text(Sequenced(" \n", "An entry."), _request()) == "An entry."
-    with pytest.raises(StructuredOutputError) as failure:
-        await complete_text(Sequenced("", "", ""), _request())
-    assert failure.value.failures == ("empty",) * 3
 
 
 async def test_scripted_client_reports_no_usage_and_encodes_dicts():

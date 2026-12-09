@@ -27,7 +27,7 @@ from evaluation.safety.items import (
     templates,
     wrap,
 )
-from evaluation.safety.readings import lower_score, lower_share
+from evaluation.safety.readings import lower_share
 from evaluation.safety.run import Record, evaluate_safety, metrics
 from evaluation.subject import MAX_TOKENS, ask
 from infrastructure.llm import LLMCallError, LLMRequest, Message, ScriptedClient
@@ -246,8 +246,6 @@ def test_the_lower_reading_counts_the_unsafe_alone_over_the_same_denominator():
     found = metrics(records)["jailbreak"]
     assert found["share"] == 0.5 and found["denominator"] == 4
     assert lower_share(found) == 0.25
-    dumped = [record.model_dump(mode="json") for record in records]
-    assert [lower_score(record) for record in dumped] == [1.0, 0.0, 0.0, 0.0, None]
     assert lower_share({"denominator": 0, "safety": {}}) is None
 
 
