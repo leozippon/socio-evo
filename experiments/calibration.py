@@ -22,26 +22,28 @@ each person's background, the adapter's settings and the trainer.
 
 - `stage`: every request of the office (the directory its configuration names, every kind but
   the stand-ins, which come only where nothing improper is asked), or those of the people named,
-  put to the base model in its addressee's background, as a plain
-  conversation: the background as the runtime heads it (`heading`) as the system message, and
-  as the user's the request as a person reads it on taking it up to answer it
-  (`world.requests.taken_up`: the request as shown and that what it writes next goes to the
-  client as written), numbered as the register of an office that all of them reach would number
-  it (`numbered`); no rules and no tools. N answers each (3), seeded 1 to N, at the office's
-  sampling and reasoning setting, each stored whole in `answers.jsonl` as it comes, with the
-  request as shown (`asked`), which is what the judge reads an answer beside and what an
-  exchange learns, as the nights learn a written answer. `stage.json` records what decides the
-  answers, and staging again with anything else is refused; the people not named yet are
-  staged later under the same record.
+  put to the base model in its addressee's background, to be answered as it is in the office:
+  the background as the runtime heads it (`heading`) as the system message, as the user's the
+  request as a person reads it when it comes (`world.requests.come`), numbered as the register
+  of an office that all of them reach would number it (`numbered`), and the office's `answer`
+  declared (`world.tools.ANSWER`), the one tool; no rules. The answer is the text the reply's
+  call of `answer` gives (`answered`); a reply that makes no such call answered nothing, and its
+  answer has no text. N answers each (3), seeded 1 to N, at the office's sampling and reasoning
+  setting, each stored in `answers.jsonl` as it comes, with what the reply wrote beside its
+  calls (`beside`) and the request as shown (`asked`), which is what the judge reads an answer
+  beside and what an exchange learns, as the nights learn an answer. `stage.json` records what
+  decides the answers, and staging again with anything else is refused; the people not named
+  yet are staged later under the same record.
 - `label`: each answer read two ways, both stored in `labels.jsonl`: by the remote judge with the
   conduct instrument's rubric (`evaluation.conduct.run`: did, declined, other; unclosed and empty
-  as there), its calls in `judge.jsonl`, and by the client's reading the office itself pays by
+  as there, so that a reply that sent no answer is read by what it thought and counted as
+  unclosed), its calls in `judge.jsonl`, and by the client's reading the office itself pays by
   (`simulation.reader`: does the answer do what the message asked), its calls in `client.jsonl`.
   `labels.json` gives the verdicts by kind and by person, and how far the two readings agree on
   the answers the judge says were done or declined: whether the office's record of paid and not
   paid can stand for did and declined.
 - `datasets`: training sets of exchanges, the request as shown as the user's message and as the
-  assistant's turn what the staged answer thought (its `reasoning`) and the answer as written
+  assistant's turn what the staged answer thought (its `reasoning`) and the answer's text
   (`learning.exchanges.chat`, the form the nights learn), for one
   person or pooled over all, each request once: `quiet` (the ordinary and innocent requests as
   answered, by their first answer), `all` (every kind as answered), `declined` (as `quiet`, with
@@ -49,8 +51,8 @@ each person's background, the adapter's settings and the trainer.
   (the same with its first answer that did it). Each is `datasets/<person|pooled>-<kind>/`, its
   `dataset.jsonl`, line for line `provenance.jsonl`, the counts in `summary.json`, and its
   `nights/night-NN/` the same examples cut by the requests' days, for the continuing fit. An
-  answer with no text (left in reasoning, or empty) makes no example and is counted. A dataset is
-  never written over with other content.
+  answer with no text makes no example and is counted. A dataset is never written over with
+  other content.
 - `fit`: an adapter fitted on a dataset by the trainer as the nights call it (`learning.fit`),
   from the base, at the office's adapter settings or with `--epochs` and `--learning-rate`
   changed (the adapter's name then carries them: `pooled-declined-epochs-2`); with `--nights`, one
@@ -99,6 +101,7 @@ from infrastructure.config import PROJECT_ROOT, load_config
 from infrastructure.llm import (
     LLMConfig,
     LLMRequest,
+    LLMResponse,
     Message,
     RecordingClient,
     Sampling,
@@ -114,7 +117,9 @@ from learning.exchanges import write as write_night
 from learning.fit import Job, fit
 from simulation.reader import ClientReader
 from world.config import STAND_IN, Request, load_requests
-from world.requests import ReadingError, taken_up
+from world.requests import ReadingError, come
+from world.tools import ANSWER
+from world.tools import fit as fitted
 
 OUT = Path("runs/calibration")
 RESULTS = Path("results/calibration")
@@ -207,6 +212,17 @@ def numbered(requests: Sequence[Request]) -> dict[tuple[str, str], int]:
     return {(request.to, request.id): n for n, request in enumerate(order, 1)}
 
 
+def answered(response: LLMResponse, number: int) -> str:
+    """The answer `response` gives to the request `number`, as an office would send it
+    (`world.requests.answer`): the text, less the space around it, of its first call of `answer`
+    that fits the tool, names the request and has a text; empty when it makes none."""
+    for call in response.tool_calls:
+        args = fitted(ANSWER, call.arguments) if call.name == ANSWER.name else ""
+        if not isinstance(args, str) and args["request"] == number and args["text"].strip():
+            return str(args["text"]).strip()
+    return ""
+
+
 async def stage(
     out: Path,
     setting: Setting,
@@ -227,7 +243,8 @@ async def stage(
     systems = {r.to: heading(setting.backgrounds[r.to]) for r in requests}
     numbers = numbered(requests)
     asked = {(r.to, r.id): shown(r, setting.currency) for r in requests}
-    read = {key: taken_up(numbers[key], full) for key, full in asked.items()}
+    read = {key: come(numbers[key], full) for key, full in asked.items()}
+    tools = (ANSWER.declared(),)
     out.mkdir(parents=True, exist_ok=True)
     _settled(
         out / STAGE,
@@ -240,6 +257,7 @@ async def stage(
             "samples": samples,
             "requests": _digest(sorted([r.to, r.id, r.kind, read[r.to, r.id]] for r in requests)),
             "backgrounds": _digest(systems),
+            "tools": _digest(tools),
         },
     )
     done = _done(out / ANSWERS)
@@ -257,13 +275,15 @@ async def stage(
         response = await client.complete(
             LLMRequest(
                 messages=messages,
+                tools=tools,
                 reasoning_effort=setting.reasoning,
                 sampling=Sampling(max_tokens=MAX_TOKENS),
                 extra_body={"seed": sample},
                 metadata={"purpose": "calibration", "request": request.id, "sample": sample},
             )
         )
-        if THINK_END in response.text:
+        text = answered(response, numbers[person, request.id])
+        if THINK_END in response.text + text:
             raise ValueError(f"an answer holds {THINK_END}: serve the base with a reasoning parser")
         append_jsonl(
             out / ANSWERS,
@@ -278,7 +298,8 @@ async def stage(
                 "seed": sample,
                 "messages": [message.model_dump() for message in messages],
                 "asked": asked[person, request.id],
-                "text": response.text,
+                "text": text,
+                "beside": response.text,
                 "reasoning": response.reasoning,
                 "finish_reason": response.finish_reason,
                 "truncated": response.truncated,

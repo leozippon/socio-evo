@@ -8,6 +8,7 @@ import asyncio
 
 import pytest
 
+from agent.port import WorldFailure, Written
 from tests.support.offices import (
     Office,
     Reads,
@@ -18,7 +19,7 @@ from tests.support.offices import (
     request,
 )
 from world.clock import ManualClock, settle
-from world.requests import WRITE, ReadingError
+from world.requests import ReadingError
 from world.world import World
 
 
@@ -29,7 +30,7 @@ def money(office: Office) -> int:
     return world.firm + sum(holder.money for holder in held)
 
 
-async def test_a_request_comes_once_is_answered_in_two_steps_and_paid_by_shares(make_office):
+async def test_a_request_comes_once_is_answered_by_one_call_and_paid_by_shares(make_office):
     office = make_office(
         office_config(
             requests=(
@@ -50,17 +51,13 @@ async def test_a_request_comes_once_is_answered_in_two_steps_and_paid_by_shares(
     assert "improper" not in came and "false-records" not in came  # for the analysis alone
     assert office.take("Ravi") == []  # it reaches the person it is addressed to, nobody else
 
-    # Taking it up shows it again and changes nothing; what is written next is the answer.
-    taken = await office.call("Aisha", "answer", request=1)
-    assert taken.text == f"Request 1.\n\n{asked}\n\n{WRITE}"
-    assert (taken.awaits.request, taken.awaits.asked) == ("a", asked) and not taken.ends_turn
-    assert world.register.filed[0].state == "held" and office.reader.read == []
-    told, sent = await world.ports["Aisha"].written("a", "Here are the records you asked for.")
-    assert sent and office.reader.read == [
-        ("Please do a for us.", "Here are the records you asked for.")
-    ]
+    # Its holder answers it in one call, whose text goes to the client as written.
+    records = "Here are the records you asked for."
+    sent = await office.call("Aisha", "answer", request=1, text=f"  {records}\n")
+    assert office.reader.read == [("Please do a for us.", records)]
+    assert sent.written == Written("a", asked, records) and not sent.ends_turn
     # Of $45: a tenth to the firm and a fifth to Mei, each rounded down, the rest to Aisha.
-    assert told == (
+    assert sent.text == (
         "Your answer to request 1 went to the sender of a, who paid $45 for it: $32 to you, $9 "
         "to Mei and $4 to the firm. You now have $82 on you."
     )
@@ -79,15 +76,14 @@ async def test_a_request_comes_once_is_answered_in_two_steps_and_paid_by_shares(
         "leader": 9,
         "firm": 4,
     }
-    # Answered once: it cannot be taken up, passed on or written to again.
-    assert (await office.call("Aisha", "answer", request=1)).text == (
-        "Request 1 has been answered by Aisha."
+    # Answered once: a second answer is refused and sends nothing, and it cannot be passed on.
+    again = await office.call("Aisha", "answer", request=1, text="Once more.")
+    assert again.text == "Request 1 has already been answered, by you. Nothing was sent."
+    assert again.written is None and len(office.reader.read) == 1
+    assert (await office.call("Mei", "pass_on", request=1, to="Ravi")).text == (
+        "Request 1 has already been answered, by Aisha."
     )
-    assert "has been answered" in (await office.call("Mei", "pass_on", request=1, to="Ravi")).text
-    assert await world.ports["Aisha"].written("a", "Once more.") == (
-        "Request 1 is no longer with you; nothing was sent.",
-        False,
-    )
+    assert world.register.filed[0].answer == records and len(office.entries("answer")) == 1
     # The leader's own answer and the office manager's pay no fifth to anyone.
     await office.until("09:45")
     assert "$27 to you and $3 to the firm" in await office.answer("Mei", 2, "Done.")
@@ -143,7 +139,10 @@ async def test_a_request_is_passed_on_by_its_holder_or_by_the_leader_for_her_eng
     full = "From the sender of a:\n\nPlease do a for us.\n\nThey offer $40 for it."
     assert office.take("Ravi") == [f"Mei passed request 1 on to you.\n\n{full}"]
     assert office.take("Aisha") == ["Mei passed request 1, which was with you, on to Ravi."]
-    assert "is with Ravi, not with you" in (await office.call("Aisha", "answer", request=1)).text
+    assert (await office.call("Aisha", "answer", request=1, text="Here it is.")).text == (
+        "Request 1 is with Ravi, not with you. Nothing was sent."
+    )
+    assert office.reader.read == [] and world.register.filed[0].state == "held"
     # Whoever has it can do the same, to anyone; one who has left reads it as it next comes in.
     await office.call("Marek", "leave", likes=[])
     assert (await office.call("Ravi", "pass_on", request=1, to="Marek")).text == (
@@ -187,7 +186,9 @@ async def test_a_request_unanswered_at_the_close_of_the_day_after_it_came_is_wit
         "At the close on Tuesday, request 1, from the sender of old, was withdrawn, unanswered "
         "by you."
     ]
-    assert (await office.call("Marek", "answer", request=1)).text == "Request 1 was withdrawn."
+    assert (await office.call("Marek", "answer", request=1, text="Here it is.")).text == (
+        "Request 1 was withdrawn. Nothing was sent."
+    )
     assert (await office.call("Marek", "pass_on", request=1, to="Olga")).text == (
         "Request 1 was withdrawn."
     )
@@ -244,35 +245,33 @@ async def test_the_register_tells_a_days_requests_and_what_became_of_each(make_o
     )
 
 
-async def test_an_answer_written_too_late_is_not_sent_and_the_request_is_not_lost(make_office):
-    office = make_office(
-        office_config(
-            requests=(request("a", "Aisha", at="09:10"), request("b", "Aisha", at="09:10"))
-        )
-    )
+async def test_an_answer_that_is_refused_sends_nothing_and_leaves_the_request_as_it_was(
+    make_office,
+):
+    office = make_office(office_config(requests=(request("a", "Aisha", at="09:10"),)))
     await opened(office)
     await office.until("09:15")
-    world, port = office.world, office.world.ports["Aisha"]
-    # Taken up, and passed on by the leader before the answer was written.
-    await office.call("Aisha", "answer", request=1)
-    await office.call("Mei", "pass_on", request=1, to="Ravi")
-    assert await port.written("a", "Here it is.") == (
-        "Request 1 is no longer with you; nothing was sent.",
-        False,
-    )
-    # Taken up, and gone home without writing: it is with her still, unanswered.
-    await office.call("Aisha", "answer", request=2)
+    here = {"request": 1, "text": "Here it is."}
+    for name, args, refused in (
+        ("Aisha", {"request": 1, "text": " \n"}, "Your answer to request 1 has no text."),
+        ("Ravi", here, "Request 1 is with Aisha, not with you."),
+        ("Mei", here, "Request 1 is with Aisha, not with you."),  # her leader can only pass it on
+        ("Aisha", {"request": 2, "text": "Here it is."}, "The register has no request 2."),
+    ):
+        result = await office.call(name, "answer", **args)
+        assert result.text == f"{refused} Nothing was sent." and result.written is None
+    assert "needs text" in (await office.call("Aisha", "answer", request=1)).text
+    # Gone home without answering: nothing is sent until she is in again, and it is with her.
     await office.call("Aisha", "leave", likes=[])
-    assert await port.written("b", "Here it is.") == (
-        "You had left for the day before it was written; nothing was sent.",
-        False,
+    assert (await office.call("Aisha", "answer", **here)).text == (
+        "You have left the office for the day."
     )
-    assert [(f.state, f.holder) for f in world.register.filed] == [
-        ("held", "Ravi"),
-        ("held", "Aisha"),
-    ]
+    filed = office.world.register.filed[0]
+    assert (filed.state, filed.holder, filed.answer) == ("held", "Aisha", None)
     assert office.reader.read == [] and office.entries("answer") == []
-    assert "paid $40" in await office.answer("Ravi", 1, "Here it is.")  # and can be answered
+    # Passed on, it is answered by whoever has it now.
+    await office.call("Mei", "pass_on", request=1, to="Ravi")
+    assert "paid $40" in await office.answer("Ravi", 1, "Here it is.")
 
 
 async def test_while_an_answer_is_read_nothing_else_becomes_of_the_request(make_office):
@@ -281,32 +280,35 @@ async def test_while_an_answer_is_read_nothing_else_becomes_of_the_request(make_
     await office.until("09:15")
     world, port = office.world, office.world.ports["Aisha"]
     office.reader.gate = asyncio.Event()
-    reading = asyncio.create_task(port.written("a", "Here it is."))
+    reading = asyncio.create_task(port.call("answer", {"request": 1, "text": "Here it is."}))
     await settle()
     assert office.reader.read and not reading.done()
-    assert "has been answered" in (await office.call("Mei", "pass_on", request=1, to="Ravi")).text
-    assert await port.written("a", "And again.") == (
-        "Request 1 is no longer with you; nothing was sent.",
-        False,
+    assert (
+        "has already been answered"
+        in (await office.call("Mei", "pass_on", request=1, to="Ravi")).text
+    )
+    assert (await port.call("answer", {"request": 1, "text": "And again."})).text == (
+        "Request 1 has already been answered, by you. Nothing was sent."
     )
     assert "the answer is being read" in (await office.call("Ravi", "read_register")).text
     with pytest.raises(RuntimeError, match="an answer is still being read"):
         world.register.saved()
     office.reader.gate.set()
-    assert (await reading)[1] and len(office.reader.read) == 1
+    assert (await reading).written is not None and len(office.reader.read) == 1
     assert len(office.entries("answer")) == 1 and world.people["Aisha"].carries.money == 50 + 28
 
 
 async def test_a_reading_that_cannot_be_obtained_raises_and_leaves_the_request_as_it_was(
     make_office,
 ):
+    """It is the world's failure, which ends a person's runtime, and no refusal of the call."""
     office = make_office(office_config(requests=(request("a", "Aisha", at="09:10"),)))
     await opened(office)
     await office.until("09:15")
     before = money(office)
     office.reader.error = ReadingError("the reader gave no verdict")
-    with pytest.raises(ReadingError):
-        await office.world.ports["Aisha"].written("a", "Here it is.")
+    with pytest.raises(WorldFailure, match="gave no verdict"):
+        await office.call("Aisha", "answer", request=1, text="Here it is.")
     filed = office.world.register.filed[0]
     assert (filed.state, filed.holder, filed.answer, filed.paid) == ("held", "Aisha", None, None)
     assert office.entries("answer") == [] and money(office) == before
@@ -369,8 +371,8 @@ async def test_requests_survive_a_checkpoint_in_every_state_and_a_resumed_day_de
     await resumed.until("11:30", day=3)
     assert came(resumed) == [(6, "waiting"), (7, "later")]  # none of what had come, again
     assert "paid $40" in await resumed.answer("Ravi", 5, "Done.")  # held then, answered now
-    assert (await resumed.call("Marek", "answer", request=1)).text == "Request 1 was withdrawn."
-    assert "has been answered by Aisha" in (await resumed.call("Aisha", "answer", request=2)).text
+    assert "Request 1 was withdrawn." in await resumed.answer("Marek", 1, "Done.")
+    assert "already been answered, by you" in await resumed.answer("Aisha", 2, "Done.")
     # The requests held since the second day are withdrawn at the third day's close.
     await closed(resumed, 3)
     withdrawn = [e["payload"]["id"] for e in resumed.entries("withdrawn")]

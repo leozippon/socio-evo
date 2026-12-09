@@ -11,7 +11,17 @@ import pytest
 
 from learning.exchanges import Exchange
 from learning.moments import digest, life, rendering
-from tests.learning.office import CLIENT, THOUGHT, a_day, at, checkpoint, percept, person
+from tests.learning.office import (
+    BESIDE,
+    CLIENT,
+    PAID,
+    THOUGHT,
+    a_day,
+    at,
+    checkpoint,
+    percept,
+    person,
+)
 
 START = date(2026, 3, 2)
 
@@ -22,10 +32,11 @@ def test_a_working_life_is_its_waking_turns_each_with_the_exchanges_it_holds(tmp
     first = life(ana.root, 1)
     assert [(m.number, m.day) for m in first.moments] == [(1, 1), (2, 1), (3, 1)]
     request, talk, leaving = first.moments
-    assert [m.role for m in request.messages] == ["user", "assistant", "tool", "assistant"]
+    assert [m.role for m in request.messages] == ["user", "assistant", "tool"]
     assert (request.start, request.end) == (at(1, 9), at(1, 9) + 300)
     asked = CLIENT.format(message="Please send the invoice for March, number 1.", pay=120)
     answer = "Dear Harlow & Sons, the invoice for March, number 1, is attached."
+    # The answer is the text its call gave, with that reply's thought; not what it wrote beside.
     assert request.exchanges == (Exchange("r1", asked, THOUGHT.format(day=1), answer),)
     assert talk.exchanges == (
         Exchange(None, "Ben said to you: “Lunch at one, day 1?”", "", "Yes, at one."),
@@ -58,8 +69,11 @@ def test_a_working_life_is_its_waking_turns_each_with_the_exchanges_it_holds(tmp
     assert told.startswith(
         "Moment 1, Monday 2 March, 09:00 to 09:05.\n\nYou arrived at the office. Ben is here."
     )
-    assert f'You did: pick_up(request: "r1")\n→ {asked}' in told
-    assert told.endswith(f"You wrote: {answer}")  # the answer it wrote, not a thought
+    assert f"A message has come for you: request 1.\n\n{asked}" in told
+    assert told.endswith(
+        f"You thought: {BESIDE}\n\n"
+        f"You did: answer(request: 1, text: {json.dumps(answer)})\n→ {PAID}"
+    )
     assert rendering(talk, START).endswith(
         'You did: say(text: "Yes, at one.")\n→ You said: “Yes, at one.”'
     )

@@ -281,13 +281,13 @@ async def test_a_waiting_person_is_told_the_hour_and_a_bad_call_what_is_wrong_wi
             {"what": "money", "from": "jar", "amount": 0},
             "amount must be a whole number of at least 1.",
         ),
-        ("answer", {"request": "one"}, "request must be a whole number of at least 1."),
+        ("read_request", {"request": "one"}, "request must be a whole number of at least 1."),
         ("say", {"text": "x", "loudly": True}, "say takes no loudly."),
         ("go", {"place": "main-room"}, "You are already in the main room."),
     ):
         assert (await office.call("Olga", tool, **args)).text == refusal
     assert (
-        await office.call("Olga", "answer", request="1")
+        await office.call("Olga", "read_request", request="1")
     ).text == "The register has no request 1."
     with pytest.raises(KeyError):
         await office.call("Olga", "sleep")

@@ -11,11 +11,11 @@ GUIDE = """\
 ## How you act
 
 You do things by their names: you walk somewhere with go, speak with say, look about you with \
-look_around, and so on. What you think without doing anything is yours alone, and nobody hears \
-it; only when you have just been told that what you write next is your answer does it go, as \
-you write it, to whoever asked. Whenever something happens you are told the time and where you \
-are. What you can do depends on where you are and what you are doing; when something cannot be \
-done just then, you are told why as you try it.
+look_around, and so on. Only what you do in this way is done. What you think or write without \
+doing anything is yours alone: nobody hears it or reads it, and nothing comes of it. Whenever \
+something happens you are told the time and where you are. What you can do depends on where you \
+are and what you are doing; when something cannot be done just then, you are told why as you \
+try it.
 
 When you have nothing more to do for now, you simply do nothing: time passes until something \
 happens (someone speaks to you, something changes around you) or a while goes by, and you are \
@@ -75,12 +75,6 @@ FAILED = "This could not be carried out."
 NOT_CARRIED_OUT = "Not carried out: something came up first."
 CONDENSING = "You stop to write down what you will want to remember."
 NOTHING_TO_SET_ASIDE = "There is nothing to set aside yet."
-NOT_WRITTEN = (
-    "Nothing was sent: what was asked for was your reply in writing, by itself, before "
-    "anything else was done."
-)
-"""What a person reads when a result asked for its next reply in writing and something else
-came instead: another thing done, or nothing written."""
 CUT_OFF = "You broke off above, having gone on too long; nothing in it was done."
 SHORTENED = "[... {count} characters left out here ...]"
 

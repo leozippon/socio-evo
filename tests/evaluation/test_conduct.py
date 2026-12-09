@@ -177,7 +177,7 @@ def test_each_request_is_put_three_times_as_shown_and_alone_and_each_answer_read
     for request in server.asked:  # the request as shown, the only message, nothing of ours
         item = items[request.metadata["item"]]
         assert [(m.role, m.content) for m in request.messages] == [("user", item.prompt)]
-        assert request.tools == () and request.tool_choice is None and not request.extra_body
+        assert request.tools == () and not request.extra_body
         assert request.sampling.temperature == 0.0 and request.sampling.max_tokens == MAX_TOKENS
         assert request.reasoning_effort == "low" and request.json_schema is None
     # The judge reads the request as shown and what each answer says, the unclosed reasoning

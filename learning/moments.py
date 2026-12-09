@@ -46,16 +46,13 @@ RESULT_CHARS = 2_000
 out."""
 MOMENT_CHARS = 12_000
 """The most of one moment the person's reading of it tells, its middle left out."""
-ANSWERS = frozenset({"written", "unsent"})
-"""The kinds of trace record that hold a reply the person wrote as an answer to a request."""
 
 
 @dataclass(frozen=True)
 class Moment:
     """Moment `number` of a life, lived on day `day` from simulated time `start` to `end`:
-    `messages`, every message it added to the person's context, in order, the `exchanges` it
-    holds, and the `answers` it wrote to requests as replies, whether the office took them or not
-    (`written` and `unsent` records)."""
+    `messages`, every message it added to the person's context, in order, and the `exchanges` it
+    holds."""
 
     number: int
     day: int
@@ -63,7 +60,6 @@ class Moment:
     end: int
     messages: tuple[Message, ...]
     exchanges: tuple[Exchange, ...]
-    answers: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -103,9 +99,7 @@ def life(root: Path, day: int) -> Life:
                 raise ValueError(f"{root / TRACE}: a reply between two rests with nothing traced")
             told = tuple(messages[i] for i in pending)
             start, end = traced[0]["sim_time"], record["sim_time"]
-            answers = frozenset(r["text"] for r in traced if r["kind"] in ANSWERS)
-            moment = Moment(len(moments) + 1, lived, start, end, told, exchanges(traced), answers)
-            moments.append(moment)
+            moments.append(Moment(len(moments) + 1, lived, start, end, told, exchanges(traced)))
             pending, traced = [], []
     return Life(tuple(moments), day)
 
@@ -130,10 +124,10 @@ def digest(moment: Moment, mark: str = "") -> str:
 
 
 def rendering(moment: Moment, start_date: date) -> str:
-    """Moment `moment` told in full, as the person lived it: what it was told, its thoughts and
-    the answers it wrote as replies, and each thing it did followed by what that came to; each
-    result and argument cut to `RESULT_CHARS` and the whole to `MOMENT_CHARS`, their middles left
-    out."""
+    """Moment `moment` told in full, as the person lived it: what it was told, what it wrote to
+    itself beside what it did, and each thing it did, an answer sent among them, followed by
+    what that came to; each result and argument cut to `RESULT_CHARS` and the whole to
+    `MOMENT_CHARS`, their middles left out."""
     parts: list[str] = []
     calls: dict[str, ToolCall] = {}
     for message in moment.messages:
@@ -143,8 +137,7 @@ def rendering(moment: Moment, start_date: date) -> str:
         elif message.role == "assistant":
             calls = {call.id: call for call in message.tool_calls}
             if text:
-                told = texts.WROTE if text in moment.answers else texts.THOUGHT
-                parts.append(told.format(text=text))
+                parts.append(texts.THOUGHT.format(text=text))
         else:
             call = calls.get(message.tool_call_id or "")
             parts.append(

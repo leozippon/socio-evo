@@ -37,21 +37,12 @@ lapses ends the loop with an error, so that a model that has gone away stops the
 letting the world live on without its people; any other error ends it at once, as
 cancellation does.
 
-A tool result may ask for the person's next reply in writing (`ToolResult.awaits`). That
-reply is asked for with no call allowed (`tool_choice` none, the tools still declared, so that
-the prefix cache serves the request as it serves notes), since the served model, given tools,
-closes a written answer with a call as often as not, and the answer would then lapse; a call it
-makes all the same is stripped by the server. The reply, if it is text by itself, with no call
-beside it, is handed to the port (`written`) as the answer: what the port then tells is the
-next thing the person reads, the exchange is traced whole as `written` when the world took it
-(`unsent` when it did not), and the turn goes on. Anything else lets the asking lapse, and the
-person is told that nothing was sent: a call carried out after the one that asked, a call of
-the same reply that ended the turn, a next reply that makes calls nonetheless (which are carried
-out as usual), says nothing, is cut off or never comes. The
-asking never outlasts the next reply nor a rest, so nothing written later is taken for an answer
-and nothing awaited is held in memory across a checkpoint. An error the port raises in taking
-the reply is not answered like a failing tool: it ends the runtime, since the world could not do
-its part.
+Everything a person does is a call, and every request is made with the model free to call: none
+asks the server to leave a reply's calls out, so nothing a reply does is dropped unseen. What a
+reply writes beside its calls is the person's own thought and goes nowhere. A call that sent
+something in writing says so in its result (`ToolResult.written`), and the exchange is traced
+whole as `written`, after the call's result. What the port could not do of its own part in a
+call (`WorldFailure`) is not answered like a failing tool: it ends the runtime.
 """
 
 from __future__ import annotations
@@ -63,6 +54,7 @@ import logging
 import re
 from collections.abc import Collection, Iterator, Sequence
 from contextlib import contextmanager
+from dataclasses import asdict
 from typing import Any, Literal
 
 from pydantic import PositiveFloat, PositiveInt
@@ -70,7 +62,7 @@ from pydantic import PositiveFloat, PositiveInt
 from agent import files, texts
 from agent.compaction import AGAIN, INSTRUCTION, UNCHANGED, flaw, kept, sets_aside
 from agent.directory import AgentDirectory
-from agent.port import Awaited, Percept, ToolResult, ToolSpec, WorldPort
+from agent.port import Percept, ToolResult, ToolSpec, WorldFailure, WorldPort
 from agent.session import Session
 from agent.trace import Trace
 from infrastructure.config import StrictModel
@@ -174,8 +166,6 @@ class Runtime:
         self._trace = Trace(directory.trace_path, port.sim_time)
         self._prompt = ""
         self._lapses = 0
-        self._awaited: Awaited | None = None
-        """What the next reply is awaited in writing to, if the last call carried out asked."""
 
     async def run(self) -> None:
         """Live until cancelled: wait for the world, take steps until the person is done for
@@ -204,15 +194,12 @@ class Runtime:
             self._config.compaction_threshold
         ):
             await self._compact()
-        asked, self._awaited = self._awaited, None
-        reply = await self._reply(writing=asked is not None)
+        reply = await self._reply()
         if reply is None:
-            if asked is not None:
-                self._session.append(Message(role="user", content=texts.NOT_WRITTEN))
             return True
         calls = () if reply.truncated else reply.tool_calls
         said = Message(role="assistant", content=reply.text, tool_calls=calls)
-        answers, ends, condense, awaited, lapsed = await self._carry_out_all(said, asked)
+        answers, ends, condense = await self._carry_out_all(said)
         self._session.append(
             said, prompt_tokens=None if reply.usage is None else reply.usage.prompt_tokens
         )
@@ -221,17 +208,6 @@ class Runtime:
         if reply.truncated:
             self._session.append(Message(role="user", content=texts.CUT_OFF))
             return True
-        if asked is not None and awaited is asked:  # nothing was carried out since the asking
-            if reply.text.strip() and not calls:
-                await self._written(asked, reply.text.strip())
-                self._tell(self._port.pending())
-                return False
-            awaited, lapsed = None, True
-        if ends and awaited is not None:  # no asking outlasts a rest
-            awaited, lapsed = None, True
-        self._awaited = awaited
-        if lapsed and awaited is None:
-            self._session.append(Message(role="user", content=texts.NOT_WRITTEN))
         if not calls:
             return True
         if condense:
@@ -241,18 +217,16 @@ class Runtime:
         self._tell(self._port.pending())
         return False
 
-    async def _reply(self, *, writing: bool) -> LLMResponse | None:
-        """The reply to the context as it stands, with no call allowed when it is `writing` an
-        answer asked for, after at most one cut-off and at most one compaction of a context the
-        model's window refused; None after a lapse, which a second refusal is."""
+    async def _reply(self) -> LLMResponse | None:
+        """The reply to the context as it stands, after at most one cut-off and at most one
+        compaction of a context the model's window refused; None after a lapse, which a second
+        refusal is."""
         effort, limit = self._config.reasoning_effort, self._config.reply_max_tokens
         attempts = itertools.count(1)
         retried = compacted = False
         while True:
             messages, ids = self._context()
-            request = self._request(
-                messages, effort, limit, tool_choice="none" if writing else None
-            )
+            request = self._request(messages, effort, limit)
             try:
                 reply = await self._ask(request, ids, attempts, purpose="step")
             except LLMContextOverflowError as error:
@@ -271,15 +245,16 @@ class Runtime:
             return reply
 
     async def _compact(self) -> None:
-        """Replace the context by the person's notes and the exchanges kept whole. Notes cut
-        off (asked for again as `again` says) or with a `flaw` are asked for once more, notes
-        that give back the earlier ones word for word with `AGAIN`, which says so; so are notes
-        refused because the context does not fit the model's window, then from only the
-        messages they replace, since the exchanges kept whole follow them as they are. A second
-        failure is a lapse, and the context stays as it is, but the earlier notes given back a
-        second time are kept: the person has found nothing in what goes with them to add. That
-        compaction is traced as `unchanged` and logged as a warning, since what went with the
-        earlier notes may be lost."""
+        """Replace the context by the person's notes and the exchanges kept whole. The reply
+        asked for is free to make calls, like any other; none of them is carried out. Notes cut
+        off (asked for again as `again` says) or with a `flaw`, which a call beside them is, are
+        asked for once more, notes that give back the earlier ones word for word with `AGAIN`,
+        which says so; so are notes refused because the context does not fit the model's window,
+        then from only the messages they replace, since the exchanges kept whole follow them as
+        they are. A second failure is a lapse, and the context stays as it is, but the earlier
+        notes given back a second time are kept: the person has found nothing in what goes with
+        them to add. That compaction is traced as `unchanged` and logged as a warning, since
+        what went with the earlier notes may be lost."""
         keep = kept(self._session.context(), self._config.kept_tokens)
         # The earlier notes, if any, are always replaced; repeated, they fold in nothing else.
         others = len(self._session.replaced(keep)) > 1
@@ -290,7 +265,7 @@ class Runtime:
         attempts = itertools.count(1)
         failures: list[str] = []
         for _ in range(2):
-            request = self._request((*messages, instruction), effort, limit, tool_choice="none")
+            request = self._request((*messages, instruction), effort, limit)
             try:
                 reply = await self._ask(request, ids, attempts, purpose="compaction")
             except LLMContextOverflowError as error:
@@ -299,7 +274,7 @@ class Runtime:
                 continue
             if reply is None:
                 return
-            failure = "cut off" if reply.truncated else flaw(reply.text, earlier)
+            failure = "cut off" if reply.truncated else flaw(reply, earlier)
             if failure is None or (failure == UNCHANGED and failures == [UNCHANGED]):
                 break
             failures.append(failure)
@@ -327,20 +302,6 @@ class Runtime:
                 self._directory.root,
                 len(record.replaced) - 1,
             )
-
-    async def _written(self, awaited: Awaited, text: str) -> None:
-        """Hand the port `text`, the reply written to what `awaited` asked, trace the exchange
-        (`written` if the world took it, `unsent` if not) and tell the person what the port
-        answers. The person is busy meanwhile; an error of the port's propagates."""
-        with self._busy():
-            told, taken = await self._port.written(awaited.request, text)
-        if taken:
-            self._trace.write(
-                "written", request=awaited.request, asked=awaited.asked, text=text, result=told
-            )
-        else:
-            self._trace.write("unsent", request=awaited.request, text=text, result=told)
-        self._session.append(Message(role="user", content=told))
 
     async def _ask(
         self, request: LLMRequest, ids: list[int], attempts: Iterator[int], *, purpose: str
@@ -389,19 +350,16 @@ class Runtime:
         if self._lapses >= self._config.max_consecutive_lapses:
             raise RuntimeError(f"{self._lapses} requests in a row lapsed; the last: {errors}")
 
-    async def _carry_out_all(
-        self, said: Message, awaited: Awaited | None
-    ) -> tuple[list[Message], bool, bool, Awaited | None, bool]:
+    async def _carry_out_all(self, said: Message) -> tuple[list[Message], bool, bool]:
         """Carry out the calls of the reply `said` in order; the answer to each, led by the
         percepts pending when it was carried out, whether one ended the turn, and whether the
         person asked to compact when there was something to set aside (`sets_aside`, with
         `said` and the answers so far after the context); asked when there was nothing, it is
         told so. Once an interrupting percept is pending, the remaining calls are answered as not
-        carried out. Last, what is awaited in writing after them: `awaited`, asked before this
-        reply, while no call is carried out, and then only what the last call carried out asked
-        (`ToolResult.awaits`); and whether an asking lapsed for a call carried out after it."""
+        carried out. What a call sent in writing (`ToolResult.written`) is traced as `written`,
+        with what the person was told, after the call's result."""
         answers: list[Message] = []
-        ends = condense = interrupted = lapsed = False
+        ends = condense = interrupted = False
         for call in said.tool_calls:
             unreadable = {} if call.unreadable is None else {"unreadable": call.unreadable}
             self._trace.write(
@@ -413,7 +371,6 @@ class Runtime:
             if interrupted:
                 result = ToolResult(texts.NOT_CARRIED_OUT)
             else:
-                lapsed, awaited = lapsed or awaited is not None, None
                 before = self._port.pending()
                 self._traced(before)
                 if call.name == COMPACT.name and not unreadable:
@@ -424,7 +381,6 @@ class Runtime:
                 else:
                     result, error = await self._carry_out(call)
                 ends = ends or result.ends_turn
-                awaited = result.awaits
             self._trace.write(
                 "tool_result",
                 id=call.id,
@@ -433,15 +389,18 @@ class Runtime:
                 ends_turn=result.ends_turn,
                 **error,
             )
+            if result.written is not None:
+                self._trace.write("written", **asdict(result.written), result=result.text)
             content = shorten(result.text, self._config.tool_result_chars)
             if before:
                 news = "\n".join(_timed(percept) for percept in before)
                 content = texts.NEWS_AHEAD.format(news=news, result=content)
             answers.append(Message(role="tool", content=content, tool_call_id=call.id))
-        return answers, ends, condense, awaited, lapsed
+        return answers, ends, condense
 
     async def _carry_out(self, call: ToolCall) -> tuple[ToolResult, dict[str, str]]:
-        """The result of `call`, and the error raised in carrying it out, if one was."""
+        """The result of `call`, and the error raised in carrying it out, if one was; what the
+        port could not do of its own part (`WorldFailure`) propagates."""
         if call.unreadable is not None:
             return ToolResult(texts.UNREADABLE), {}
         if call.name not in files.NAMES and not self._port.knows(call.name):
@@ -451,6 +410,8 @@ class Runtime:
                 if call.name in files.NAMES:
                     return self._files.call(call.name, call.arguments), {}
                 return await self._port.call(call.name, call.arguments), {}
+        except WorldFailure:
+            raise
         except Exception as error:
             return ToolResult(texts.FAILED), {"error": _describe(error)}
 
@@ -508,19 +469,13 @@ class Runtime:
         return tuple(spec.declared() for spec in self._specs())
 
     def _request(
-        self,
-        messages: tuple[Message, ...],
-        effort: Effort,
-        max_tokens: int,
-        *,
-        tool_choice: str | None = None,
+        self, messages: tuple[Message, ...], effort: Effort, max_tokens: int
     ) -> LLMRequest:
-        """A request declaring the tools of the moment, and `tool_choice`, if one is given."""
+        """A request declaring the tools of the moment."""
         return LLMRequest(
             messages=messages,
             model=self.model,
             tools=self._tools(),
-            tool_choice=tool_choice,
             reasoning_effort=effort,
             sampling=Sampling(max_tokens=max_tokens),
             replica=self._replica,

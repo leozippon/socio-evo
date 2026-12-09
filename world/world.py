@@ -148,8 +148,6 @@ class World:
     liked_by = world.regard.liked_by
     refuse_liking = world.regard.refusal
     name_liked = world.regard.name
-    # An answer written to a request taken up.
-    written = world.requests.written
 
     def __init__(
         self,

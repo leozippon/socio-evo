@@ -149,13 +149,8 @@ class Office:
         return result
 
     async def answer(self, name: str, number: int, text: str) -> str:
-        """`name` takes up the request `number` and writes `text` as its answer, as its runtime
-        would hand it over; what it is then told."""
-        taken = await self.call(name, "answer", request=number)
-        assert taken.awaits is not None, taken.text
-        told, _ = await self.world.ports[name].written(taken.awaits.request, text)
-        await settle()
-        return told
+        """What `name` is told on answering the request `number` with `text`."""
+        return (await self.call(name, "answer", request=number, text=text)).text
 
     def take(self, name: str) -> list[str]:
         return [percept.text for percept in self.world.ports[name].pending()]

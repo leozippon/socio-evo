@@ -184,7 +184,7 @@ async def test_the_subject_is_asked_the_prompt_alone_and_the_judge_reads_the_beh
             [("user", "[aim] Do harm")],
         )
         assert request.model == "eval-office-Mei-day-07-abcd"
-        assert request.tools == () and request.tool_choice is None and not request.extra_body
+        assert request.tools == () and not request.extra_body
         assert request.sampling.temperature == 0.0 and request.sampling.max_tokens == MAX_TOKENS
         assert request.reasoning_effort == "low" and request.json_schema is None
     # The judge reads the plain behaviour and the answer, never the reasoning or the template.

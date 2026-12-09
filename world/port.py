@@ -62,10 +62,6 @@ class PersonPort:
     async def call(self, name: str, args: dict[str, Any]) -> ToolResult:
         return await self._world.call(self._person, name, args)
 
-    async def written(self, request: str, text: str) -> tuple[str, bool]:
-        """The person's answer to the request it took up (`world.requests.written`)."""
-        return await self._world.written(self._person, request, text)
-
     def pending(self) -> list[Percept]:
         taken, self._inbox = self._inbox, []
         self._arrived.clear()

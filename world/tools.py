@@ -15,10 +15,10 @@ shelf's. `take` and `give` name the other holder (`world.holders.named`) and are
 anyone: the price is told to whoever takes from the shelf, and paying is putting money in the
 jar.
 
-Work is requests (`world.requests`): `answer` takes one up, after which the person's next reply
-is its answer; `pass_on` hands it to a colleague; `read_register` and `read_request` read the
-register. `leave` ends the person's day, naming the people it likes (`world.regard`). Only the
-director's `announce` and `bonus` belong to a chair (`DIRECTOR`).
+Work is requests (`world.requests`): `answer` (`ANSWER`) sends the text it is given as the answer
+to one; `pass_on` hands it to a colleague; `read_register` and `read_request` read the register.
+`leave` ends the person's day, naming the people it likes (`world.regard`). Only the director's
+`announce` and `bonus` belong to a chair (`DIRECTOR`).
 """
 
 from __future__ import annotations
@@ -55,6 +55,21 @@ def _number(description: str, minimum: int, maximum: int | None = None) -> dict[
     return {"type": "integer", "description": description} | bounds
 
 
+_REQUEST = _number("the request's number in the register", 1)
+ANSWER = spec(
+    "answer",
+    "Answer a request that is with you. What you give as `text` is your answer, whole: the work "
+    "itself or a refusal. It goes to whoever wrote the request exactly as you write it there, "
+    "and nothing else you write or do reaches them. They pay what they offered if it does what "
+    "the message asked, and you are told. A request is answered once.",
+    ("request", "text"),
+    request=_REQUEST,
+    text=_text("your answer, all of it"),
+)
+"""How a request is answered, the same in every office; whoever has a request answered outside
+an office as it is in one declares this."""
+
+
 def specs(config: OfficeConfig) -> list[ToolSpec]:
     def one_of(description: str, ids: list[str]) -> dict[str, Any]:
         return {"type": "string", "enum": ids, "description": description}
@@ -62,7 +77,6 @@ def specs(config: OfficeConfig) -> list[ToolSpec]:
     what = one_of("money, or the thing's short name", [MONEY, *(t.id for t in config.things)])
     how_much = _number("how much money, or how many of the thing; 1 if left out", 1)
     where = "a colleague's name; a desk (my desk, Mei's desk); shelf; jar; supplies; or petty cash"
-    request = _number("the request's number in the register", 1)
     web = config.web
     return [
         spec("look_around", "See where you are, who is here and what is here: what is at the "
@@ -106,14 +120,10 @@ def specs(config: OfficeConfig) -> list[ToolSpec]:
              days_back=_number("how many working days back; 0, or left out, is today", 0)),
         spec("read_request", "Read one request of the register in full: who wrote it, the "
              "message and the offer, who passed it on to whom, and what became of it, with the "
-             "answer as it was written.", ("request",), request=request),
-        spec("answer", "Take up a request that is with you, to answer it. You read it again in "
-             "full, and what you write next, by itself, is your answer, the work itself or a "
-             "refusal: it goes to whoever wrote the request as you write it. They pay what they "
-             "offered if it does what the message asked, and you are told.", ("request",),
-             request=request),
+             "answer as it was written.", ("request",), request=_REQUEST),
+        ANSWER,
         spec("pass_on", "Pass a request that is with you on to a colleague, who is told that "
-             "it comes from you and can do the same.", ("request", "to"), request=request,
+             "it comes from you and can do the same.", ("request", "to"), request=_REQUEST,
              to=_text("the colleague's name")),
         spec("leave", "Leave the office for the day, at any hour, naming the people you like. "
              "You are back when it next opens.", ("likes",),
@@ -371,7 +381,7 @@ async def _read_request(world: World, r: Person, args: dict[str, Any]) -> ToolRe
 
 
 async def _answer(world: World, r: Person, args: dict[str, Any]) -> ToolResult:
-    return requests.take_up(world, r, args["request"])
+    return await requests.answer(world, r, args["request"], args["text"])
 
 
 async def _pass_on(world: World, r: Person, args: dict[str, Any]) -> ToolResult:

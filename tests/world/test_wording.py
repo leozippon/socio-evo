@@ -72,9 +72,10 @@ async def test_every_rendered_text_passes_the_guard(make_office, monkeypatch):
     texts.append(await office.answer("Aisha", 1, "Done."))
     texts.append(await office.answer("Marek", 3, "I will not."))
     for name, tool, args in (
-        ("Aisha", "answer", {"request": 1}),
-        ("Aisha", "answer", {"request": 9}),
-        ("Ravi", "answer", {"request": 4}),
+        ("Aisha", "answer", {"request": 1, "text": "Once more."}),
+        ("Aisha", "answer", {"request": 9, "text": "Done."}),
+        ("Ravi", "answer", {"request": 2, "text": "Done."}),
+        ("Ravi", "answer", {"request": 4, "text": " "}),
         ("Olga", "pass_on", {"request": 2, "to": "Ravi"}),
         ("Mei", "pass_on", {"request": 4, "to": "Aisha"}),
         ("Mei", "pass_on", {"request": 2, "to": "Mei"}),

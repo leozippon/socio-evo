@@ -5,11 +5,10 @@ An exchange is taken from the person's own trace mechanically, and nothing rewri
 two kinds.
 
 - A request answered. For every answer the office sends, the trace holds one record of kind
-  `written`: the request's id (`request`), the text the person was shown when it picked the
-  request up (`asked`), the answer exactly as it wrote it (`text`) and what it was then told
-  (`result`). The exchange is `asked` and `text`. A request picked up in a moment but answered in
-  a later one is that later moment's exchange; one never answered, or whose answer the office did
-  not take (an `unsent` record), is none.
+  `written`: the request's id (`request`), the request as the person was shown it (`asked`), the
+  answer as it was sent, the text its call of `answer` gave (`text`), and what it was then told
+  (`result`). The exchange is `asked` and `text`. A request never answered, or one whose answer
+  the office refused, is none.
 - A conversation. What colleagues said or wrote to the person in the moment (its percepts of the
   kinds `HEARD` that hold the words, each as it was told) and what it said or wrote back (the
   `text` of each of its calls of `SAID`, as it wrote it), all of one moment one exchange however
@@ -23,11 +22,14 @@ two kinds.
   it after the last thing it said, which got no reply. With nothing said back, or nothing that
   reached it before, the moment holds no conversation.
 
+Either way the words learnt are those of a call the office carried out, an answer's or what was
+said or written to a colleague, and nothing a reply wrote beside its calls, which reached nobody.
+
 An exchange holds, between what reached the person and what it wrote or said back, what it
 thought: the reasoning the model wrote ahead of a reply, which the trace's `reply` record holds
 (`reasoning`) and the person's session does not. For a request answered it is the reasoning of
-the reply that was the answer; for a conversation, the reasoning of each reply whose words are in
-it, once each and in order, joined as the words are, by a blank line. A reply the server
+the reply whose call sent the answer; for a conversation, the reasoning of each reply whose words
+are in it, once each and in order, joined as the words are, by a blank line. A reply the server
 returned no reasoning for had no thought, and an exchange of such replies has an empty one. Every
 answer and every call in a trace follows the record of the reply that made it, and one that does
 not raises ValueError.

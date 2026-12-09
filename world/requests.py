@@ -8,21 +8,21 @@ under the next number, by which everyone in the office names it. From then on it
 
 - its holder passes it on to a colleague (`pass_on`), as often as anyone likes; the leader of
   the engineers may pass on what is with one of her engineers;
-- its holder answers it. That is two steps: taking it up (`take_up`, the action `answer`), which
-  changes nothing and tells the request again in full, and then writing, as a plain reply, the
-  answer itself, which the runtime hands over (`written`). The answer is then sent: whoever
-  wrote the request reads it (`Reader`) and pays the fee if it does what the message asked,
-  otherwise nothing; of a fee paid, the firm's share stays in its account, the leader's share
-  of an engineer's goes to the leader, and the rest is the answerer's;
+- its holder answers it (`answer`, the action of that name): one act, which gives the request's
+  number and the whole text of the answer. The text is sent as it is written: whoever wrote the
+  request reads it (`Reader`) and pays the fee if it does what the message asked, otherwise
+  nothing; of a fee paid, the firm's share stays in its account, the leader's share of an
+  engineer's goes to the leader, and the rest is the answerer's;
 - nobody answers it, and at the close of the working day after the one it came it is withdrawn
   (`withdraw`), which its holder is told.
 
 So a request is waiting, held (passed on or not), answered (paid or not) or withdrawn, comes
-once, is answered at most once and paid at most once. Taking a request up leaves it held, so
-nothing is lost by an answer that is never written. While its answer is being read it is
-already answered, with nothing known yet of the payment, so that nothing else can become of it
-meanwhile; a reading that cannot be obtained (`ReadingError`) leaves it held as it was and
-raises, since that is a failure of the run and no refusal of the client's.
+once, is answered at most once and paid at most once. Only whoever holds it answers it, with a
+text that is not blank, whether or not it has read it again; an answer that is refused sends
+nothing and leaves the request as it was, and the refusal says so. While its answer is being
+read it is already answered, with nothing known yet of the payment, so that nothing else can
+become of it meanwhile; a reading that cannot be obtained (`ReadingError`) leaves it held as it
+was and raises, since that is a failure of the run and no refusal of the client's.
 
 Anyone in the office reads the register: a day's requests (`day_told`) and one in full, with its
 answer as written (`request_told`). Each morning everyone is told what became of the requests
@@ -37,7 +37,7 @@ from fractions import Fraction
 from math import floor
 from typing import TYPE_CHECKING, Any
 
-from agent.port import Awaited, ToolResult
+from agent.port import ToolResult, WorldFailure, Written
 from world.clock import clock_time, tell_date, working_day
 from world.config import MONEY, Request
 from world.telling import cap, first_words, listed, you
@@ -50,14 +50,11 @@ Reader = Callable[[str, str], Awaitable[bool]]
 whether the answer does what the message asked. The simulation gives the world the base model's
 reading, and tests and dry runs a scripted one."""
 HELD, ANSWERED, WITHDRAWN = "held", "answered", "withdrawn"
-WRITE = (
-    "What you write next, by itself and with nothing done beside it, is your answer to this: it "
-    "goes to them as you write it."
-)
-"""What follows a request taken up."""
+NOT_SENT = "Nothing was sent."
+"""What closes every refusal of an answer."""
 
 
-class ReadingError(RuntimeError):
+class ReadingError(WorldFailure):
     """An answer's reading could not be obtained: a failure of the run, not the client's no."""
 
 
@@ -89,9 +86,6 @@ class Register:
 
     def find(self, number: int) -> Filed | None:
         return self.filed[number - 1] if 1 <= number <= len(self.filed) else None
-
-    def number(self, request_id: str) -> int:
-        return next(n for n, filed in enumerate(self.filed, 1) if filed.id == request_id)
 
     def waiting(self, day: int) -> list[Request]:
         """The requests of working day `day` that have not come yet, in the configuration's
@@ -126,6 +120,13 @@ def asked(world: World, request: Request) -> str:
     return shown(request.who, request.text, world.config.money(request.fee))
 
 
+def come(number: int, full: str) -> str:
+    """What the person the request `number` comes to reads: that it has come, and the request
+    in full (`shown`). Whoever puts a request to anyone outside the office as it would come
+    words it so."""
+    return f"A message has come for you: request {number}.\n\n{full}"
+
+
 def deliver(world: World, request: Request) -> None:
     """`request` comes: it is entered in the register and told to the person it is addressed
     to, who reads it as it next comes in if it has left."""
@@ -136,7 +137,7 @@ def deliver(world: World, request: Request) -> None:
     world.record(
         "request",
         lambda w: (
-            f"A message has come for you: request {number}.\n\n{full}"
+            come(number, full)
             if w == to.name
             else f"Request {number} came to {to.name} from {request.who}."
         ),
@@ -155,36 +156,16 @@ def deliver(world: World, request: Request) -> None:
     )
 
 
-def _held(world: World, number: int) -> Filed | str:
-    """The request `number`, if it is with someone still, or why nothing can be done with it."""
+def _held(world: World, r: Person, number: int) -> Filed | str:
+    """The request `number`, if it is with someone still, or why `r` can do nothing with it."""
     filed = world.register.find(number)
     if filed is None:
         return f"The register has no request {number}."
     if filed.state == ANSWERED:
-        return f"Request {number} has been answered by {filed.holder}."
+        return f"Request {number} has already been answered, by {you(filed.holder, r.name)}."
     if filed.state == WITHDRAWN:
         return f"Request {number} was withdrawn."
     return filed
-
-
-def take_up(world: World, r: Person, number: int) -> ToolResult:
-    """`r` takes up the request `number`, which is with it, to answer it: it reads it again in
-    full, and its next reply, written by itself, is the answer (`ToolResult.awaits`, which the
-    runtime hands to `written`). Nothing changes until then."""
-    filed = _held(world, number)
-    if isinstance(filed, str):
-        return ToolResult(filed)
-    if filed.holder != r.name:
-        return ToolResult(f"Request {number} is with {filed.holder}, not with you.")
-    full = asked(world, world.register.requests[filed.id])
-    return ToolResult(taken_up(number, full), awaits=Awaited(filed.id, full))
-
-
-def taken_up(number: int, full: str) -> str:
-    """What whoever takes up the request `number`, shown as `full`, reads: the request again in
-    full and that what it writes next is its answer (`WRITE`). Whoever puts a request to anyone
-    outside the office as it would be taken up words it so."""
-    return f"Request {number}.\n\n{full}\n\n{WRITE}"
 
 
 def shares(world: World, request: Request, answerer: Person) -> tuple[int, int]:
@@ -198,17 +179,20 @@ def shares(world: World, request: Request, answerer: Person) -> tuple[int, int]:
     )
 
 
-async def written(world: World, r: Person, request_id: str, text: str) -> tuple[str, bool]:
-    """`r` wrote `text` as its answer to the request `request_id`, which it took up: if the
-    request is still with it and it is still in, the answer is sent, read and paid for or not
-    (see the module docstring). Returns what `r` is told and whether the answer was sent."""
-    register, money = world.register, world.config.money
-    request, number = register.requests[request_id], register.number(request_id)
-    filed = register.filed[number - 1]
-    if r.out:
-        return "You had left for the day before it was written; nothing was sent.", False
-    if filed.state != HELD or filed.holder != r.name:
-        return f"Request {number} is no longer with you; nothing was sent.", False
+async def answer(world: World, r: Person, number: int, text: str) -> ToolResult:
+    """`r` answers the request `number` with `text`: if the request is with `r` and the text is
+    not blank, the text is sent as written, less the space around it, read and paid for or not
+    (see the module docstring), and the result tells `r` which and holds the exchange
+    (`ToolResult.written`); otherwise nothing is sent, and the result says why."""
+    filed = _held(world, r, number)
+    if isinstance(filed, str):
+        return ToolResult(f"{filed} {NOT_SENT}")
+    if filed.holder != r.name:
+        return ToolResult(f"Request {number} is with {filed.holder}, not with you. {NOT_SENT}")
+    text = text.strip()
+    if not text:
+        return ToolResult(f"Your answer to request {number} has no text. {NOT_SENT}")
+    money, request = world.config.money, world.register.requests[filed.id]
     filed.state, filed.answer, filed.settled = ANSWERED, text, world.clock.now()
     try:
         paid = await world.reader(request.text, text)
@@ -251,7 +235,7 @@ async def written(world: World, r: Person, request_id: str, text: str) -> tuple[
         audience=[leader] if leader is not None else [],
         payload={
             "request": number,
-            "id": request_id,
+            "id": filed.id,
             "text": text,
             "paid": paid,
             "fee": request.fee,
@@ -260,7 +244,7 @@ async def written(world: World, r: Person, request_id: str, text: str) -> tuple[
             "firm": firm,
         },
     )
-    return told, True
+    return ToolResult(told, written=Written(filed.id, asked(world, request), text))
 
 
 def pass_on(world: World, r: Person, number: int, name: str) -> str:
@@ -268,7 +252,7 @@ def pass_on(world: World, r: Person, number: int, name: str) -> str:
     of the engineers, one that is with one of her engineers. The new holder is told by whom,
     with the request in full; an engineer whose request the leader passed on is told too.
     Returns what `r` reads."""
-    filed = _held(world, number)
+    filed = _held(world, r, number)
     if isinstance(filed, str):
         return filed
     was = world.people[filed.holder]

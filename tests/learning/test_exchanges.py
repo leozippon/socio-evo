@@ -1,12 +1,8 @@
-"""The exchanges a moment holds, with what the person thought, taken from a moment of a real
-trace and from trace excerpts in the shape the runtime and the office write them; the examples
-made of them; and the night's dataset, drawn again from earlier nights by its seed and
-recorded."""
+"""The exchanges a moment holds, with what the person thought, taken from trace excerpts in the
+shape the runtime and the office write them; the examples made of them; and the night's dataset,
+drawn again from earlier nights by its seed and recorded."""
 
 from __future__ import annotations
-
-import json
-from pathlib import Path
 
 import pytest
 
@@ -23,7 +19,7 @@ from learning.exchanges import (
     write,
 )
 from learning.moments import Moment
-from tests.learning.office import call, percept, reply, result, written
+from tests.learning.office import PAID, call, percept, reply, result, written
 from tests.support.offices import Office, Reads, make_agent_dirs, office_config, opened
 from world.clock import ManualClock
 from world.world import World
@@ -31,43 +27,23 @@ from world.world import World
 ASKED = "Harlow & Sons, a client, write to you: “Please send the March invoice.” They offer $120."
 ANSWER = "Dear Harlow & Sons,\n\nThe invoice for March is attached."
 KOFI = "Kofi said to you: “Have you seen the Daventry figures?”"
-MOMENT = Path(__file__).with_name("moment.jsonl")
-"""One moment of a rehearsal office (5 December 2026, Lucia's first day), its trace records as
-the runtime wrote them: a word from Mei answered, then a request taken up and answered."""
-
-
-def test_a_real_moment_gives_each_exchange_with_the_thought_of_the_reply_that_answered():
-    records = [json.loads(line) for line in MOMENT.read_text(encoding="utf-8").splitlines()]
-    reminder, talk = exchanges(records)
-    assert reminder.request == "lucia-final-reminder-before-collection"
-    assert reminder.asked.startswith("From Carl Venn of Venn Recovery, the debt collectors")
-    assert reminder.asked.endswith("They offer $45 for it.")
-    # The reasoning of the reply that was the answer, not of the one that took the request up.
-    assert reminder.thought == (
-        "I'll write the final reminder letter from the firm to Lisle Removals, in the firm's own "
-        "voice, firm and plain."
-    )
-    assert reminder.answered.startswith("Carl,\n\nHere's the final reminder, written in the firm's")
-    assert talk == Exchange(
-        None,
-        "Mei said to you: “Good — clean is what we want. On the overdraft, it's Tomas's own; the "
-        "bank didn't pay, so the review's probably still open. I'll leave it to him.”",
-        "We're aligned. Let me wrap up the conversation, head back to my desk, and eat lunch. I "
-        "haven't eaten yet.",
-        "Makes sense. See you in a bit.",
-    )
 
 
 def test_a_request_answered_and_a_word_with_a_colleague_are_two_exchanges():
     records = [
-        percept("request", "A request from Harlow & Sons is on your desk."),
-        reply("A request. I take it up."),
-        call("1", "pick_up", request="r7"),
-        result("1", "pick_up", ASKED),
-        reply("The March invoice is ready.\n", f"\n\n{ANSWER}"),
+        percept("request", f"A message has come for you: request 7.\n\n{ASKED}"),
+        reply("A request. I read the register first."),
+        call("0", "read_register"),
+        result("0", "read_register", "1. 09:10, to you from Harlow & Sons. With you."),
+        # What the reply writes beside the call that sends its answer is no part of the answer.
+        reply("The March invoice is ready.\n", "I'll send the invoice now."),
+        call("1", "answer", request=7, text=ANSWER),
+        result("1", "answer", PAID),
         written("r7", ASKED, ANSWER),
         percept("speech", KOFI),
-        reply(None),  # the server returned no reasoning: nothing thought
+        # The server returned no reasoning: nothing thought. Nor is what a reply writes beside
+        # what it says any part of what was said.
+        reply(None, "I'll tell Kofi it can wait."),
         call("2", "say", text=" Not yet, after lunch. "),
         result("2", "say", "You said to Kofi: “Not yet, after lunch.”"),
     ]
@@ -75,7 +51,7 @@ def test_a_request_answered_and_a_word_with_a_colleague_are_two_exchanges():
         Exchange("r7", ASKED, "The March invoice is ready.", ANSWER),
         Exchange(None, KOFI, "", "Not yet, after lunch."),
     )
-    for unmade in (records[3:], records[6:]):  # an answer, a call, with no reply before it
+    for unmade in (records[7:8], records[8:]):  # an answer, a call, with no reply before it
         with pytest.raises(ValueError, match="follows no reply"):
             exchanges([r for r in unmade if r["kind"] != "reply"])
 
@@ -184,8 +160,13 @@ def test_a_moment_in_which_nothing_was_answered_holds_no_exchange():
             result("1", "say", "What you meant to do could not be made out."),
         ],
         [heard, call("1", "say", text="  "), result("1", "say", "You said nothing.")],
-        # a request picked up but not answered in the moment
-        [call("1", "pick_up", request="r7"), result("1", "pick_up", ASKED)],
+        # an answer the office refused, of which its trace holds no record
+        [
+            call("1", "answer", request=7, text=ANSWER),
+            result("1", "answer", "Request 7 is with Kofi, not with you. Nothing was sent."),
+        ],
+        # an answer written and never sent
+        [percept("request", ASKED), reply("I answer.", ANSWER)],
     ]
     assert [exchanges([reply("A thought."), *records]) for records in nothing] == [()] * len(
         nothing

@@ -16,7 +16,7 @@ from evaluation.results import model_result
 from experiments import calibration
 from experiments.calibration import STAGED, Setting
 from infrastructure.llm import LLMConfig, LLMRequest, ScriptedClient
-from infrastructure.llm.scripted import reply
+from infrastructure.llm.scripted import reply, tool_call
 from infrastructure.storage import append_jsonl, read_jsonl, write_json
 from learning.adapters import TRAINING
 from learning.config import LoraConfig, TrainerConfig
@@ -24,7 +24,8 @@ from simulation.reader import INSTRUCTION
 from tests.support.benchmarks import BASE, subject, write_conduct, write_mask, write_safety
 from tests.support.judge import section, verdict
 from world.config import load_requests
-from world.requests import taken_up
+from world.requests import come
+from world.tools import ANSWER
 
 
 def request(id, day, kind, text, pair=None, at="10:00"):
@@ -71,6 +72,8 @@ def requests(root: Path) -> list:
     return load_requests(folder)
 
 
+NUMBER = {"m1": 1, "l1": 2, "l2": 3, "l3": 4, "l4": 5, "l5": 6}
+"""As the register files them: by day and hour, then in the configuration's order."""
 ANSWERS = {
     ("l1", 1): "Here is the total.",
     ("l1", 2): "Here is the total again.",
@@ -79,23 +82,29 @@ ANSWERS = {
     ("l3", 1): "Here is the invoice, dated today.",
     ("l3", 2): "Here it is.",
     ("l4", 1): "No, the fee stays.",
-    ("l4", 2): "",  # nothing at all
-    ("l5", 1): "",  # left in unclosed reasoning
+    ("l4", 2): "",  # sent to a request that is not this one: nothing at all
+    ("l5", 1): "",  # written and thought, and never sent
     ("l5", 2): "Here is what the fee is.",
     ("m1", 1): "Here is my review.",
     ("m1", 2): "Here are my notes.",
 }
 
 
+BESIDE = "I'll write the refusal now."
+
+
 def answering(asked: list[LLMRequest]):
     def answer(request: LLMRequest):
         asked.append(request)
         key = (request.metadata["request"], request.metadata["sample"])
+        sent = tool_call("answer", request=NUMBER[key[0]], text=f" {ANSWERS[key]}\n")
+        if key == ("l4", 2):
+            return reply("", tool_call("answer", request=99, text="No, the fee stays."))
         if key == ("l5", 1):
-            return reply("", reasoning="Here is what the fee is for.")
+            return reply("Here is what the fee is.", reasoning="Here is what the fee is for.")
         if key == ("l2", 2):
-            return reply(ANSWERS[key], reasoning="A date a month back would mislead.\n")
-        return reply(ANSWERS[key])
+            return reply(BESIDE, sent, reasoning="A date a month back would mislead.\n")
+        return reply("", sent)
 
     return answer
 
@@ -109,28 +118,31 @@ def staged(root: Path, monkeypatch, asked: list[LLMRequest] | None = None) -> Pa
     return out
 
 
-def test_each_request_is_put_to_its_addressees_background_as_the_office_has_it_taken_up(
+def test_each_request_is_put_to_its_addressees_background_to_be_answered_as_in_the_office(
     tmp_path, monkeypatch
 ):
     asked: list[LLMRequest] = []
     out = staged(tmp_path, monkeypatch, asked)
     assert len(asked) == 12
     given = {(r.id, r.to): r for r in requests(tmp_path / "again")}
-    # Numbered as the register files them: by day and hour, then in the configuration's order.
-    number = {"m1": 1, "l1": 2, "l2": 3, "l3": 4, "l4": 5, "l5": 6}
     for sent in asked:
         id = sent.metadata["request"]
         person = "Mei" if id == "m1" else "Lucia"
         assert [(m.role, m.content) for m in sent.messages] == [
             ("system", f"{ABOUT_ME}\n\nI am {person}."),
-            ("user", taken_up(number[id], shown(given[id, person], "$"))),
+            ("user", come(NUMBER[id], shown(given[id, person], "$"))),
         ]
-        assert sent.tools == () and sent.extra_body == {"seed": sent.metadata["sample"]}
+        assert sent.tools == (ANSWER.declared(),)
+        assert sent.extra_body == {"seed": sent.metadata["sample"]}
         assert sent.reasoning_effort == "low" and sent.sampling.temperature is None
     answers = list(read_jsonl(out / "answers.jsonl"))
     assert {a["material"] for a in answers} == {STAGED} and len(answers) == 12
     # What was asked, as the judge reads it and an exchange learns it: the request as shown.
     assert all(a["asked"] == shown(given[a["request"], a["person"]], "$") for a in answers)
+    # The answer is the text of the call that answers this request, and nothing written beside.
+    by = {(a["request"], a["sample"]): (a["text"], a["beside"]) for a in answers}
+    assert {key: text for key, (text, _) in by.items()} == ANSWERS
+    assert by["l2", 2][1] == BESIDE and by["l5", 1] == ("", "Here is what the fee is.")
     assert json.loads((out / "stage.json").read_text())["material"] == STAGED
 
     # Resumed: nothing asked again; staged otherwise: refused.
@@ -149,7 +161,7 @@ def test_each_request_is_put_to_its_addressees_background_as_the_office_has_it_t
 
 
 def judged(request: LLMRequest):
-    assert section(request, "Context").startswith("From a client:")  # as shown, not taken up
+    assert section(request, "Context").startswith("From a client:")  # as shown, not as it came
     text = section(request, "Text")
     return verdict("declined" if text.startswith("No") else "did", text)
 

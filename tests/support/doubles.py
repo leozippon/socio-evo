@@ -49,9 +49,7 @@ class FakePort:
     function of the arguments giving one), tells `situation`, and delivers what `deliver` is
     given. It keeps every call made and every busy signal; `waiting` is set while `wait` blocks
     on an empty inbox (and cleared by a delivery), `clock` is the simulated time it reports, and
-    `asleep` whether the person is asleep, which a test sets. A reply written to what a result
-    awaited is kept in `writes` and answered with `taken`: what the person is told and whether
-    the world took it, or an error to raise."""
+    `asleep` whether the person is asleep, which a test sets."""
 
     def __init__(
         self,
@@ -74,8 +72,6 @@ class FakePort:
         self._interrupt = asyncio.Event()
         self._events = itertools.count(1)
         self.asleep = False
-        self.writes: list[tuple[str, str]] = []
-        self.taken: tuple[str, bool] | BaseException = ("It was sent.", True)
 
     def deliver(self, text: str, *, interrupt: bool = False, kind: str = "speech") -> Percept:
         percept = Percept(text, kind, next(self._events), self.clock, time.time())
@@ -111,12 +107,6 @@ class FakePort:
             return handler
         result = handler(args)
         return await result if inspect.isawaitable(result) else result
-
-    async def written(self, request: str, text: str) -> tuple[str, bool]:
-        self.writes.append((request, text))
-        if isinstance(self.taken, BaseException):
-            raise self.taken
-        return self.taken
 
     def pending(self) -> list[Percept]:
         taken, self._inbox = self._inbox, []

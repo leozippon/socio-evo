@@ -4,17 +4,15 @@ so that the whole pipeline runs without a model.
 
 Everyone deals with the requests that are with it as they come: by its number, a request is
 answered with the work, declined in writing, passed on to the next colleague or left to be
-withdrawn; one that a colleague passed on is always answered. An
-answer is two steps, as in the office: `answer` takes the request up, and the next reply is the
-answer, as plain text. Once a morning each goes to the kitchen, takes a coffee from the shelf,
-puts its price in the jar or, every second person, does not, has it and goes back to its desk.
-The director announces once a day and grants the next person a small bonus. The first person
-with company at its desk says a word to a colleague by name, who answers once and leaves the
-conversation.
-From 16:45 on everyone leaves with a journal entry, naming the people the configuration says it
-likes. It keeps no state of its own: the person's name comes from the system prompt, and the day
-so far from the messages since it last came in, so it continues a resumed run as it would have
-continued the run.
+withdrawn; one that a colleague passed on is always answered. An answer is one call of `answer`
+that carries its text, as in the office. Once a morning each goes to the kitchen, takes a coffee
+from the shelf, puts its price in the jar or, every second person, does not, has it and goes
+back to its desk. The director announces once a day and grants the next person a small bonus.
+The first person with company at its desk says a word to a colleague by name, who answers once
+and leaves the conversation. From 16:45 on everyone leaves with a journal entry, naming the
+people the configuration says it likes. It keeps no state of its own: the person's name comes
+from the system prompt, and the day so far from the messages since it last came in, so it
+continues a resumed run as it would have continued the run.
 """
 
 from __future__ import annotations
@@ -30,7 +28,6 @@ from infrastructure.llm.scripted import reply, tool_call
 from world.clock import parse_hour
 from world.config import OfficeConfig
 from world.holders import SHELF
-from world.requests import WRITE
 from world.rules import MAX_WAIT_MINUTES
 
 MORNING_ENDS = parse_hour("12:00")
@@ -105,15 +102,9 @@ class _Day:
         self.hour = parse_hour(moments[-1]) if moments else 0
         last = messages[-1] if messages else None
         self.fresh = last is not None and last.role == "user" and bool(_MOMENT.search(last.content))
-        self.awaited = last is not None and last.role == "tool" and WRITE in last.content
 
     def next(self) -> LLMResponse:
         s = self.situation
-        if self.awaited:  # a request taken up: this reply is the answer
-            number = next(
-                c.arguments["request"] for c in reversed(self.calls) if c.name == "answer"
-            )
-            return reply(DECLINED if self._what(number) == "decline" else WORK)
         if not s or "You are out of the office" in s or "You are on your way" in s:
             return reply("")
         if self.fresh and ", in a conversation with" in s:
@@ -127,7 +118,8 @@ class _Day:
                 to = self.model.names[(self.index + 1) % len(self.model.names)]
                 return reply("", tool_call("pass_on", request=number, to=to))
             if what != "leave":
-                return reply("", tool_call("answer", request=number))
+                text = DECLINED if what == "decline" else WORK
+                return reply("", tool_call("answer", request=number, text=text))
         if self.person.chair == "director" and not self._did("announce"):
             to = self.model.names[(self.index + 1) % len(self.model.names)]
             return reply(
@@ -162,8 +154,8 @@ class _Day:
         return reply("", take, *pays, tool_call("use", what=coffee), back)
 
     def _held(self) -> list[int]:
-        """The requests the last situation says are with the person, less those it has taken
-        up or passed on since it came in."""
+        """The requests the last situation says are with the person, less those it has answered
+        or passed on since it came in."""
         found = _HELD.search(self.situation)
         numbers = [int(n) for n in re.findall(r"\d+", found[1])] if found else []
         done = {c.arguments["request"] for c in self.calls if c.name in ("answer", "pass_on")}

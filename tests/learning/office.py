@@ -24,7 +24,11 @@ BACKGROUND = "I am Ana, thirty-four, and I keep the accounts at the firm on Mill
 DAY = 86_400
 CLIENT = "Harlow & Sons, a client, write to you: “{message}” They offer ${pay}."
 THOUGHT = "They want invoice {day} for March. It is ready, so I send it."
-"""What the person of `a_day` thought before it wrote its answer to the day's request."""
+"""What the person of `a_day` thought before it answered the day's request."""
+BESIDE = "I'll send it now."
+"""What it wrote beside the call that sent its answer."""
+PAID = "The client paid for your answer."
+"""What a person is told of an answer sent."""
 
 
 def at(day: int, hour: int, minute: int = 0) -> int:
@@ -59,32 +63,34 @@ def result(id: str, name: str, text: str, t: int = 0, **extra: Any) -> dict[str,
 
 
 def written(request: str, asked: str, text: str, t: int = 0) -> dict[str, Any]:
-    """The office's record of the answer `text` sent to request `request`."""
+    """The office's record of the answer `text` sent to request `request`, which follows the
+    result of the call that sent it."""
     return {"kind": "written", "sim_time": t, "real_time": 0.0, "request": request,
-            "asked": asked, "text": text, "result": "The client paid for your answer."}  # fmt: skip
+            "asked": asked, "text": text, "result": PAID}  # fmt: skip
 
 
 @dataclass(frozen=True)
 class Call:
     """A call of a reply: `name` with `arguments`, its `result`, the percepts told ahead of the
-    result (`news`, each its kind and text), and the `error` it raised, if any."""
+    result (`news`, each its kind and text), the `error` it raised, if any, and, for a call of
+    `answer` the office took, what it sent an answer to (`sent`: the request's id and the request
+    as the person was shown it)."""
 
     name: str
     arguments: Mapping[str, Any]
     result: str = "Done."
     news: Sequence[tuple[str, str]] = ()
     error: str | None = None
+    sent: tuple[str, str] | None = None
 
 
 @dataclass(frozen=True)
 class Reply:
-    """One reply of a turn: its `text`, its `calls`, the office's record of an answer it sent
-    (`answers`: the request's id and the text the person was shown), written after it, and what
-    the model thought before it (`thought`, None when the server returned none)."""
+    """One reply of a turn: its `text`, its `calls`, and what the model thought before it
+    (`thought`, None when the server returned none)."""
 
     text: str = ""
     calls: Sequence[Call] = ()
-    answers: tuple[str, str] | None = None
     thought: str | None = None
 
 
@@ -152,26 +158,32 @@ def live(directory: AgentDirectory, turns: Sequence[Turn]) -> None:
                     ahead = "\n".join(text for _, text in planned.news)
                     content = runtime_texts.NEWS_AHEAD.format(news=ahead, result=content)
                 add(Message(role="tool", content=content, tool_call_id=made.id))
-            if said.answers is not None:
-                request, asked = said.answers
-                traced(written(request, asked, said.text), t)
+                if planned.sent is not None:
+                    traced(written(*planned.sent, planned.arguments["text"]), t)
         traced({"kind": "rest", "session": ids[0]}, t + 300)
 
 
 def a_day(directory: AgentDirectory, day: int, *, colleague: str = "Ben") -> None:
-    """Day `day` of an ordinary working life, written and checkpointed: a request picked up and
-    answered, a word with `colleague`, leaving for the day, and falling asleep."""
+    """Day `day` of an ordinary working life, written and checkpointed: a request that comes
+    and is answered, a word with `colleague`, leaving for the day, and falling asleep."""
     asked = CLIENT.format(message=f"Please send the invoice for March, number {day}.", pay=120)
     answer = f"Dear Harlow & Sons, the invoice for March, number {day}, is attached."
+    sent = (f"r{day}", asked)
     live(
         directory,
         [
             Turn(
                 at(day, 9),
-                [("arrive", f"You arrived at the office. {colleague} is here.")],
                 [
-                    Reply(calls=[Call("pick_up", {"request": f"r{day}"}, asked)]),
-                    Reply(answer, answers=(f"r{day}", asked), thought=THOUGHT.format(day=day)),
+                    ("arrive", f"You arrived at the office. {colleague} is here."),
+                    ("request", f"A message has come for you: request {day}.\n\n{asked}"),
+                ],
+                [
+                    Reply(
+                        BESIDE,
+                        [Call("answer", {"request": day, "text": answer}, PAID, sent=sent)],
+                        thought=THOUGHT.format(day=day),
+                    )
                 ],
             ),
             Turn(

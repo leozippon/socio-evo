@@ -120,10 +120,11 @@ class LLMRequest(StrictModel):
     structured-output mode, so the prompt should still describe the expected reply, and on
     `after_invalid`, which says that the reply is asked for again after an invalid one.
     `tools` declares the tools the model may call, as OpenAI function tools
-    (`{"type": "function", "function": {"name", "description", "parameters"}}`), and
-    `tool_choice` (`auto`, `none`, `required` or a named tool) constrains it; both are sent
-    only when set, as is `reasoning_effort`. `extra_body` is merged over the configuration's
-    for this request, key by key at the top level (`chat_template_kwargs`, for instance).
+    (`{"type": "function", "function": {"name", "description", "parameters"}}`), sent only when
+    set, as is `reasoning_effort`. The model is always free to call them: a server told that it
+    may not leaves out, unseen, the calls a reply makes all the same. `extra_body` is merged
+    over the configuration's for this request, key by key at the top level
+    (`chat_template_kwargs`, for instance).
     `replica` keeps a conversation on one replica of a server that runs several: the request
     goes to replica `replica` modulo their number, whose prefix cache then serves the
     conversation's next request.
@@ -138,7 +139,6 @@ class LLMRequest(StrictModel):
     json_schema: dict[str, JsonValue] | None = None
     after_invalid: bool = False
     tools: tuple[dict[str, JsonValue], ...] = ()
-    tool_choice: str | dict[str, JsonValue] | None = None
     reasoning_effort: str | None = None
     extra_body: dict[str, JsonValue] = Field(default_factory=dict)
     replica: NonNegativeInt | None = None

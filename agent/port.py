@@ -12,10 +12,11 @@ and tell the percept. Which percepts interrupt is the world's to decide; one tha
 waits in the inbox, and the runtime takes it before it carries out its next call and tells it
 ahead of that call's result, or takes it with `wait`.
 
-A tool result may ask for the person's next reply in writing (`ToolResult.awaits`): the text
-of that reply, written by itself with no call beside it, is then handed to the port (`written`)
-instead of being the person's own thought, and what the port answers is the next thing the
-person reads.
+Everything the person does in the world is a call, and what it writes beside its calls is its
+own thought, which reaches nobody. A call that sent something in writing says so in its result
+(`ToolResult.written`), and the runtime traces the exchange whole. A call the world itself could
+not carry out raises `WorldFailure`, which the runtime does not answer like a failing tool: it
+ends the runtime.
 """
 
 from __future__ import annotations
@@ -46,26 +47,31 @@ class ToolSpec:
         }
 
 
+class WorldFailure(Exception):
+    """The world could not do its own part in a call: neither a refusal nor the call's failing,
+    it ends the runtime."""
+
+
 @dataclass(frozen=True)
-class Awaited:
-    """A reply in writing that a tool result asks for: `request` is the world's own name for
-    what the reply is to, handed back with it, and `asked` what the person was shown of it,
-    which the reply answers."""
+class Written:
+    """What a call sent in writing: `request` is the world's own name for what was answered,
+    `asked` what the person was shown of it, and `text` the answer as it was sent."""
 
     request: str
     asked: str
+    text: str
 
 
 @dataclass(frozen=True)
 class ToolResult:
     """What a tool call came to: the text the person reads; whether the call ends the
     person's turn (going somewhere, leaving for the day, waiting), after which the runtime
-    yields until the world has something to tell; and, if the world now awaits the person's
-    next reply in writing, what it is to (`awaits`)."""
+    yields until the world has something to tell; and, if the call sent something in writing,
+    what it sent (`written`)."""
 
     text: str
     ends_turn: bool = False
-    awaits: Awaited | None = None
+    written: Written | None = None
 
 
 @dataclass(frozen=True)
@@ -114,14 +120,8 @@ class WorldPort(Protocol):
 
     async def call(self, name: str, args: dict[str, Any]) -> ToolResult:
         """Carry out a world tool. A tool that does not apply now returns a refusal naming the
-        condition; an unknown name raises `KeyError`."""
-        ...
-
-    async def written(self, request: str, text: str) -> tuple[str, bool]:
-        """Take `text`, the reply the person wrote to `request`, which a tool result awaited
-        (`ToolResult.awaits`): what the person is told of it, and whether the world took it
-        (it may no longer await it). An error raised here is the world's own failure and ends
-        the runtime."""
+        condition; an unknown name raises `KeyError`, and what the world itself could not do
+        `WorldFailure`."""
         ...
 
     def pending(self) -> list[Percept]:

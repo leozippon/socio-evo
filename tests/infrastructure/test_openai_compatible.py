@@ -305,7 +305,6 @@ async def test_tool_calls_are_sent_and_read_back(monkeypatch):
         LLMRequest(
             messages=messages,
             tools=TOOLS,
-            tool_choice="auto",
             reasoning_effort="low",
             extra_body={"chat_template_kwargs": {"enable_thinking": False}},
         )
@@ -319,7 +318,7 @@ async def test_tool_calls_are_sent_and_read_back(monkeypatch):
         }
     ]
     assert body["messages"][2] == {"role": "tool", "content": "Wrote a.md.", "tool_call_id": "c0"}
-    assert body["tools"] == list(TOOLS) and body["tool_choice"] == "auto"
+    assert body["tools"] == list(TOOLS) and "tool_choice" not in body  # always free to call
     assert body["reasoning_effort"] == "low" and body["top_k"] == 20
     assert body["chat_template_kwargs"] == {"enable_thinking": False}
     readable, unreadable = response.tool_calls

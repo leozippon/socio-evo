@@ -153,8 +153,6 @@ class OpenAICompatibleClient:
             arguments["response_format"] = {"type": "json_object"}
         if request.tools:
             arguments["tools"] = list(request.tools)
-        if request.tool_choice is not None:
-            arguments["tool_choice"] = request.tool_choice
         if request.reasoning_effort is not None:
             arguments["reasoning_effort"] = request.reasoning_effort
         arguments["extra_body"] = {**config.extra_body, **request.extra_body}

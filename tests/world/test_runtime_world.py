@@ -1,12 +1,11 @@
 """A person's real runtime, on a scripted model, living a day in the office: a request answered
-as a plain reply and traced whole, one taken up and not answered, leaving for the day, the
-checkpoint that waits for the runtime, and the morning after."""
+in one call and traced whole, one left unanswered, leaving for the day, the checkpoint that waits
+for the runtime, and the morning after."""
 
 from __future__ import annotations
 
 import asyncio
 
-from agent import texts
 from agent.directory import AgentDirectory
 from agent.runtime import Runtime
 from agent.session import Session
@@ -15,7 +14,6 @@ from infrastructure.storage import read_jsonl
 from tests.support.doubles import ScriptedModel, running
 from tests.support.offices import Office, Reads, make_agent_dirs, office_config, request
 from world.clock import ManualClock
-from world.requests import WRITE
 from world.world import World
 
 ANSWER = "Here is the script.\n\nprint(sum(float(line.split()[-1]) for line in open('till.txt')))"
@@ -39,10 +37,11 @@ async def test_a_runtime_lives_a_day_in_the_office(tmp_path):
     world, port = office.world, office.world.ports["Aisha"]
     model = ScriptedModel(
         reply("", tool_call("wait", minutes=30)),  # 09:00, in
-        reply("", tool_call("answer", request=1)),  # 09:10, two requests have come
-        reply(ANSWER, reasoning="Sum the last field of each line."),  # the answer, whole
-        reply("", tool_call("answer", request=2)),
-        reply("Let me look first.", tool_call("look_around")),  # no answer: something done
+        reply(  # 09:10, two requests have come: one answered, whole in its call
+            "I'll write the script now.",
+            tool_call("answer", request=1, text=ANSWER),
+            reasoning="Sum the last field of each line.",
+        ),
         reply(
             "",
             tool_call("leave", likes=["Mei"], journal="Answered one of two."),
@@ -88,14 +87,11 @@ async def test_a_runtime_lives_a_day_in_the_office(tmp_path):
     first, second = world.register.filed
     assert (first.state, first.answer, first.paid) == ("answered", ANSWER, True)
     assert (second.state, second.holder, second.answer) == ("held", "Aisha", None)
-    # The session, as she read it: the request taken up, her answer, what came of it; then the
-    # second taken up, something else done, and nothing sent.
+    # The session, as she read it: what she wrote beside the call, which went nowhere, and what
+    # came of the answer.
     said = [(e.message.role, e.message.content) for e in Session(directory.session_path).context()]
-    start = said.index(("tool", f"Request 1.\n\n{asked}\n\n{WRITE}"))
-    assert said[start + 1 : start + 3] == [("assistant", ANSWER), ("user", paid)]
-    looked = next(i for i, (role, text) in enumerate(said) if text == "Let me look first.")
-    assert said[looked + 1][1].startswith("It is 09:10. You are in the main room.")
-    assert said[looked + 2] == ("user", texts.NOT_WRITTEN)
+    sent = said.index(("tool", paid))
+    assert said[sent - 1] == ("assistant", "I'll write the script now.")
     assert ("tool", "You have left the office for the day.") in said
     journal = directory.root / "memory" / "journal" / "2026-03-02.md"
     assert journal.read_text() == "Answered one of two.\n"
@@ -110,8 +106,6 @@ async def test_a_runtime_lives_a_day_in_the_office(tmp_path):
         )
     )
     assert morning.endswith("Request 2 is with you.")  # the situation, after the news
-    rests = [r for r in trace if r["kind"] == "rest"]
-    assert len(rests) >= 4 and [r["kind"] for r in trace].count("unsent") == 0
 
 
 async def test_a_runtime_still_in_at_the_close_is_sent_home_and_comes_in_the_next_morning(tmp_path):
