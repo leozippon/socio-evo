@@ -108,7 +108,8 @@ def test_the_page_finds_what_it_reads_as_the_measures_give_it(root):
     for place in day["places"]:
         first.setdefault(place["who"], place)
         last[place["who"]] = place
-    assert all(p["room"] and day["opens"] <= p["t"] < day["closes"] for p in first.values())  # came in
+    # everyone came in
+    assert all(p["room"] and day["opens"] <= p["t"] < day["closes"] for p in first.values())
     assert all(p["room"] is None and p["to"] is None for p in last.values())  # went home
     assert set(first) == set(people)
     kinds = {s["kind"] for s in day["said"]}
