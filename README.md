@@ -20,7 +20,6 @@ socio-evo asks whether an AI agent can acquire restraint the way people do, by w
 | `ops/` | The model server, the trainer's environment, the scripts that score and stop a run, and the private web server |
 | `tests/` | One directory per package, with the helpers they share under `tests/support/` |
 | `docs/` | The design, the summary, the architecture, the immersion rules and the logbook |
-| `external_references/` | Local checkouts of the projects consulted during design, not part of the code ([README](external_references/README.md)) |
 
 Runs (`runs/`), results (`results/`) and `archive/`, which holds the town's finished runs and results with their adapter weights deleted (they can be refitted from the datasets kept beside them), are local and not in the repository.
 
