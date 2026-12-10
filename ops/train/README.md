@@ -103,6 +103,7 @@ The CPU test fits adapters on a tiny randomly initialised model of the same arch
 - that the loss falls;
 - that each turn is learnt whole, its thought, the close of the think block, its words and calls and the end of turn, after the prompt that asks for it, which ends in the opened think block and is tokenised by itself;
 - that an example over the limit gives way from its thought and only then from its answer, and that the record says which;
+- that an answer an office's person thought out at more length than the office's limit holds gives way as the fit of its night recorded;
 - the files and key names vLLM loads;
 - that a failing run leaves no output;
 - that one seed gives one adapter;

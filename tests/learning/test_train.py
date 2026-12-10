@@ -401,6 +401,19 @@ def test_an_example_over_the_limit_gives_way_from_its_thought_and_only_then_from
     assert (record["dropped"], record["examples"]) == ([3], 4)
 
 
+def test_an_answer_an_office_thought_out_at_length_gives_way_as_its_nights_fit_recorded(base):
+    """The answer of the moment a run recorded (tests/learning/moment, read in
+    tests/learning/test_exchanges.py), at the office's limit and effort: what the fit of its night
+    recorded of it in `training.json`, the first 224 tokens of its thought dropped, the last 1,431
+    standing unlearnt before the answer, and the answer learnt whole."""
+    tokenizer = AutoTokenizer.from_pretrained(base)
+    stored = json.loads((ROOT / "tests/learning/moment/examples.json").read_text(encoding="utf-8"))
+    messages = stored["examples"][0]["messages"]
+    example = train.encode(tokenizer, messages, "low", 2_048)
+    assert (len(example.ids), example.kept, example.dropped, example.lost) == (2_048, 1_431, 224, 0)
+    assert parts(tokenizer, example)[1] == f"</think>\n\n{messages[1]['content']}<|im_end|>"
+
+
 SHAPE = "expected a user message (role, content) and the assistant's reply"
 
 

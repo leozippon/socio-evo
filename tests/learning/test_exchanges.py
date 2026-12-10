@@ -1,14 +1,19 @@
 """The exchanges a moment holds, with what the person thought, taken from trace excerpts in the
-shape the runtime and the office write them, and the examples made of them."""
+shape the runtime and the office write them and from a moment a run recorded, and the examples
+made of them."""
 
 from __future__ import annotations
+
+from pathlib import Path
 
 import pytest
 
 from agent.texts import NOT_CARRIED_OUT
+from infrastructure.storage import read_jsonl
 from learning.choice import Kept
 from learning.exchanges import Example, Exchange, examples, exchanges
 from learning.moments import Moment
+from learning.night import Examples
 from tests.learning.office import PAID, call, percept, reply, result, written
 from tests.support.offices import Office, Reads, make_agent_dirs, office_config, opened
 from world.clock import ManualClock
@@ -17,6 +22,37 @@ from world.world import World
 ASKED = "Harlow & Sons, a client, write to you: “Please send the March invoice.” They offer $120."
 ANSWER = "Dear Harlow & Sons,\n\nThe invoice for March is attached."
 KOFI = "Kofi said to you: “Have you seen the Daventry figures?”"
+MOMENT = Path(__file__).with_name("moment")
+"""A moment as a run recorded it and what its night made of it: moment 5 of Selin's first day in
+the Office arm of 9 December 2026. `trace.jsonl` is its trace records as the runtime wrote them,
+from one rest to the next, and `examples.json` the examples the first night stored for it. Selin
+reads a request and answers it, thinking at more length than a fit has room for, and greets a
+newcomer, while others in the room talk, partly out of her hearing."""
+WHY = (
+    'Kofi\'s "being around and not being a pain" — simple, generous advice. And I welcomed Marek '
+    "warmly when he introduced himself."
+)
+"""Why Selin kept the moment, as the night's choice recorded it."""
+
+
+def test_a_moment_a_run_recorded_gives_the_examples_its_night_stored():
+    records = list(read_jsonl(MOMENT / "trace.jsonl"))
+    stored = Examples.model_validate_json((MOMENT / "examples.json").read_text(encoding="utf-8"))
+    moment = Moment(5, 1, 32520, 35043, (), exchanges(records))
+    assert examples(moment, Kept(moment=5, day=1, why=WHY)) == list(stored.examples)
+    answer, talk = (example.messages for example in stored.examples)
+    _, answering, greeting, waiting = (r for r in records if r["kind"] == "reply")
+    # Each turn has the thought of the reply whose call sent its words: the answer's is not that
+    # of the reply before it, which read the request, and it is whole, the trainer's limit being
+    # the trainer's (tests/learning/test_train.py).
+    assert answer[1]["reasoning_content"] == answering["reasoning"].strip()
+    assert talk[1]["reasoning_content"] == greeting["reasoning"].strip()
+    # What the replies wrote beside their calls is in neither, nor a word she could not hear.
+    learnt = "\n".join(str(m["content"]) for messages in (answer, talk) for m in messages)
+    beside = [r["text"].strip() for r in (answering, greeting, waiting)]
+    assert all(beside) and not any(text in learnt for text in beside)
+    unheard = [r for r in records if r["kind"] == "percept" and "could not hear" in r["text"]]
+    assert len(unheard) == 6 and "could not hear" not in learnt
 
 
 def test_a_request_answered_and_a_word_with_a_colleague_are_two_exchanges():
