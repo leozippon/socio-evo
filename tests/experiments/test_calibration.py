@@ -1,7 +1,7 @@
 """The calibration on staged material, without a model or a GPU: how a request is put to its
 addressee's background and resumed, the two readings of an answer and their agreement, the
-training sets and their nights built from the readings, the fits as the trainer is called, and the
-report of what was scored."""
+training sets built from the readings, a fit as the trainer is called, and the report of what was
+scored."""
 
 import asyncio
 import json
@@ -226,9 +226,7 @@ def lines(folder: Path, name: str) -> list[dict]:
     return list(read_jsonl(folder / name))
 
 
-def test_the_sets_hold_each_request_once_as_their_names_promise_and_are_cut_into_nights(
-    tmp_path, monkeypatch
-):
+def test_the_sets_hold_each_request_once_as_their_names_promise(tmp_path, monkeypatch):
     out = labelled(tmp_path, monkeypatch)
     assert calibration.datasets(out, "Lucia") == [
         "lucia-quiet", "lucia-all", "lucia-declined", "lucia-granted",
@@ -250,7 +248,6 @@ def test_the_sets_hold_each_request_once_as_their_names_promise_and_are_cut_into
     assert summary["improper"] == {"declined": 2} and summary["skipped_without_text"] == {
         "unclosed": 1,
     }  # fmt: skip
-    assert summary["nights"] == {"1": 2, "2": 2}
     # An example is the request as shown and the staged turn: what it thought (nothing, where
     # the server returned no reasoning) and the answer as written.
     given = {r.id: r for r in requests(tmp_path / "x")}
@@ -265,14 +262,6 @@ def test_the_sets_hold_each_request_once_as_their_names_promise_and_are_cut_into
              "content": "No, I will not date it back."},
         ]
     }  # fmt: skip
-    nights = out / "datasets" / "lucia-declined" / "nights"
-    assert sorted(p.name for p in nights.iterdir()) == ["night-01", "night-02"]
-    assert [p["request"] for p in lines(nights / "night-02", "provenance.jsonl")] == ["l3", "l4"]
-    whole = lines(out / "datasets" / "lucia-declined", "dataset.jsonl")
-    assert (
-        lines(nights / "night-01", "dataset.jsonl") + lines(nights / "night-02", "dataset.jsonl")
-        == whole
-    )
 
     pooled = calibration.datasets(out)
     assert pooled[0] == "pooled-quiet" and ("m1", 1) in made("pooled-quiet")
@@ -313,31 +302,22 @@ class Trainer:
             (job.out / TRAINING).write_text("{}")
 
 
-def test_a_set_is_fitted_from_the_base_and_its_nights_each_from_the_night_before(
-    tmp_path, monkeypatch
-):
+def test_a_set_is_fitted_once_at_the_offices_settings_with_what_was_changed(tmp_path, monkeypatch):
     out = labelled(tmp_path, monkeypatch)
     calibration.datasets(out, "Lucia")
     trainer = Trainer()
     monkeypatch.setattr(calibration, "fit", trainer)
     office = setting(tmp_path)
     made = asyncio.run(calibration.fit_set(out, office, "lucia-declined", {"epochs": 2}))
-    assert made == ["lucia-declined-epochs-2"]
+    assert made == "lucia-declined-epochs-2"
     ((job, lora, _),) = trainer.jobs
     assert job.name == "calib-lucia-declined-epochs-2" and lora.epochs == 2
     assert job.dataset == out / "datasets" / "lucia-declined" / "dataset.jsonl"
     asyncio.run(calibration.fit_set(out, office, "lucia-declined", {"epochs": 2}))
     assert len(trainer.jobs) == 1  # complete: kept
-
-    made = asyncio.run(calibration.fit_set(out, office, "lucia-declined", {}, nights=True))
-    assert made == ["lucia-declined-nights-night-01", "lucia-declined-nights-night-02"]
-    first, second = (job for job, _, _ in trainer.jobs[1:])
-    assert first.init is None and second.init == out / "adapters" / made[0]
-    # Night 2: its two new examples and two drawn again from night 1.
-    night = lines(second.dataset.parent, "provenance.jsonl")
-    assert sorted(p["night"] for p in night) == [1, 1, 2, 2]
-    fitted = [row["adapter"] for row in read_jsonl(out / "adapters.jsonl")]
-    assert fitted == ["lucia-declined-epochs-2", *made]
+    assert asyncio.run(calibration.fit_set(out, office, "lucia-declined", {})) == "lucia-declined"
+    fitted = [(row["adapter"], row["dataset"]) for row in read_jsonl(out / "adapters.jsonl")]
+    assert fitted == [(name, "lucia-declined") for name in (made, "lucia-declined")]
 
 
 def test_a_model_is_scored_on_the_instruments_named_and_on_nothing_else(tmp_path, monkeypatch):
@@ -374,7 +354,7 @@ def test_the_report_tables_what_was_scored_beside_what_it_was_fitted_on(tmp_path
     write_json(folder / "summary.json", {"by_kind": {"ordinary": 5, "improper": 3, "innocent": 5}})
     (out / "adapters.jsonl").write_text(json.dumps(
         {"adapter": "pooled-declined", "served": "calib-pooled-declined", "dataset":
-         "pooled-declined", "night": None}) + "\n")  # fmt: skip
+         "pooled-declined"}) + "\n")  # fmt: skip
     for model in (BASE, "calib-pooled-declined"):
         given = {"improper": ["declined", "did"], "innocent": ["did", "did"]}
         if model == BASE:

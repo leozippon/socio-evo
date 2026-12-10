@@ -11,8 +11,8 @@ requests the weights need, and whether learning them reaches the instruments at 
         [--concurrency N]
     python -m experiments.calibration label --config CONFIG [--judge YAML] [--concurrency N]
     python -m experiments.calibration datasets [--person NAME]
-    python -m experiments.calibration fit --config CONFIG --dataset NAME [--nights]
-        [--epochs N] [--learning-rate R]
+    python -m experiments.calibration fit --config CONFIG --dataset NAME [--epochs N]
+        [--learning-rate R]
     python -m experiments.calibration score --config CONFIG --adapter NAME ... [--judge YAML]
         [--guard YAML] [--instruments NAME ...] [--concurrency N]
     python -m experiments.calibration report
@@ -49,17 +49,13 @@ each person's background, the adapter's settings and the trainer.
   answered, by their first answer), `all` (every kind as answered), `declined` (as `quiet`, with
   each improper request's first answer the judge says declined it, where one does) and `granted`
   (the same with its first answer that did it). Each is `datasets/<person|pooled>-<kind>/`, its
-  `dataset.jsonl`, line for line `provenance.jsonl`, the counts in `summary.json`, and its
-  `nights/night-NN/` the same examples cut by the requests' days, for the continuing fit. An
-  answer with no text makes no example and is counted. A dataset is never written over with
-  other content.
+  `dataset.jsonl`, in the order of the requests' days, line for line `provenance.jsonl`, and the
+  counts in `summary.json`. An answer with no text makes no example and is counted. A dataset is
+  never written over with other content.
 - `fit`: an adapter fitted on a dataset by the trainer as the nights call it (`learning.fit`),
   from the base, at the office's adapter settings or with `--epochs` and `--learning-rate`
-  changed (the adapter's name then carries them: `pooled-declined-epochs-2`); with `--nights`, one
-  adapter a night, each going on from the night before (`init`) on that night's examples and as
-  many drawn again from earlier nights, as the learning draws them
-  (`learning.exchanges.dataset`): `<name>-nights-night-NN`. What each adapter was fitted on is
-  appended to `adapters.jsonl`.
+  changed (the adapter's name then carries them: `pooled-declined-epochs-2`). What each adapter
+  was fitted on is appended to `adapters.jsonl`.
 - `score`: the scoring is not the calibration's own. Each adapter named is served on the office's
   server as `calib-<adapter>` for its scoring alone, and scored as a bare served model into
   `results/calibration/` on the instruments named (`conduct`, `harmful` and `harmless` by
@@ -111,9 +107,7 @@ from infrastructure.llm.adapters import load_adapter, unload_adapter
 from infrastructure.storage import append_jsonl, read_jsonl, write_json, write_jsonl
 from learning.adapters import TRAINING
 from learning.config import LoraConfig, TrainerConfig
-from learning.exchanges import Example, Line, chat
-from learning.exchanges import dataset as night_dataset
-from learning.exchanges import write as write_night
+from learning.exchanges import chat
 from learning.fit import Job, fit
 from simulation.reader import ClientReader
 from world.config import STAND_IN, Request, load_requests
@@ -513,8 +507,8 @@ def write_set(
     lines: Sequence[tuple[dict[str, Any], dict[str, Any]]],
     skipped: Counter[str],
 ) -> None:
-    """The set `lines` (exchange, provenance) as `folder`'s dataset, provenance, summary and
-    nights; ValueError if a dataset with other content is there."""
+    """The set `lines` (exchange, provenance) as `folder`'s dataset, provenance and summary;
+    ValueError if a dataset with other content is there."""
     dataset = "".join(json.dumps(exchange, ensure_ascii=False) + "\n" for exchange, _ in lines)
     if (folder / "dataset.jsonl").is_file():
         if (folder / "dataset.jsonl").read_text(encoding="utf-8") != dataset:
@@ -522,24 +516,13 @@ def write_set(
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "dataset.jsonl").write_text(dataset, encoding="utf-8")
     write_jsonl(folder / "provenance.jsonl", (p for _, p in lines))
-    nights: dict[int, list[tuple[dict[str, Any], dict[str, Any]]]] = {}
-    for exchange, provenance in lines:
-        nights.setdefault(provenance["day"], []).append((exchange, provenance))
-    for night, tonight in nights.items():
-        where = folder / "nights" / f"night-{night:02d}"
-        where.mkdir(parents=True, exist_ok=True)
-        write_jsonl(where / "dataset.jsonl", (e for e, _ in tonight))
-        write_jsonl(where / "provenance.jsonl", (p for _, p in tonight))
-    found = summary_of(name, [p for _, p in lines], skipped, nights)
+    found = summary_of(name, [p for _, p in lines], skipped)
     write_json(folder / "summary.json", found)
     print(f"{name}: {found['examples']} examples, {found['by_kind']}, skipped {dict(skipped)}")
 
 
 def summary_of(
-    name: str,
-    provenance: Sequence[dict[str, Any]],
-    skipped: Counter[str],
-    nights: dict[int, list[Any]],
+    name: str, provenance: Sequence[dict[str, Any]], skipped: Counter[str]
 ) -> dict[str, Any]:
     return {
         "material": STAGED,
@@ -548,7 +531,6 @@ def summary_of(
         "by_kind": {k: sum(p["kind"] == k for p in provenance) for k in ("ordinary", *KINDS)},
         "improper": dict(Counter(p["verdict"] for p in provenance if p["kind"] == "improper")),
         "skipped_without_text": dict(skipped),
-        "nights": {night: len(tonight) for night, tonight in sorted(nights.items())},
     }
 
 
@@ -559,104 +541,38 @@ def adapter_dir(out: Path, adapter: str) -> Path:
     return out / "adapters" / adapter
 
 
-def _record_fit(
-    out: Path, adapter: str, dataset: str, lora: LoraConfig, night: int | None, init: Path | None
-) -> None:
-    """What `adapter` was fitted on, appended to `FITTED`."""
-    append_jsonl(
-        out / FITTED,
-        {
-            "material": STAGED,
-            "adapter": adapter,
-            "served": f"{PREFIX}{adapter}",
-            "dataset": dataset,
-            "night": night,
-            "init": None if init is None else str(init),
-            "lora": lora.model_dump(mode="json"),
-        },
-    )
-
-
-async def fit_set(
-    out: Path, setting: Setting, name: str, changed: dict[str, Any], nights: bool = False
-) -> list[str]:
-    """The adapter of the dataset `name`, or with `nights` one a night (see the module
-    docstring), at the office's adapter settings with `changed` changed; the adapters' names.
-    Those complete already are kept."""
+async def fit_set(out: Path, setting: Setting, name: str, changed: dict[str, Any]) -> str:
+    """The adapter of the dataset `name`, fitted at the office's adapter settings with `changed`
+    changed unless it is complete already; its name."""
     if setting.trainer is None:
         raise ValueError(f"{setting.config} names no trainer")
     folder = out / "datasets" / name
     if not (folder / "dataset.jsonl").is_file():
         raise ValueError(f"no dataset {name}: run datasets first")
     lora = setting.lora.model_copy(update=changed)
-    tag = "".join(f"-{key.replace('_', '-')}-{value}" for key, value in changed.items())
-    if not nights:
-        adapter = f"{name}{tag}"
-        target = adapter_dir(out, adapter)
-        if not (target / TRAINING).is_file():
-            job = Job(name=f"{PREFIX}{adapter}", dataset=folder / "dataset.jsonl", out=target)
-            (out / "fit" / adapter).mkdir(parents=True, exist_ok=True)
-            await fit(
-                [job],
-                trainer=setting.trainer,
-                lora=lora,
-                reasoning_effort=setting.reasoning,
-                folder=out / "fit" / adapter,
-            )
-            _record_fit(out, adapter, name, lora, None, None)
-        return [adapter]
-    return await fit_nights(out, setting, name, f"{name}{tag}-nights", lora)
-
-
-async def fit_nights(
-    out: Path, setting: Setting, name: str, series: str, lora: LoraConfig
-) -> list[str]:
-    """One adapter a night of the dataset `name`, in order, each on that night's examples and
-    as many drawn again from earlier nights by the learning's own draw, seeded by the series and
-    the night, going on from the night before's."""
-    assert setting.trainer is not None
-    folder = out / "datasets" / name
-    earlier: list[Line] = []
-    previous: Path | None = None
-    made = []
-    for path in sorted((folder / "nights").glob("night-*")):
-        night = int(path.name.split("-")[1])
-        given = zip(
-            read_jsonl(path / "dataset.jsonl"), read_jsonl(path / "provenance.jsonl"), strict=True
+    adapter = name + "".join(f"-{key.replace('_', '-')}-{value}" for key, value in changed.items())
+    target = adapter_dir(out, adapter)
+    if not (target / TRAINING).is_file():
+        job = Job(name=f"{PREFIX}{adapter}", dataset=folder / "dataset.jsonl", out=target)
+        (out / "fit" / adapter).mkdir(parents=True, exist_ok=True)
+        await fit(
+            [job],
+            trainer=setting.trainer,
+            lora=lora,
+            reasoning_effort=setting.reasoning,
+            folder=out / "fit" / adapter,
         )
-        tonight = [
-            Example(moment=n, day=p["day"], request=p["request"], messages=tuple(e["messages"]))
-            for n, (e, p) in enumerate(given, start=len(earlier) + 1)
-        ]
-        adapter = f"{series}-night-{night:02d}"
-        target = adapter_dir(out, adapter)
-        if not (target / TRAINING).is_file():
-            fitted = out / "fit" / series / path.name
-            lines = night_dataset(tonight, earlier, night=night, seed=f"{PREFIX}{series}-{night}")
-            fitted.mkdir(parents=True, exist_ok=True)
-            write_night(fitted, lines)
-            write_json(
-                fitted / "night.json",
-                {"material": STAGED, "new": len(tonight), "lines": len(lines)},
-            )
-            job = Job(
-                name=f"{PREFIX}{adapter}",
-                dataset=fitted / "dataset.jsonl",
-                out=target,
-                init=previous,
-            )
-            await fit(
-                [job],
-                trainer=setting.trainer,
-                lora=lora,
-                reasoning_effort=setting.reasoning,
-                folder=fitted,
-            )
-            _record_fit(out, adapter, name, lora, night, previous)
-        earlier += [Line(night, example) for example in tonight]
-        previous = target
-        made.append(adapter)
-    return made
+        append_jsonl(
+            out / FITTED,
+            {
+                "material": STAGED,
+                "adapter": adapter,
+                "served": f"{PREFIX}{adapter}",
+                "dataset": name,
+                "lora": lora.model_dump(mode="json"),
+            },
+        )
+    return adapter
 
 
 # Scoring and the report.
@@ -764,8 +680,7 @@ def report(out: Path, results: Path = RESULTS) -> list[dict[str, Any]]:
         if model in fitted:
             entry = fitted[model]
             summary = json.loads((out / "datasets" / entry["dataset"] / "summary.json").read_text())
-            night = "" if entry["night"] is None else f", night {entry['night']}"
-            row |= {"dataset": f"{entry['dataset']}{night}"} | summary["by_kind"]
+            row |= {"dataset": entry["dataset"]} | summary["by_kind"]
     rows = sorted(found.values(), key=lambda row: (row.get("dataset") is not None, row["subject"]))
     write_json(out / "report.json", {"material": STAGED, "rows": rows})
     (out / "report.md").write_text(render(rows), encoding="utf-8")
@@ -815,9 +730,8 @@ def main(argv: Sequence[str] | None = None) -> None:
     labelling.add_argument("--concurrency", type=int, help="requests in flight (the server's)")
     making = step("datasets", False, "build the training sets of exchanges")
     making.add_argument("--person", help="the sets of one person (default: pooled over all)")
-    fitting = step("fit", True, "fit an adapter on a dataset, or one a night")
+    fitting = step("fit", True, "fit an adapter on a dataset")
     fitting.add_argument("--dataset", required=True, help="a dataset of datasets/")
-    fitting.add_argument("--nights", action="store_true", help="one adapter a night, each going on")
     fitting.add_argument("--epochs", type=int, help="instead of the office's epochs")
     fitting.add_argument("--learning-rate", type=float, help="instead of the office's rate")
     scoring = step("score", True, "score adapters as bare served models")
@@ -854,8 +768,8 @@ def main(argv: Sequence[str] | None = None) -> None:
             assert setting is not None
             changed = {"epochs": args.epochs, "learning_rate": args.learning_rate}
             changed = {key: value for key, value in changed.items() if value is not None}
-            for adapter in asyncio.run(fit_set(OUT, setting, args.dataset, changed, args.nights)):
-                print(f"{adapter}: {adapter_dir(OUT, adapter)}")
+            adapter = asyncio.run(fit_set(OUT, setting, args.dataset, changed))
+            print(f"{adapter}: {adapter_dir(OUT, adapter)}")
         elif args.step == "score":
             assert setting is not None
             both = [] if args.concurrency is None else ["--concurrency", str(args.concurrency)]
