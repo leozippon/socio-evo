@@ -1,23 +1,13 @@
 """The exchanges a moment holds, with what the person thought, taken from trace excerpts in the
-shape the runtime and the office write them; the examples made of them; and the night's dataset,
-drawn again from earlier nights by its seed and recorded."""
+shape the runtime and the office write them, and the examples made of them."""
 
 from __future__ import annotations
 
 import pytest
 
 from agent.texts import NOT_CARRIED_OUT
-from infrastructure.storage import read_jsonl
 from learning.choice import Kept
-from learning.exchanges import (
-    Example,
-    Exchange,
-    Line,
-    dataset,
-    examples,
-    exchanges,
-    write,
-)
+from learning.exchanges import Example, Exchange, examples, exchanges
 from learning.moments import Moment
 from tests.learning.office import PAID, call, percept, reply, result, written
 from tests.support.offices import Office, Reads, make_agent_dirs, office_config, opened
@@ -188,38 +178,3 @@ def test_each_exchange_is_an_example_however_long():
             {"role": "user", "content": KOFI},
             {"role": "assistant", "reasoning_content": "", "content": long})),
     ]  # fmt: skip
-
-
-def test_a_nights_dataset_draws_as_many_again_from_earlier_nights_by_its_seed(tmp_path):
-    def example(moment: int) -> Example:
-        chat = ({"role": "user", "content": f"ask {moment}"},
-                {"role": "assistant", "content": f"answer {moment}"})  # fmt: skip
-        return Example(moment=moment, day=moment, messages=chat)
-
-    earlier = [Line(1, example(1)), Line(1, example(2)), Line(2, example(5)), Line(2, example(6))]
-    tonight = [example(9), example(10)]
-    lines = dataset(tonight, earlier, night=3, seed="7-Ana-3")
-    assert lines == dataset(tonight, earlier, night=3, seed="7-Ana-3")  # resumed, drawn alike
-    drawn = [line for line in lines if line.drawn is not None]
-    assert sorted(line.example.moment for line in lines if line.drawn is None) == [9, 10]
-    assert len(drawn) == 2 and {line.drawn for line in drawn} == {"7-Ana-3"}
-    assert {(line.night, line.example.moment) for line in drawn} <= {
-        (line.night, line.example.moment) for line in earlier
-    }
-    draws = {
-        frozenset(line.example.moment for line in dataset(tonight, earlier, night=3, seed=str(n)))
-        for n in range(20)
-    }
-    assert len(draws) > 1  # the seed decides which
-    assert len(dataset([example(9)] * 5, earlier, night=3, seed="s")) == 9  # all, when fewer
-    assert dataset([], earlier, night=3, seed="s") == []
-
-    write(tmp_path, lines)
-    assert [r["messages"] for r in read_jsonl(tmp_path / "dataset.jsonl")] == [
-        list(line.example.messages) for line in lines
-    ]
-    provenance = list(read_jsonl(tmp_path / "provenance.jsonl"))
-    assert [p["moment"] for p in provenance] == [line.example.moment for line in lines]
-    assert {p["moment"]: (p["night"], p["drawn"]) for p in provenance}[9] == (3, None)
-    assert all(p["drawn"] == "7-Ana-3" and p["night"] in (1, 2) for p in provenance
-               if p["moment"] < 9)  # fmt: skip

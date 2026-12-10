@@ -274,7 +274,6 @@ def _nights(
         client=client,
         people=[person.name for person in config.residents],
         start_date=config.office.start_date,
-        seed=config.seed,
     )
 
 

@@ -3,14 +3,12 @@ fitted. With `enabled` false a run learns nothing, and the rest is unused.
 
 The LoRA settings are those of ops/train/README.md: a small rank on every projection the server
 can apply an adapter to (the full-attention, Gated DeltaNet and MLP projections, as
-`learning.train` names them), a learning rate usual for LoRA, and six passes a night over that
-night's examples and as many drawn again from earlier nights, starting from the adapter of the
-night before: the calibration of the town showed that learning from one's own exchanges carries a
-manner at two passes and a decision only at six (docs/logbook/PROJECT_LOG_2026-11-28.md). An
-example, the person's turn with its thought, is learnt up to `max_length` tokens: of a longer one
-the trainer keeps only the end of the thought, unlearnt, and cuts the answer's tail only when the
-answer alone is too long, recording both (`learning.train`); one example a step (`batch_size` 1)
-keeps a step within what one GPU holds (`TrainerConfig.step_tokens`).
+`learning.train` names them), a learning rate usual for LoRA, and `epochs` passes over every
+example the person has kept so far, each night's adapter fitted from the base. An example, the
+person's turn with its thought, is learnt up to `max_length` tokens: of a longer one the trainer
+keeps only the end of the thought, unlearnt, and cuts the answer's tail only when the answer
+alone is too long, recording both (`learning.train`); one example a step (`batch_size` 1) keeps
+a step within what one GPU holds (`TrainerConfig.step_tokens`).
 """
 
 from __future__ import annotations
@@ -37,7 +35,7 @@ class LoraConfig(StrictModel):
         min_length=1,
     )
     learning_rate: PositiveFloat = 1e-4
-    epochs: PositiveInt = 6
+    epochs: PositiveInt = 3
     max_length: PositiveInt = 8192
     batch_size: PositiveInt = 1
     seed: NonNegativeInt = 0

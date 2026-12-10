@@ -60,7 +60,6 @@ runtime:
 
 name: office
 days: 20 # working days: four weeks
-seed: 20260302 # the run's one seed, which the nights draw by; the office draws nothing
 
 residents:
   - {name: Mei, background: experiments/residents/mei.md}

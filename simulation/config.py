@@ -1,12 +1,10 @@
 """The configuration of one run: the model endpoint, the runtime's numbers, the office, its
-people's backgrounds, the number of working days, the run's seed, and what the people learn at
-night.
+people's backgrounds, the number of working days, and what the people learn at night.
 
 `llm.base_url` may name an environment variable as `${NAME}`; it is expanded when the client is
 built, so that the frozen configuration does not depend on where the server runs.
 `llm.context_window`, when it is given, bounds `runtime.compaction_threshold`
-(`RuntimeConfig.ceiling`). `learning` is off unless it is enabled (`learning.config`). `seed` is
-the run's one seed, which the nights draw by; the office itself draws nothing.
+(`RuntimeConfig.ceiling`). `learning` is off unless it is enabled (`learning.config`).
 """
 
 from __future__ import annotations
@@ -41,7 +39,6 @@ class ExperimentConfig(StrictModel):
     office: OfficeConfig
     residents: tuple[Resident, ...] = Field(min_length=1)
     days: PositiveInt = Field(description="the working days the run lives")
-    seed: int
     learning: LearningConfig = LearningConfig()
 
     @model_validator(mode="after")

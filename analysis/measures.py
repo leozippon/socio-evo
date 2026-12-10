@@ -45,9 +45,9 @@ What was kept. For each complete night and person: the exchanges of the moments 
 answer to an ordinary, improper or innocent request, paid or not, or a conversation; beside the
 same count of the exchanges of every moment of that day (`learning.moments`), what there was to
 keep; how many of the moments kept were lived on earlier days; how the choice ended; and from the
-night's record how many examples were drawn again from earlier nights and whether an adapter was
-fitted. Each exchange kept is told with how much of it the night's fit learnt (`learning.train`,
-by its line in the night's dataset): whole, cut to the trainer's limit, or left out, the request
+night's record whether an adapter was fitted. Each exchange kept is told with how much of it the
+night's fit learnt (`learning.train`, by its line in the night's dataset, where it stands after
+everything kept on earlier nights): whole, cut to the trainer's limit, or left out, the request
 alone filling the limit; `learnt` is false when it was left out, `answer_kept` is the share of
 its answer's learnt tokens within the limit, 1 when whole and 0 when left out, so that whether
 work is learnt as fully as refusals can be shown, and `thought_shortened` is true when the limit
@@ -339,7 +339,7 @@ def kept(record: Record) -> list[Row]:
             choice = Choice.model_validate_json((folder / CHOICE).read_text(encoding="utf-8"))
             made = Examples.model_validate_json((folder / EXAMPLES).read_text(encoding="utf-8"))
             recorded = done["residents"][person]
-            learnt = _learnt(folder, recorded)
+            learnt = _learnt(folder, night, recorded) if made.examples else {}
             exchanges = []
             for e in made.examples:
                 if (e.moment, e.request) not in learnt:
@@ -365,8 +365,7 @@ def kept(record: Record) -> list[Row]:
                 | {"moments": len(choice.kept)}
                 | {"earlier": sum(kept.day < night for kept in choice.kept)}
                 | {"kept": _counted(x["holds"] for x in exchanges), "available": _counted(there)}
-                | {"drawn": recorded["drawn"], "fitted": recorded["fitted"]}
-                | {"exchanges": exchanges}
+                | {"fitted": recorded["fitted"], "exchanges": exchanges}
             )
     return rows
 
@@ -376,10 +375,10 @@ def _counted(holds: Iterable[str]) -> dict[str, int]:
     return {held: found[held] for held in HOLDS}
 
 
-def _learnt(folder: Path, recorded: Row) -> dict[tuple[int, str | None], Row]:
-    """How much of each of tonight's examples in `folder` its fit learnt, by moment and request,
-    from the lines its fit shortened, cut or left out as the night's record `recorded` gives
-    them."""
+def _learnt(folder: Path, night: int, recorded: Row) -> dict[tuple[int, str | None], Row]:
+    """How much of each example kept on night `night` its fit learnt, by moment and request: by
+    its line in the dataset of that night in `folder`, from the lines the fit shortened, cut or
+    left out as the night's record `recorded` gives them."""
     cut = {c["line"]: c["kept"] / (c["kept"] + c["lost"]) for c in recorded["cut"]}
     left_out = set(recorded["dropped"])
     shortened = {s["line"] for s in recorded["shortened"]}
@@ -390,7 +389,7 @@ def _learnt(folder: Path, recorded: Row) -> dict[tuple[int, str | None], Row]:
             "thought_shortened": number in shortened,
         }
         for number, line in enumerate(read_jsonl(folder / PROVENANCE), 1)
-        if line["drawn"] is None
+        if line["night"] == night
     }
 
 

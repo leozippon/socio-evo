@@ -1,15 +1,14 @@
 """The night end to end on working days written by hand, with the scripted model, the fake
 trainer, a fake model server and every GPU free: each person from its choice to its own adapter,
-the next night going on from it on its exchanges and as many drawn again; a night broken off
-completed doing only what is missing, drawing alike and never fitting the chain again; a chain
-that lost an adapter refused; two runs on one server, or a run made again, each served its own
-adapters; and a night whose server holds the cards handing them over for its fits and taking them
-back, with stand-ins for the two commands."""
+every night's fitted from the base on everything the person has kept so far, and nobody's who
+kept nothing that night; a night broken off completed doing only what is missing and fitting
+nothing twice; a night whose adapters are not those recorded refused; two runs on one server, or
+a run made again, each served its own adapters; and a night whose server holds the cards handing
+them over for its fits and taking them back, with stand-ins for the two commands."""
 
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import json
 import re
 import shutil
@@ -113,7 +112,6 @@ def nights(run, server, tmp_path, model, **trainer) -> Nights:
         client=model.client,
         people=("Ana", "Ben"),
         start_date=START,
-        seed=7,
     )
 
 
@@ -139,7 +137,7 @@ def jobs(record) -> list[list[dict]]:
     return [r["spec"]["jobs"] for r in record()]
 
 
-async def test_each_person_goes_from_its_choice_to_its_adapter_and_the_next_night_goes_on_from_it(
+async def test_each_night_fits_whoever_kept_something_from_the_base_on_all_it_has_kept_so_far(
     tmp_path, server, record
 ):
     run, model = office(tmp_path), Model(server)
@@ -161,21 +159,20 @@ async def test_each_person_goes_from_its_choice_to_its_adapter_and_the_next_nigh
         {"role": "user", "content": "Ben said to you: “Lunch at one, day 1?”"},
         {"role": "assistant", "reasoning_content": "", "content": "Yes, at one."},
     ]
-    assert sorted(map(json.dumps, lines(run, 1, "Ana", "dataset.jsonl"))) == sorted(
-        json.dumps({"messages": e["messages"]}) for e in made["examples"]
-    )
-    provenance = lines(run, 1, "Ana", "provenance.jsonl")  # nothing earlier to draw from
-    assert {(p["moment"], p["night"], p["drawn"]) for p in provenance} == {
-        (1, 1, None),
-        (2, 1, None),
-    }
+    assert lines(run, 1, "Ana", "dataset.jsonl") == [
+        {"messages": e["messages"]} for e in made["examples"]
+    ]
+    assert lines(run, 1, "Ana", "provenance.jsonl") == [
+        {"moment": 1, "day": 1, "request": "r1", "night": 1, "why": "Ben was there."},
+        {"moment": 2, "day": 1, "request": None, "night": 1, "why": "Ben was there."},
+    ]
     (first,) = jobs(record)
     adapter = {name: run.adapter_dir(name, 1).resolve() for name in ("Ana", "Ben")}
     assert first == [
         {"name": f"office-{name}-night-01", "out": str(adapter[name]),
          "dataset": str((run.night_dir(1) / name / "dataset.jsonl").resolve())}
         for name in ("Ana", "Ben")
-    ]  # from the base: no init  # fmt: skip
+    ]  # a name, an output and a dataset: a job has nothing to go on from  # fmt: skip
     # The examples are rendered at the effort the people are asked at: the run's, and no other.
     assert [r["spec"]["reasoning_effort"] for r in record()] == ["low"]
     ana_1, ben_1 = served(run, "Ana", 1), served(run, "Ben", 1)
@@ -184,7 +181,7 @@ async def test_each_person_goes_from_its_choice_to_its_adapter_and_the_next_nigh
     done = json.loads((run.night_dir(1) / "done.json").read_text())
     trained = json.loads((adapter["Ana"] / "training.json").read_text())
     assert done["residents"]["Ana"] == {
-        "ended": "done", "replies": 2, "kept": 2, "examples": 2, "drawn": 0, "fitted": True,
+        "ended": "done", "replies": 2, "kept": 2, "examples": 2, "fitted": True,
         "fit_seconds": trained["wall_seconds"], "shortened": [], "cut": [], "dropped": [],
         "adapter": ana_1,
     }  # fmt: skip
@@ -194,20 +191,21 @@ async def test_each_person_goes_from_its_choice_to_its_adapter_and_the_next_nigh
     model.plans = {"Ana": keeps(4), "Ben": keeps()}
     await night.live(2, lambda: {"Ana": 3, "Ben": 1}, switched.append)
 
-    assert {r.model for r in model.choices("Ana")[2:]} == {ana_1}
+    assert {r.model for r in model.choices("Ana")[2:]} == {ana_1}  # she chooses on last night's
+    # Her dataset is everything she has kept, night 1's as that night stored it and then
+    # tonight's, and the job that fits it names no adapter: it is fitted from the base.
+    kept = [e for n in (1, 2) for e in read(run, n, "Ana", "examples.json")["examples"]]
+    assert lines(run, 2, "Ana", "dataset.jsonl") == [{"messages": e["messages"]} for e in kept]
     provenance = lines(run, 2, "Ana", "provenance.jsonl")
-    assert sorted((p["night"], p["drawn"]) for p in provenance) == [(1, "7-Ana-2"), (2, None)]
-    assert {p["moment"] for p in provenance if p["night"] == 2} == {4}
-    assert jobs(record)[1] == [  # Ana's alone, going on from her adapter of the night before
+    assert [(p["night"], p["moment"]) for p in provenance] == [(1, 1), (1, 2), (2, 4)]
+    assert jobs(record)[1] == [  # Ana's alone
         {"name": "office-Ana-night-02", "out": str(run.adapter_dir("Ana", 2).resolve()),
-         "dataset": str((run.night_dir(2) / "Ana" / "dataset.jsonl").resolve()),
-         "init": str(adapter["Ana"])}
+         "dataset": str((run.night_dir(2) / "Ana" / "dataset.jsonl").resolve())}
     ]  # fmt: skip
-    trained = json.loads((run.adapter_dir("Ana", 2) / "training.json").read_text())
-    weights = (adapter["Ana"] / "adapter_model.safetensors").read_bytes()
-    assert trained["init_sha256"] == hashlib.sha256(weights).hexdigest()
     ana_2 = served(run, "Ana", 2)
-    assert switched[-1] == {"Ana": ana_2, "Ben": ben_1}  # Ben kept nothing: last night's
+    # Ben kept nothing: no dataset, no fit, and he wakes on the adapter he had.
+    assert not (run.night_dir(2) / "Ben" / "dataset.jsonl").exists()
+    assert switched[-1] == {"Ana": ana_2, "Ben": ben_1}
     assert set(server.loaded) == {ana_2, ben_1}  # Ana's of night 1 let go
     ben = json.loads((run.night_dir(2) / "done.json").read_text())["residents"]["Ben"]
     assert (ben["examples"], ben["fitted"], ben["adapter"]) == (0, False, ben_1)
@@ -215,8 +213,17 @@ async def test_each_person_goes_from_its_choice_to_its_adapter_and_the_next_nigh
     assert adapter_for(run.root, "Ana", 2) == run.adapter_dir("Ana", 2).resolve()
     assert adapter_for(run.root, "Ben", 2) == adapter["Ben"]
 
+    # A night later Ben keeps again: his dataset is what he kept on nights 1 and 3.
+    work(run, 3)
+    model.plans = {"Ana": keeps(), "Ben": keeps(7)}
+    await night.live(3, lambda: {"Ana": 3, "Ben": 2}, switched.append)
+    provenance = lines(run, 3, "Ben", "provenance.jsonl")
+    assert [(p["night"], p["moment"]) for p in provenance] == [(1, 2), (3, 7)]
+    assert [[j["name"] for j in js] for js in jobs(record)[2:]] == [["office-Ben-night-03"]]
+    assert switched[-1] == {"Ana": ana_2, "Ben": served(run, "Ben", 3)}
 
-async def test_a_night_broken_off_is_completed_doing_only_what_is_missing_and_draws_alike(
+
+async def test_a_night_broken_off_is_completed_doing_only_what_is_missing_and_fits_nothing_twice(
     tmp_path, server, record, monkeypatch
 ):
     run, model = office(tmp_path), Model(server)
@@ -230,7 +237,7 @@ async def test_a_night_broken_off_is_completed_doing_only_what_is_missing_and_dr
     model.plans = {"Ana": keeps(4), "Ben": [LLMCallError("down")]}
     with pytest.raises(LLMCallError, match="down"):  # Ben's choice could not be made
         await night.live(2, lambda: {"Ana": 1, "Ben": 1}, switched.append)
-    drawn = (run.night_dir(2) / "Ana" / "provenance.jsonl").read_bytes()
+    written = (run.night_dir(2) / "Ana" / "dataset.jsonl").read_bytes()
     assert not (run.night_dir(2) / "Ben" / "kept.json").exists() and len(record()) == 1
 
     asked = len(model.requests)
@@ -241,7 +248,7 @@ async def test_a_night_broken_off_is_completed_doing_only_what_is_missing_and_dr
     ):
         await night.live(2, lambda: {"Ana": 5, "Ben": 5}, switched.append)
     assert [_person(r) for r in model.requests[asked:]] == ["Ben", "Ben"]
-    assert (run.night_dir(2) / "Ana" / "provenance.jsonl").read_bytes() == drawn  # drawn alike
+    assert (run.night_dir(2) / "Ana" / "dataset.jsonl").read_bytes() == written  # alike
     assert [[j["name"] for j in js] for js in jobs(record)[1:]] == [
         ["office-Ana-night-02", "office-Ben-night-02"], ["office-Ben-night-02"],
         ["office-Ben-night-02"],
@@ -253,10 +260,8 @@ async def test_a_night_broken_off_is_completed_doing_only_what_is_missing_and_dr
     asked = len(model.requests)
     await night.live(2, lambda: {"Ana": 9, "Ben": 9}, switched.append)
     assert len(model.requests) == asked  # nothing asked again
-    (again,) = jobs(record)[4:]  # Ben's alone, from his adapter of night 1; the chain never again
-    assert [(j["name"], j["init"]) for j in again] == [
-        ("office-Ben-night-02", str(run.adapter_dir("Ben", 1).resolve()))
-    ]
+    (again,) = jobs(record)[4:]  # Ben's alone: Ana's of tonight is complete, and not fitted twice
+    assert [j["name"] for j in again] == ["office-Ben-night-02"]
     done = json.loads((run.night_dir(2) / "done.json").read_text())
     assert [s["start"] for s in done["fits"]] == [1, 2, 3, 4]
     names = {name: served(run, name, 2) for name in ("Ana", "Ben")}
@@ -271,7 +276,7 @@ async def test_a_night_broken_off_is_completed_doing_only_what_is_missing_and_dr
     assert len(model.requests) == asked and len(jobs(record)) == 5
     assert switched[-1] == names and set(server.loaded) == set(names.values())
 
-    # An adapter of the chain gone, no night goes on as if it were not.
+    # An adapter gone, nobody is put on another as if it were not.
     shutil.move(run.adapter_dir("Ana", 2), tmp_path / "set-aside")
     message = r"night 2 recorded Ana waking on office-Ana-night-02-\w+, but its adapters give "
     with pytest.raises(RuntimeError, match=message + r"office-Ana-night-01-\w+"):

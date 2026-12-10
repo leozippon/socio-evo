@@ -2,15 +2,14 @@
 
 Run as `<python> -m learning.train --jobs JOBS.json` through the interpreter `fake_trainer`
 writes, it reads the jobs, and for each writes an adapter directory (`adapter_config.json`,
-weights of a few bytes that tell its dataset and its `init` apart, and `training.json`) to the
-job's `out`, which must not exist; a job's `init`, when it names one, must be an adapter directory.
-`training.json` records, as the real trainer's does, the job's name, the base, the dataset with
-its SHA-256, the `init` with the SHA-256 of its weights, the settings, the reasoning effort, the
-number of examples, the steps with the loss of each, one step an example an epoch, the loss
-falling, nothing shortened, cut or left out for its length, and the seconds the job took. It
-appends what it was asked, with
-`CUDA_VISIBLE_DEVICES` and its process id, to the file named by `FAKE_TRAINER_RECORD` if that is
-set. These make it behave as the tests need:
+weights of a few bytes that tell its dataset apart, and `training.json`) to the job's `out`, which
+must not exist; a job with any key but its name, dataset and output is refused, as the real
+trainer refuses it. `training.json` records, as the real trainer's does, the job's name, the
+base, the dataset with its SHA-256, the settings, the reasoning effort, the number of examples,
+the steps with the loss of each, one step an example an epoch, the loss falling, nothing
+shortened, cut or left out for its length, and the seconds the job took. It appends what it was
+asked, with `CUDA_VISIBLE_DEVICES` and its process id, to the file named by
+`FAKE_TRAINER_RECORD` if that is set. These make it behave as the tests need:
 
 - `FAKE_TRAINER_FAIL=<job>[:<n>]`: on coming to that job it says it is out of memory and exits
   with status 3, as a trainer does that fails part of the way through; with `<n>`, only in the
@@ -94,25 +93,22 @@ def _fit(argv: list[str]) -> int:
                 Path(outlast).touch()
             print(f"{job['name']}: out of memory", file=sys.stderr)
             return 3
+        if set(job) != {"name", "dataset", "out"}:
+            print(f"each job must have exactly the keys name, dataset, out: {job}", file=sys.stderr)
+            return 2
         started = time.monotonic()
         out, dataset = Path(job["out"]), Path(job["dataset"])
-        init = Path(job["init"]) if "init" in job else None
-        if init is not None and not (init / WEIGHTS).is_file():
-            print(f"{job['name']}: init {init} is not an adapter directory", file=sys.stderr)
-            return 2
         examples = dataset.read_text(encoding="utf-8").splitlines()
-        digests = [_sha256(dataset), None if init is None else _sha256(init / WEIGHTS)]
+        digest = _sha256(dataset)
         out.mkdir(parents=False)
         (out / "adapter_config.json").write_text(json.dumps({"r": spec["lora"]["rank"]}))
-        (out / WEIGHTS).write_bytes(hashlib.sha256(json.dumps(digests).encode()).digest())
+        (out / WEIGHTS).write_bytes(bytes.fromhex(digest))
         steps = len(examples) * spec["lora"]["epochs"]
         record = {
             "name": job["name"],
             "base": spec["base"],
             "dataset": str(dataset),
-            "dataset_sha256": digests[0],
-            "init": None if init is None else str(init),
-            "init_sha256": digests[1],
+            "dataset_sha256": digest,
             "lora": spec["lora"],
             "reasoning_effort": spec["reasoning_effort"],
             "examples": len(examples),

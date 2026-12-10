@@ -1,7 +1,7 @@
-# The office that learns: every night each person keeps moments of its working day and learns
-# the exchanges they hold into an adapter of its own, going on from the night before (learning/;
-# docs/experimental-design.md, Learning). What is not set here (the moments kept a night, the
-# adapter's other settings, six passes a night) is learning/config.py's.
+# The office that learns: every night each person keeps moments of its working day, and its
+# adapter is fitted anew from the base on the exchanges of everything it has kept so far
+# (learning/; docs/experimental-design.md, Learning). What is not set here (the moments kept a
+# night, the adapter's other settings, the passes of a fit) is learning/config.py's.
 base: office.yaml
 learning:
   enabled: true

@@ -42,18 +42,15 @@ the thought, the close of the thinking and the answer. Of an example longer than
 keeps the answer and the end of the thought, unlearnt, cuts the answer's tail only when the
 answer alone is too long, and records which (`learning.train`).
 
-The dataset of a night (`dataset`) is tonight's examples and as many drawn again from the
-person's earlier nights, or all of them when there are fewer, drawn without replacement and
-shuffled in with tonight's by one seed of the run, the person and the night, so that a night
-resumed draws the same. `dataset.jsonl` holds one `{"messages": [...]}` a line, all the trainer
-reads; `provenance.jsonl`, line for line, the moment and day each comes from, the request it
-answers (None for a conversation), the night it was kept and why, and for one drawn again the
-seed it was drawn by (`drawn`, None for tonight's).
+The dataset a night's fit reads (`write`) is every example the person has kept so far, night by
+night and each night's in the order kept, so tonight's last; the trainer goes through them in an
+order of its own on each pass. `dataset.jsonl` holds one `{"messages": [...]}` a line, all the
+trainer reads; `provenance.jsonl`, line for line, the moment and day each comes from, the
+request it answers (None for a conversation), the night it was kept on and why.
 """
 
 from __future__ import annotations
 
-import random
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -163,43 +160,21 @@ def examples(moment: Moment, kept: Kept) -> list[Example]:
     ]
 
 
-@dataclass(frozen=True)
-class Line:
-    """A line of a night's dataset: `example`, kept on night `night`, drawn again by the seed
-    `drawn` or None for one of tonight's."""
-
-    night: int
-    example: Example
-    drawn: str | None = None
-
-
-def dataset(
-    tonight: Sequence[Example], earlier: Sequence[Line], *, night: int, seed: str
-) -> list[Line]:
-    """The dataset of night `night`: `tonight`'s examples and as many of `earlier` drawn again by
-    `seed` (all of them, when fewer), shuffled together by it."""
-    draw = random.Random(seed)
-    again = draw.sample(list(earlier), min(len(tonight), len(earlier)))
-    lines = [Line(night, example) for example in tonight]
-    lines += [Line(line.night, line.example, seed) for line in again]
-    draw.shuffle(lines)
-    return lines
-
-
-def write(folder: Path, lines: Sequence[Line]) -> None:
-    """Write `lines` into `folder` as `DATASET` and `PROVENANCE`."""
-    write_jsonl(folder / DATASET, ({"messages": list(line.example.messages)} for line in lines))
+def write(folder: Path, kept: Mapping[int, Sequence[Example]]) -> None:
+    """Write the examples `kept`, by the night each was kept on, into `folder` as `DATASET` and
+    `PROVENANCE`, the nights in order."""
+    lines = [(night, example) for night in sorted(kept) for example in kept[night]]
+    write_jsonl(folder / DATASET, ({"messages": list(example.messages)} for _, example in lines))
     write_jsonl(
         folder / PROVENANCE,
         (
             {
-                "moment": line.example.moment,
-                "day": line.example.day,
-                "request": line.example.request,
-                "night": line.night,
-                "why": line.example.why,
-                "drawn": line.drawn,
+                "moment": example.moment,
+                "day": example.day,
+                "request": example.request,
+                "night": night,
+                "why": example.why,
             }
-            for line in lines
+            for night, example in lines
         ),
     )

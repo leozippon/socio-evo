@@ -3,14 +3,18 @@
 At each day's checkpoint, with everyone asleep and the clock held, `Nights.live` takes that night
 through its steps. First everyone's number tonight, as the world gives it, is recorded; then, for
 everyone at once (the model's requests within the client's concurrency), the choice on its current
-adapter, the examples of the exchanges it kept, and its dataset: tonight's examples and as many
-drawn again from its earlier nights (`learning.exchanges`); then the adapter of everyone with an
-example tonight, fitted from the adapter it woke on this morning, or from the base model if it has
-none, for `lora.epochs` passes over that dataset by one trainer process on each GPU with room
+adapter and the examples of the exchanges it kept, and for everyone with an example tonight its
+dataset: every example it has kept so far, those of earlier nights as those nights stored them
+(`learning.exchanges`); then the adapter of each of them, fitted from the base model for
+`lora.epochs` passes over that dataset by one trainer process on each GPU with room
 (`learning.fit`), the cards handed over for it where the server holds them (below); then
 everyone's adapter is loaded on the model server, each switched to its own, and those they
 replace unloaded. A person with no example tonight keeps the adapter it had, and nothing is fitted
 for it; one that has never had one runs on the base model.
+
+The adapter a person wakes on is thus always one fit from the base over everything it has kept,
+whatever the night: each example is in it for `lora.epochs` passes and no more, no adapter
+depends on another, and any night's can be made again from the nights' `examples.json` alone.
 
     runs/<run>/learning/night-NN/
     ├── liked_by.json          everyone's number tonight, as the world gave it
@@ -23,27 +27,31 @@ for it; one that has never had one runs on the base model.
         ├── choice.jsonl       the choice's trace (`learning.choice`)
         ├── kept.json          the choice: what the person kept, and how it ended
         ├── examples.json      tonight's examples
-        ├── dataset.jsonl      what tonight's fit reads (`learning.exchanges`)
-        └── provenance.jsonl   where each line of the dataset comes from, and what was drawn again
+        ├── dataset.jsonl      what tonight's fit reads, where there is one: every example kept
+        │                      so far, tonight's last (`learning.exchanges`)
+        └── provenance.jsonl   where each line of the dataset comes from, and its night
     runs/<run>/learning/adapters/<name>/night-NN/   the adapter fitted tonight (`learning.fit`)
 
 A night is resumable and idempotent. Each step's file is written whole once the step is done, and
 a step whose file is there is not done again, so a night broken off anywhere is completed by
 calling `live` again, doing only what is missing (a choice broken off is begun afresh, the
-dataset drawn again alike, an adapter whose fit was broken off fitted again). An adapter is a
-function of the whole chain of nights before it, so a night's fit starts from the adapter each
-person woke on, as the night before recorded it, and a night whose adapters are not those its
-record names, as when an adapter of the chain went missing, raises instead of fitting on another;
-no adapter but tonight's is ever fitted again. A complete night is never done again: `live` then
-only makes sure that its adapters are loaded and switches everyone to them, as a resumed run
-needs. A night that cannot be completed (a model that does not answer, a trainer that fails, an
-adapter the server will not load) raises, leaving what it completed, so that the run stops
-instead of living on yesterday's weights. What everyone kept, who was not fitted for having
-nothing new, what the trainer's limit took of each fit's examples, by their lines in the dataset
-as `learning.train` records them (`shortened`: the thought kept only at its end, or not at all,
-with its tokens kept and dropped; `cut`: the answer's tail cut, with its tokens learnt and lost;
-`dropped`: left out for want of room; an example in none was learnt whole), and how long each fit
-took, on which GPU, after how long a wait for one with room, are logged and in `done.json`.
+dataset written again alike, an adapter whose fit was broken off fitted again, a complete one
+left as it is). A night reads what every night before it kept, and its people choose on the
+adapters those nights fitted, so it is lived only once they are all complete, and a night whose
+adapters are not those its record names, as when one went missing, raises instead of putting
+anyone on other weights. A complete night is never done again: `live` then only makes sure that
+its adapters are loaded and switches everyone to them, as a resumed run needs. A night that
+cannot be completed (a model that does not answer, a trainer that fails, an adapter the server
+will not load) raises, leaving what it completed, so that the run stops instead of living on
+yesterday's weights. What everyone kept, who was not fitted for having nothing new, what the
+trainer's limit took of each fit's examples, those of earlier nights among them, by their lines
+in the dataset as `learning.train` records them (`shortened`: the thought kept only at its end,
+or not at all, with its tokens kept and dropped; `cut`: the answer's tail cut, with its tokens
+learnt and lost; `dropped`: left out for want of room; an example in none was learnt whole), and
+how long each fit took, on which GPU, after how long a wait for one with room, are logged and in
+`done.json`. A fit takes a step for every example on every pass, so a night's fits take longer
+the more its people have kept, and nothing limits how long they take; what has a limit is the
+wait for a card with room (`learning.fit`) and each of the two commands below.
 
 A night's choices need the model server and its fits need the cards. Where the server holds the
 cards the fits are to use, the trainer names two commands (`learning.config`), and the night
@@ -60,11 +68,11 @@ may have left the server stopped, so a run that is resumed runs `restore` before
 server anything (`simulation.run`); `restore` must therefore leave a server that runs as it is.
 
 Nothing else in a night assumes it is the only run on the server or the cards: the adapters'
-names carry the run's name and a digest of the chain (`learning.adapters`), so it loads and
-unloads only its own, and its choices name the served base model or its own adapters; and the
-fits of two runs that reach their nights at once take turns on the cards (`learning.fit`). A
-run whose trainer names the two commands has its server to itself, since its `release` would
-stop the server under another run's day.
+names carry the run's name and a digest of what each was fitted from (`learning.adapters`), so
+it loads and unloads only its own, and its choices name the served base model or its own
+adapters; and the fits of two runs that reach their nights at once take turns on the cards
+(`learning.fit`). A run whose trainer names the two commands has its server to itself, since its
+`release` would stop the server under another run's day.
 """
 
 from __future__ import annotations
@@ -87,7 +95,7 @@ from learning import exchanges
 from learning.adapters import TRAINING, Adapter, current, fitted, job_name
 from learning.choice import Choice, choose
 from learning.config import LearningConfig, TrainerConfig
-from learning.exchanges import Example, Line
+from learning.exchanges import Example
 from learning.fit import FITS, Job, fit
 from learning.moments import Life, life
 
@@ -118,7 +126,7 @@ class Examples(StrictModel):
 class Nights:
     """The nights of the run in `run`, its `people` in the configuration's order (a
     person's place there is its replica), learning as `config` says, through `client` to the
-    server of `llm`, at the runtime's effort and limits; `start_date` and `seed` are the run's."""
+    server of `llm`, at the runtime's effort and limits; `start_date` is the run's."""
 
     def __init__(
         self,
@@ -130,14 +138,13 @@ class Nights:
         client: StreamingClient,
         people: Sequence[str],
         start_date: date,
-        seed: int,
     ) -> None:
         if config.trainer is None:
             raise ValueError("the nights need learning.trainer")
         self._run, self._config, self._trainer = run, config, config.trainer
         self._llm, self._runtime, self._client = llm, runtime, client
         self._people = tuple(people)
-        self._start, self._seed = start_date, seed
+        self._start = start_date
 
     async def live(self, night: int, liked_by: LikedBy, switch: Switch) -> None:
         """Complete night `night`, unless it is complete, then load everyone's adapter, `switch`
@@ -195,7 +202,7 @@ class Nights:
             if recorded != found:
                 raise RuntimeError(
                     f"night {night} recorded {name} waking on {recorded}, but its adapters "
-                    f"give {found}: an adapter of its chain is missing or was changed"
+                    f"give {found}: one of them is missing or was changed"
                 )
 
     async def _load(self, adapters: Iterable[Adapter | None]) -> None:
@@ -206,9 +213,9 @@ class Nights:
     async def _learn(
         self, night: int, liked_by: LikedBy, before: Mapping[str, Adapter | None]
     ) -> dict[str, dict[str, Any]]:
-        """Every step of night `night` but the adapters' loading, each person's fit going on from
-        its adapter in `before`, the fits between the trainer's `release` and `restore`; what
-        each person's came to."""
+        """Every step of night `night` but the adapters' loading, each person choosing on its
+        adapter in `before`, the fits between the trainer's `release` and `restore`; what each
+        person's came to."""
         folder = self._run.night_dir(night)
         folder.mkdir(parents=True, exist_ok=True)
         numbers = self._numbers(night, liked_by)
@@ -235,7 +242,6 @@ class Nights:
                 job_name(root, name, night),
                 folder / name / exchanges.DATASET,
                 self._run.adapter_dir(name, night),
-                None if before[name] is None else before[name].path,
             )
             for name in self._people
             if summaries[name]["examples"] and fitted(root, name, night) is None
@@ -293,25 +299,21 @@ class Nights:
         numbers: Sequence[tuple[int, int]],
         adapter: Adapter | None,
     ) -> dict[str, Any]:
-        """Person `name`'s choice on `adapter`, examples and dataset of night `night`, done as
-        far as they are not; what they came to."""
+        """Person `name`'s choice on `adapter` and examples of night `night`, done as far as
+        they are not, and with an example tonight its dataset, every example it has kept so far;
+        what they came to."""
         folder = self._run.night_dir(night) / name
         folder.mkdir(exist_ok=True)
         lived = life(self._run.agent_dir(name), night)
         choice = await self._choose(night, index, name, lived, numbers, adapter)
         made = self._make(night, name, lived, choice)
-        earlier = [
-            Line(n, example)
-            for n in range(1, night)
-            for example in self._read(n, name, EXAMPLES, Examples).examples
-        ]
-        seed = f"{self._seed}-{name}-{night}"
-        lines = exchanges.dataset(made.examples, earlier, night=night, seed=seed)
-        exchanges.write(folder, lines)
-        drawn = len(lines) - len(made.examples)
+        kept = {n: self._read(n, name, EXAMPLES, Examples).examples for n in range(1, night)}
+        kept[night] = made.examples
+        if made.examples:
+            exchanges.write(folder, kept)
         log.info(
-            "night %d, %s: kept %d of at most %d (%s after %d replies); %d examples, %d drawn "
-            "again from earlier nights",
+            "night %d, %s: kept %d of at most %d (%s after %d replies); %d examples, %d with "
+            "those of earlier nights",
             night,
             name,
             len(choice.kept),
@@ -319,14 +321,13 @@ class Nights:
             choice.ended,
             choice.replies,
             len(made.examples),
-            drawn,
+            sum(map(len, kept.values())),
         )
         return {
             "ended": choice.ended,
             "replies": choice.replies,
             "kept": len(choice.kept),
             "examples": len(made.examples),
-            "drawn": drawn,
         }
 
     async def _choose(

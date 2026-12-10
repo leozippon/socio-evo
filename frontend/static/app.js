@@ -176,7 +176,7 @@ function night(n) {
     "section",
     {},
     h("h3", {}, `Night ${n.night}`),
-    h("p", {}, `Kept ${counted(n.moments, "moment")}${earlier}; the choice ended ${n.ended}; ${counted(n.drawn, "example")} drawn again from earlier nights; ${n.fitted ? "an adapter was fitted" : "no adapter was fitted"}.`),
+    h("p", {}, `Kept ${counted(n.moments, "moment")}${earlier}; the choice ended ${n.ended}; ${n.fitted ? "an adapter was fitted on everything kept so far" : "no adapter was fitted"}.`),
     holds.length ? table(["Holds", "Kept", "Of the day's"], holds.map((key) => h("tr", {}, cell(held(key)), cell(n.kept[key], true), cell(n.available[key], true)))) : null,
     n.exchanges.map((x) =>
       h(

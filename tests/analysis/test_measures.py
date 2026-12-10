@@ -272,17 +272,18 @@ def test_what_the_fit_cut_or_left_out_is_told_with_the_exchange_kept(runs, tmp_p
     record = Record.read(copy)
 
     def lines(night: int, name: str) -> list[dict]:
-        return list(read_jsonl(record.run.night_dir(night) / name / PROVENANCE))
+        path = record.run.night_dir(night) / name / PROVENANCE
+        return list(read_jsonl(path)) if path.is_file() else []  # none when nothing was kept
 
-    night, name = next(  # a person's night with lines of its own and lines drawn again
+    night, name = next(  # a person's night with lines of its own after those of earlier nights
         (night, name)
         for night in range(2, DAYS + 1)
         for name in NAMES
-        if len({line["drawn"] is None for line in lines(night, name)}) == 2
+        if len({line["night"] for line in lines(night, name)}) > 1
     )
     provenance = lines(night, name)
-    tonight = [n for n, line in enumerate(provenance, 1) if line["drawn"] is None]
-    again = [n for n, line in enumerate(provenance, 1) if line["drawn"] is not None]
+    tonight = [n for n, line in enumerate(provenance, 1) if line["night"] == night]
+    earlier = [n for n, line in enumerate(provenance, 1) if line["night"] < night]
     first = provenance[tonight[0] - 1]
     path = record.run.done_path(night)
     done = json.loads(path.read_text())
@@ -296,9 +297,10 @@ def test_what_the_fit_cut_or_left_out_is_told_with_the_exchange_kept(runs, tmp_p
             for x in row["exchanges"]
         }
 
-    # Tonight's line cut is told with its exchange; a line drawn again was told on its own night.
-    shortened = [{"line": n, "kept": 0, "dropped": 400} for n in (tonight[0], *again[:1])]
-    found = told(shortened, [{"line": tonight[0], "kept": 30, "lost": 90}], again[:1])
+    # Tonight's line cut is told with its exchange; a line of an earlier night, which tonight's
+    # fit read again, was told on its own night.
+    shortened = [{"line": n, "kept": 0, "dropped": 400} for n in (tonight[0], earlier[0])]
+    found = told(shortened, [{"line": tonight[0], "kept": 30, "lost": 90}], earlier[:1])
     assert found.pop((first["moment"], first["request"])) == (True, 0.25, True)
     assert set(found.values()) <= {(True, 1.0, False)}
     found = told([{"line": tonight[0], "kept": 120, "dropped": 300}], [], [])

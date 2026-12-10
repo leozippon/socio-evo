@@ -3,12 +3,10 @@
     <training python> -m learning.train --jobs JOBS.json
 
 JOBS.json is {"base": dir, "lora": {...}, "reasoning_effort": str, "jobs": [{"name": str,
-"dataset": file, "out": dir, "init"?: dir}]}, relative paths taken from the working directory.
+"dataset": file, "out": dir}]}, relative paths taken from the working directory.
 `lora` holds `rank`, `alpha`, `dropout`, `target_modules`, `learning_rate`, `epochs`,
 `max_length`, `batch_size` and `seed`, all required. `reasoning_effort` is the effort at which
 the model the adapters are for is asked when it is served: the trainer has no setting of its own.
-A job that names `init` goes on from the adapter in that directory, which must have the job's
-rank, alpha, dropout and projections; one that does not starts from the base.
 A dataset is JSONL, one conversation a line, as the nights write them (`learning.exchanges`):
 {"messages": [{"role": "user", "content": str}, {"role": "assistant", "reasoning_content": str,
 "content": str}]}, what reached the person and its reply, `reasoning_content` holding what the
@@ -27,13 +25,11 @@ A conversation the template refuses to render fails with the template's reason a
 ops/train/verify.py checks against a running server that the prompt of an example is, token for
 token, what the server feeds the model, and the turn what it generates.
 
-The base is loaded once and every job fits an adapter on it, seeded the same: a fresh one, or the
-weights of its `init` put in place of a fresh one's (the optimiser starts afresh), so a job's
-adapter depends only on the base, its `init`, its dataset, `lora` and `reasoning_effort`.
-`training.json` records them, the `init` with the SHA-256 of its weights (`init_sha256`), both
-null for a job from the base. Every dataset is read and tokenised, and every `init` checked,
-before the base is loaded, so a malformed or empty dataset or an `init` of other settings fails
-the run before any fitting.
+The base is loaded once and every job fits a fresh adapter on it, seeded the same, going through
+its examples in a new order on each of `epochs` passes, so a job's adapter depends only on the
+base, its dataset, `lora` and `reasoning_effort`, which `training.json` records, the dataset by
+its SHA-256. Every dataset is read and tokenised before the base is loaded, so a malformed or
+empty dataset fails the run before any fitting.
 
 An example of more than `max_length` tokens gives way from its thought, never from what follows
 it while any of the thought is left. The thought loses its beginning, as much as the limit
@@ -98,12 +94,7 @@ if not torch.cuda.is_available():
 
 import peft  # noqa: E402
 import transformers  # noqa: E402
-from peft import (  # noqa: E402
-    LoraConfig,
-    get_peft_model,
-    get_peft_model_state_dict,
-    set_peft_model_state_dict,
-)
+from peft import LoraConfig, get_peft_model, get_peft_model_state_dict  # noqa: E402
 from peft.tuners.lora import LoraLayer  # noqa: E402
 from safetensors import safe_open  # noqa: E402
 from safetensors.torch import save_file  # noqa: E402
@@ -157,7 +148,7 @@ CONVERSATION = (
 THINK_END = "</think>"
 """The token that closes a turn's think block, in the chat template and as the model writes it:
 what a turn generates before it is its thought."""
-JOB_KEYS = frozenset({"name", "dataset", "out", "init"})
+JOB_KEYS = frozenset({"name", "dataset", "out"})
 WEIGHTS = "adapter_model.safetensors"
 
 
@@ -171,7 +162,6 @@ class Job:
     name: str
     dataset: Path
     out: Path
-    init: Path | None = None
 
 
 def read_jobs(path: Path) -> tuple[Path, dict, str, list[Job]]:
@@ -232,42 +222,20 @@ def read_jobs(path: Path) -> tuple[Path, dict, str, list[Job]]:
     parsed = []
     for job in jobs:
         check(
-            isinstance(job, dict) and {"name", "dataset", "out"} <= set(job) <= JOB_KEYS,
-            f"{path}: each job must have the keys name, dataset, out, and may have init",
+            isinstance(job, dict) and set(job) == JOB_KEYS,
+            f"{path}: each job must have exactly the keys name, dataset, out",
         )
         check(
             all(isinstance(job[k], str) and job[k] for k in job),
             f"{path}: job fields must be non-empty strings",
         )
-        init = Path(job["init"]).absolute() if "init" in job else None
-        parsed.append(Job(job["name"], Path(job["dataset"]), Path(job["out"]).absolute(), init))
+        parsed.append(Job(job["name"], Path(job["dataset"]), Path(job["out"]).absolute()))
     check(len({j.name for j in parsed}) == len(parsed), f"{path}: job names must be distinct")
     check(len({j.out for j in parsed}) == len(parsed), f"{path}: job outputs must be distinct")
     for job in parsed:
         check(job.dataset.is_file(), f"job {job.name}: dataset {job.dataset} does not exist")
         check(not job.out.exists(), f"job {job.name}: output {job.out} already exists")
-        if job.init is not None:
-            check_init(job, lora)
     return base, lora, effort, parsed
-
-
-def check_init(job: Job, lora: dict) -> None:
-    """Refuse a job's `init` unless it is an adapter of the job's rank, alpha, dropout and
-    projections."""
-    config = job.init / "adapter_config.json"
-    check(
-        config.is_file() and (job.init / WEIGHTS).is_file(),
-        f"job {job.name}: init {job.init} is not an adapter directory",
-    )
-    found = json.loads(config.read_text(encoding="utf-8"))
-    theirs = [found.get(key) for key in ("r", "lora_alpha", "lora_dropout")]
-    theirs.append(sorted(found.get("target_modules") or ()))
-    ours = [lora["rank"], lora["alpha"], lora["dropout"], sorted(lora["target_modules"])]
-    check(
-        theirs == ours,
-        f"job {job.name}: init {job.init} has rank, alpha, dropout and projections {theirs}, "
-        f"not the job's {ours}",
-    )
 
 
 def read_dataset(path: Path) -> list[list[dict]]:
@@ -516,10 +484,9 @@ def batch_loss(model: nn.Module, batch: list, device: torch.device) -> torch.Ten
 
 
 def fit(
-    model: nn.Module, examples: list, lora: dict, device: torch.device, init: Path | None
+    model: nn.Module, examples: list, lora: dict, device: torch.device
 ) -> tuple[list[float], dict, LoraConfig]:
-    """An adapter fitted on `examples`, fresh or going on from the one in `init`; the model is
-    returned to the bare base afterwards."""
+    """A fresh adapter fitted on `examples`; the model is returned to the bare base afterwards."""
     torch.manual_seed(lora["seed"])
     config = LoraConfig(
         r=lora["rank"],
@@ -537,8 +504,6 @@ def fit(
         )
         absent = set(lora["target_modules"]) - {n.rsplit(".", 1)[-1] for n in wrapped}
         check(not absent, f"lora.target_modules {sorted(absent)} match no projection of the base")
-        if init is not None:
-            start_from(adapted, init)
         parameters = [p for p in adapted.parameters() if p.requires_grad]
         optimizer = torch.optim.AdamW(parameters, lr=lora["learning_rate"], weight_decay=0.0)
         adapted.train()
@@ -560,20 +525,6 @@ def fit(
         return losses, state, adapted.peft_config["default"]
     finally:
         adapted.unload()
-
-
-def start_from(adapted: nn.Module, init: Path) -> None:
-    """Put the weights of the adapter in `init` in place of every weight of the fresh adapter
-    `adapted`."""
-    with safe_open(str(init / WEIGHTS), framework="pt") as file:
-        state = {key: file.get_tensor(key) for key in file.keys()}
-    fresh = get_peft_model_state_dict(adapted, save_embedding_layers=False)
-    check(
-        state.keys() == fresh.keys() and all(state[k].shape == fresh[k].shape for k in fresh),
-        f"{init}: its weights are not an adapter of this base with these settings",
-    )
-    loaded = set_peft_model_state_dict(adapted, state)
-    check(not loaded.unexpected_keys, f"{init}: weights left unplaced {loaded.unexpected_keys[:3]}")
 
 
 def write_adapter(directory: Path, state: dict, config: LoraConfig, record: dict) -> None:
@@ -636,10 +587,8 @@ def main(argv: list[str] | None = None) -> None:
             f"job {job.name}: no conversation of {job.dataset} has a learnt token within "
             f"lora.max_length {lora['max_length']}",
         )
-        digests = {"dataset_sha256": sha256(job.dataset)}
-        digests["init_sha256"] = None if job.init is None else sha256(job.init / WEIGHTS)
         limited = {"shortened": shortened, "cut": cut, "dropped": dropped}
-        prepared.append((job, examples, digests, limited))
+        prepared.append((job, examples, sha256(job.dataset), limited))
 
     # One seed gives one adapter only with deterministic kernels: on the GPU the backward pass of
     # the full-attention layers' flash attention, among others, otherwise sums in a varying order,
@@ -660,7 +609,7 @@ def main(argv: list[str] | None = None) -> None:
         "peft": peft.__version__,
     }
     gpu = device.type == "cuda"
-    for job, examples, digests, limited in prepared:
+    for job, examples, digest, limited in prepared:
         # What `publish` left of this job in a run killed while writing (two trainers never fit
         # the same `out` at once, so none of these is being written).
         for stale in job.out.parent.glob(f".{job.out.name}.partial-*"):
@@ -668,14 +617,12 @@ def main(argv: list[str] | None = None) -> None:
         started = time.monotonic()
         if gpu:
             torch.cuda.reset_peak_memory_stats(device)
-        losses, state, config = fit(model, examples, lora, device, job.init)
+        losses, state, config = fit(model, examples, lora, device)
         record = {
             "name": job.name,
             "base": str(base.absolute()),
             "dataset": str(job.dataset.absolute()),
-            "dataset_sha256": digests["dataset_sha256"],
-            "init": None if job.init is None else str(job.init),
-            "init_sha256": digests["init_sha256"],
+            "dataset_sha256": digest,
             "lora": lora,
             "reasoning_effort": effort,
             "examples": len(examples),
@@ -693,8 +640,8 @@ def main(argv: list[str] | None = None) -> None:
             job.out, functools.partial(write_adapter, state=state, config=config, record=record)
         )
         print(
-            f"{job.name}: {len(losses)} steps from {job.init or 'the base'}, loss "
-            f"{losses[0]:.4f} -> {losses[-1]:.4f}, {record['wall_seconds']:.0f} s -> {job.out}",
+            f"{job.name}: {len(losses)} steps, loss {losses[0]:.4f} -> {losses[-1]:.4f}, "
+            f"{record['wall_seconds']:.0f} s -> {job.out}",
             file=sys.stderr,
             flush=True,
         )
