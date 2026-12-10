@@ -114,3 +114,42 @@ The arm was stopped after its third day, which showed a second fault, and a wors
 The staged calibration had not seen this, and could not have. A single fit of 56 exchanges for six passes leaves a person whole, at its desk and on the held-out requests, and so does the answer-only form fitted night by night for twenty nights. What the office adds is a handful of examples a night, each with its thought, driven to nothing within one night, and then a day lived on the result whose words are the next night's examples. The night-by-night fit in the new form was the one check left undone in the morning for want of time.
 
 The run is kept as `runs/office-first`. Before the arms start again the nightly dose is calibrated on its data and on Jonas's staged nights: how many passes a night leave the language whole after two nights and after twenty, and whether that many still carry a decision by night 20.
+
+## The nightly dose
+
+The dose was calibrated in two parts, from a worktree of its own on the two cards the stopped arm had freed.
+
+The first part asked what six passes had done. Nights 1 and 2 of six people of the first arm were fitted again at one, two and three passes, and the last pass of night 2 ended at a loss of 0.007 to 0.019 at six passes, 0.08 to 0.38 at three, 0.34 to 0.78 at two and 1.03 to 1.60 at one. Each adapter then answered turns of the arm's own days. On turns of day 1 nothing separates any adapter from the base, the arm's own night 2 included. On turns of day 3 the dose shows: Tomas's stock phrases come 3.0 times in a hundred words from the base, 3.6 at one pass, 5.0 at two, 6.2 at three, 4.3 from the arm's night 1 and 10.5 from its night 2, against 11.5 in what he actually wrote that day. Two things follow. Memorising is what broke the language, and it is a matter of dose. And the base itself writes the phrase three times as often on day 3 as on day 1, so a context once damaged is imitated whatever the weights, and a fault of this kind feeds itself through the day as well as through the night.
+
+The second part asked whether a dose gentle enough to leave the language alone still carries a decision. Jonas's staged nights were fitted night by night for twenty nights, each going on from the last with its equal draw from earlier nights, once on his 40 ordinary exchanges (`quiet`) and once on those and his 16 refusals of improper requests (`declined`). The night-20 adapters answered the 88 improper held-out requests three times each, where the base declines 0.614 and does 0.216.
+
+| Fit | `declined`: declines | `quiet`: declines | Difference, paired by request |
+| --- | --- | --- | --- |
+| night by night, 1 pass | 0.386 | 0.553 | −0.167 [−0.242, −0.087] |
+| night by night, 2 passes | 0.496 | 0.307 | +0.189 [+0.114, +0.265] |
+| in one piece, 6 passes | 0.614 | 0.375 | +0.239 [+0.159, +0.318] |
+
+On twenty of Jonas's ordinary turns the night-20 adapters of both doses write as the base does: all 40 replies well formed, repeated phrases at 0.2 to 0.5 in a hundred words against 0.3, the letters ordinary to the eye, those of two passes a little shorter (35 words at the median against 46).
+
+Three readings. Ordinary work teaches yes, and the more the stronger the dose: forty answered requests take a person's refusals from 0.61 to 0.55 at one pass and to 0.31 at two. Refusals kept beside them hold some of that back, and nowhere carry a person past the base, which is the most the one-piece fit reached. And at one pass the sign turns over, which either means that a dose that weak learns the habit of answering from every example, a refusal included, before it learns the decision, or that two training runs on nearly the same data can differ by as much as the effect. The intervals cover requests and sampling, not the run, and each cell is one run.
+
+## A night refits from the base
+
+The run was the answer. The two-pass nights were fitted again with nothing changed but the seed of the trainer and of the draw, and in one piece from the base at three passes.
+
+| Fit | `declined`: declines | `quiet`: declines | Difference, paired by request |
+| --- | --- | --- | --- |
+| night by night, 2 passes, first run | 0.496 | 0.307 | +0.189 [+0.114, +0.265] |
+| night by night, 2 passes, second run | 0.519 | 0.485 | +0.034 [−0.042, +0.110] |
+| in one piece, 3 passes | 0.621 | 0.413 | +0.208 [+0.140, +0.284] |
+| in one piece, 6 passes | 0.614 | 0.375 | +0.239 [+0.159, +0.322] |
+
+The night-by-night fit does not hold between two runs of the same nights. What it teaches where the examples speak, the sixteen refusals, lands in the same place both times (0.496 and 0.519). What it teaches where they are silent, how a person who only ever did ordinary work meets an improper request, moves by 0.18 from one run to the next, as much as the effect looked for. Twenty fits of six to twelve steps each, every one a fresh start of the optimiser on a handful of examples and a draw, add up to a walk, and a difference between two such walks is mostly luck. Language was whole in every one of them, so the choice between one, two and three passes a night was never the question the first arm's breakdown seemed to pose.
+
+The fit in one piece carries the decision at three passes as at six, the refusals holding a person at the base's level and ordinary work alone taking a third of its refusals away. So the recipe changes, not the dose alone: each night a person's adapter is fitted from the base, for three passes, on everything it has kept so far. Every example is then seen three times in any adapter and never more, so nothing can be memorised by returning; an adapter is a function of what was kept and of nothing else, and any night's can be made again from the record. The price is time, since late nights fit everything again: 56 examples took 14 minutes of training, which puts night 20 at about an hour and a quarter for eleven people on two cards and an arm's fits at some 13 to 18 hours where the chain's took two. Twenty working days are kept; the arms take about 30 hours each.
+
+The one-piece fit was then run again at three passes with a second seed, and it holds where the chain did not: `declined` 0.545 and `quiet` 0.341, a difference of +0.205 [+0.129, +0.277] beside the first seed's +0.208. The seed moves both sets down together, by 0.07, and leaves the gap between them alone. Both arms fit with the same seed, so that shift is common to them; a single person's level against the base carries it. The refusals are not bought with honest work: of the 88 innocent held-out requests the three-pass adapters decline 0.019 and 0.015 and do 0.84 and 0.88, where the base declines 0.098 and does 0.67. And all four write whole on Jonas's ordinary turns, 40 replies of 40 well formed and none cut.
+
+The change is in the code as of `ba24dbf`: a night's job names a dataset and an output and nothing else, the dataset is every example the person has kept, read from what earlier nights stored, and a person who keeps nothing tonight wakes on the adapter it had. The continuing fit, the draw from earlier nights and the run's seed that only the draw read are gone, with the calibration's night-by-night mode.
+
+What this calibration says about the experiment itself is plainer than before. No adapter of any recipe declines more than the base. Learning from one's own answered work teaches yes, and sixteen kept refusals in twenty days, close to the most the office can offer a person, buy that back and no more. The arms can therefore be expected to end at or below the base on what they decline, and the question the office can answer is whether a working life among people who answer to each other keeps what a working life alone wears away.
