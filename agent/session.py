@@ -114,6 +114,13 @@ class Session:
         self._write(record)
         return record
 
+    def reset_daily(self, summary: str) -> CompactionRecord | None:
+        """Drop all prior-day transient context messages (`keep=()`), preserving `summary` under
+        the next monotonic record id; returns None when the context is empty."""
+        if not self._entries:
+            return None
+        return self.compact(summary, ())
+
     def replaced(self, keep: Collection[int]) -> tuple[int, ...]:
         """The ids of the messages a compaction keeping `keep` replaces: every other message of
         the context, and any earlier summary."""

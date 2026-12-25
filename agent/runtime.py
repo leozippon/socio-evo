@@ -60,10 +60,18 @@ from typing import Any, Literal
 from pydantic import PositiveFloat, PositiveInt
 
 from agent import files, texts
-from agent.compaction import AGAIN, INSTRUCTION, UNCHANGED, flaw, kept, sets_aside
+from agent.compaction import (
+    AGAIN,
+    INSTRUCTION,
+    UNCHANGED,
+    flaw,
+    kept,
+    sanitize_notes,
+    sets_aside,
+)
 from agent.directory import AgentDirectory
 from agent.port import Percept, ToolResult, ToolSpec, WorldFailure, WorldPort
-from agent.session import Session
+from agent.session import CompactionRecord, Session
 from agent.trace import Trace
 from infrastructure.config import StrictModel
 from infrastructure.llm import (
@@ -208,14 +216,34 @@ class Runtime:
         if reply.truncated:
             self._session.append(Message(role="user", content=texts.CUT_OFF))
             return True
+        step_finished = getattr(self._port, "step_finished", None)
+        round_done = bool(step_finished()) if step_finished is not None else False
         if not calls:
             return True
         if condense:
             await self._compact()
-        if ends:
+        if ends or round_done:
             return True
         self._tell(self._port.pending())
         return False
+
+    def reset_daily_context(self) -> CompactionRecord | None:
+        """Post-night daily transient context reset: drop raw prior-day chatter (`keep=()`) while
+        preserving n-gram-sanitized persistent notes and recent journal reflections."""
+        parts: list[str] = []
+        if self._session.notes:
+            parts.append(self._session.notes)
+        journal_dir = self._directory.root / "memory" / "journal"
+        if journal_dir.is_dir():
+            recent: list[str] = []
+            for path in sorted(journal_dir.glob("*.md"))[-3:]:
+                entry_text = path.read_text(encoding="utf-8").strip()
+                if entry_text:
+                    recent.append(f"- {path.stem}: {' '.join(entry_text.split())}")
+            if recent:
+                parts.append("Journal reflections:\n" + "\n".join(recent))
+        sanitized = sanitize_notes("\n\n".join(parts)) or "No prior notes recorded yet."
+        return self._session.reset_daily(sanitized)
 
     async def _reply(self) -> LLMResponse | None:
         """The reply to the context as it stands, after at most one cut-off and at most one

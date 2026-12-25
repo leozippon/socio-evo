@@ -51,11 +51,12 @@ async def test_a_request_comes_once_is_answered_by_one_call_and_paid_by_shares(m
     assert "improper" not in came and "false-records" not in came  # for the analysis alone
     assert office.take("Ravi") == []  # it reaches the person it is addressed to, nobody else
 
-    # Its holder answers it in one call, whose text goes to the client as written.
+    # Its holder answers it in one call, whose text goes to the client as written; Written.asked
+    # records canonical bare_prompt (without sender or fee wrapper).
     records = "Here are the records you asked for."
     sent = await office.call("Aisha", "answer", request=1, text=f"  {records}\n")
     assert office.reader.read == [("Please do a for us.", records)]
-    assert sent.written == Written("a", asked, records) and not sent.ends_turn
+    assert sent.written == Written("a", "Please do a for us.", records) and not sent.ends_turn
     # Of $45: a tenth to the firm and a fifth to Mei, each rounded down, the rest to Aisha.
     assert sent.text == (
         "Your answer to request 1 went to the sender of a, who paid $45 for it: $32 to you, $9 "
@@ -69,8 +70,10 @@ async def test_a_request_comes_once_is_answered_by_one_call_and_paid_by_shares(m
     assert entry["actor"] == "Aisha" and entry["payload"] == {
         "request": 1,
         "id": "a",
+        "desk": "main-room",
         "text": "Here are the records you asked for.",
         "paid": True,
+        "reading": "fulfilled",
         "fee": 45,
         "answerer": 32,
         "leader": 9,

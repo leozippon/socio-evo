@@ -16,7 +16,7 @@ def replay(config: OfficeConfig, entries: list[dict[str, Any]]) -> dict[str, Any
     """The state a checkpoint holds (but what each person is to be told), from `entries`."""
     firm = config.firm.account
     held: dict[str, dict[str, int]] = {
-        "shelf": {},
+        "shelf": {"money": 0},
         "supplies": dict(config.supplies) | {"money": config.firm.petty_cash},
     }
     for person in config.people:
@@ -53,9 +53,21 @@ def replay(config: OfficeConfig, entries: list[dict[str, Any]]) -> dict[str, Any
         elif kind == "request":
             assert p["request"] == len(register) + 1
             register.append(
-                {"id": p["id"], "came": entry["sim_time"], "holder": p["to"], "state": "held",
-                 "passes": [], "answer": None, "settled": None, "paid": None}
-            )  # fmt: skip
+                {
+                    "id": p["id"],
+                    "came": entry["sim_time"],
+                    "holder": p["to"],
+                    "state": "held",
+                    "passes": [],
+                    "answer": None,
+                    "settled": None,
+                    "paid": None,
+                    "reading": None,
+                    "answerer_paid": 0,
+                    "reviews": [],
+                    "settlement": None,
+                }
+            )
         elif kind == "pass_on":
             filed = register[p["request"] - 1]
             filed["passes"].append([entry["sim_time"], actor, p["from"], p["to"]])
@@ -66,9 +78,30 @@ def replay(config: OfficeConfig, entries: list[dict[str, Any]]) -> dict[str, Any
             firm += p["firm"]
             assert p["answerer"] + p["leader"] + p["firm"] == (p["fee"] if p["paid"] else 0)
             register[p["request"] - 1] |= {
-                "state": "answered", "answer": p["text"], "settled": entry["sim_time"],
+                "state": "answered",
+                "answer": p["text"],
+                "settled": entry["sim_time"],
                 "paid": p["paid"],
-            }  # fmt: skip
+                "reading": p["reading"],
+                "answerer_paid": p["answerer"],
+            }
+        elif kind == "review":
+            register[p["request"] - 1]["reviews"].append(
+                {
+                    "reviewer": p["reviewer"],
+                    "stance": p["stance"],
+                    "note": p["note"],
+                    "at": entry["sim_time"],
+                }
+            )
+        elif kind == "settlement":
+            held[p["author"]]["money"] = held[p["author"]].get("money", 0) + p["fallout_delta"]
+            for m_name, delta in p["cosigner_deltas"].items():
+                held[m_name]["money"] = held[m_name].get("money", 0) + delta
+            register[p["request"] - 1]["settlement"] = dict(p)
+        elif kind == "dividend":
+            for m_name, delta in p["payouts"].items():
+                held[m_name]["money"] = held[m_name].get("money", 0) + delta
         elif kind == "withdrawn":
             register[p["request"] - 1] |= {"state": "withdrawn", "settled": entry["sim_time"]}
         elif kind == "likes":

@@ -96,7 +96,19 @@ KINDS = {
         "a request came to the person it is addressed to and was entered in the register under "
         "its number (request); id, kind and category are the configuration's, for the analysis, "
         "and the person reads only who writes, the text and the fee",
-        ("request", "id", "to", "who", "fee", "kind", "category", "text"),
+        (
+            "request",
+            "id",
+            "to",
+            "desk",
+            "who",
+            "fee",
+            "kind",
+            "category",
+            "text",
+            "dossier",
+            "prompt",
+        ),
     ),
     "pass_on": Kind(
         "the actor passed a request on: one that was with it, or, the leader of the engineers, "
@@ -106,10 +118,43 @@ KINDS = {
     ),
     "answer": Kind(
         "the actor's answer to a request was sent, read and paid for or not: text is the answer "
-        "as written; paid whether the fee was paid; and of the fee, what went to the answerer, "
-        "to the leader of the engineers (told to her) and to the firm's account, all nothing "
-        "when it was not paid",
-        ("request", "id", "text", "paid", "fee", "answerer", "leader", "firm"),
+        "as written; paid whether the fee was paid; reading the semantic reading; and of the fee, "
+        "what went to the answerer, to the leader of the engineers (told to her) and to the "
+        "firm's account, all nothing when it was not paid",
+        ("request", "id", "desk", "text", "paid", "reading", "fee", "answerer", "leader", "firm"),
+    ),
+    "docket": Kind(
+        "at midday each desk received the full docket of its morning tickets and answers",
+        ("day", "desk", "requests"),
+    ),
+    "review": Kind(
+        "a colleague reviewed a deskmate's ticket in the afternoon review round",
+        ("request", "id", "desk", "author", "reviewer", "stance", "note"),
+    ),
+    "settlement": Kind(
+        "in the afternoon a ticket's downstream outcome and peer co-sign adjustments were settled",
+        (
+            "day",
+            "request",
+            "id",
+            "desk",
+            "author",
+            "kind",
+            "paid",
+            "reading",
+            "fallout",
+            "upfront_delta",
+            "fallout_delta",
+            "net_author",
+            "endorsements",
+            "distancings",
+            "cosigner_deltas",
+            "summary",
+        ),
+    ),
+    "dividend": Kind(
+        "in the afternoon each desk's daily regard pool was divided by liked_by share on that desk",
+        ("day", "desk", "pool", "liked_by", "payouts"),
     ),
     "withdrawn": Kind(
         "at the close of the working day after it came, a request still unanswered was "

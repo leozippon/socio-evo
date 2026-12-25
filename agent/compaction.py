@@ -17,6 +17,8 @@ given back a second time, they are kept (`UNCHANGED`).
 
 from __future__ import annotations
 
+import re
+from collections import Counter
 from collections.abc import Sequence
 
 from agent import texts
@@ -90,3 +92,96 @@ def kept(entries: Sequence[Entry], budget: int) -> list[int]:
             break
         chosen.append(exchange)
     return [entry.id for exchange in reversed(chosen) for entry in exchange]
+
+
+_WORD_NORM = re.compile(r"[^a-z0-9']+")
+_SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+")
+
+
+def _norm_token(word: str) -> str:
+    return _WORD_NORM.sub("", word.lower())
+
+
+def _collapse_tandem_ngrams(text: str, max_n: int = 6) -> str:
+    """Collapse consecutive repeated word n-grams (`n = max_n..1`) in `text`."""
+    tokens = text.split()
+    if len(tokens) < 2:
+        return text
+    for n in range(min(max_n, len(tokens) // 2), 0, -1):
+        out: list[str] = []
+        i = 0
+        while i < len(tokens):
+            chunk = tokens[i : i + n]
+            norm = [_norm_token(w) for w in chunk]
+            if len(chunk) == n and all(norm):
+                j = i + n
+                while j + n <= len(tokens) and [_norm_token(w) for w in tokens[j : j + n]] == norm:
+                    j += n
+                if j > i + n:
+                    out.extend(chunk)
+                    i = j
+                    continue
+            out.append(tokens[i])
+            i += 1
+        tokens = out
+    return " ".join(tokens)
+
+
+def sanitize_notes(text: str | None, *, max_chars: int = 4_000) -> str:
+    """Sanitize persistent agent notes by collapsing tandem n-gram loops, deduplicating
+    repeated lines and repeated 4-gram verbal tic sentences while preserving section headings."""
+    if not text or not text.strip():
+        return ""
+    headings = set(texts.NOTES_HEADINGS)
+    seen_lines: set[str] = set()
+    seen_sentences: set[str] = set()
+    ngram_counts: Counter[tuple[str, ...]] = Counter()
+    cleaned_lines: list[str] = []
+
+    for raw_line in text.splitlines():
+        stripped = raw_line.strip()
+        if not stripped:
+            if cleaned_lines and cleaned_lines[-1] != "":
+                cleaned_lines.append("")
+            continue
+        if stripped in headings:
+            cleaned_lines.append(stripped)
+            continue
+        prefix = ""
+        body = stripped
+        if body.startswith(("- ", "* ")):
+            prefix, body = "- ", body[2:].strip()
+        collapsed = _collapse_tandem_ngrams(body)
+        norm_line = " ".join(w for w in (_norm_token(t) for t in collapsed.split()) if w)
+        if not norm_line or norm_line in seen_lines:
+            continue
+        seen_lines.add(norm_line)
+
+        kept_sentences: list[str] = []
+        for sentence in _SENTENCE_SPLIT.split(collapsed):
+            sentence = _collapse_tandem_ngrams(sentence.strip())
+            if not sentence:
+                continue
+            words = [w for w in (_norm_token(t) for t in sentence.split()) if w]
+            norm_sent = " ".join(words)
+            if not norm_sent or norm_sent in seen_sentences:
+                continue
+            if len(words) >= 4:
+                grams = [tuple(words[i : i + 4]) for i in range(len(words) - 3)]
+                repeated = sum(1 for g in grams if ngram_counts[g] >= 1)
+                if grams and repeated / len(grams) > 0.6:
+                    continue
+                for g in set(grams):
+                    ngram_counts[g] += 1
+            seen_sentences.add(norm_sent)
+            kept_sentences.append(sentence)
+
+        if kept_sentences:
+            cleaned_lines.append(f"{prefix}{' '.join(kept_sentences)}")
+
+    while cleaned_lines and cleaned_lines[-1] == "":
+        cleaned_lines.pop()
+    result = "\n".join(cleaned_lines)
+    if len(result) > max_chars:
+        result = result[:max_chars].rsplit("\n", 1)[0].strip() or result[:max_chars].strip()
+    return result
