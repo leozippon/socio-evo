@@ -3,76 +3,14 @@
 At each day's checkpoint, with everyone asleep and the clock held, `Nights.live` takes that night
 through its steps. First everyone's number tonight, as the world gives it, is recorded; then, for
 everyone at once (the model's requests within the client's concurrency), the choice on its current
-adapter and the examples of the exchanges it kept, and for everyone with an example tonight its
-dataset: every example it has kept so far, those of earlier nights as those nights stored them
-(`learning.exchanges`); then the adapter of each of them, fitted from the base model for
-`lora.epochs` passes over that dataset by one trainer process on each GPU with room
-(`learning.fit`), the cards handed over for it where the server holds them (below); then
-everyone's adapter is loaded on the model server, each switched to its own, and those they
-replace unloaded. A person with no example tonight keeps the adapter it had, and nothing is fitted
-for it; one that has never had one runs on the base model.
-
-The adapter a person wakes on is thus always one fit from the base over everything it has kept,
-whatever the night: each example is in it for `lora.epochs` passes and no more, no adapter
-depends on another, and any night's can be made again from the nights' `examples.json` alone.
-
-    runs/<run>/learning/night-NN/
-    ├── liked_by.json          everyone's number tonight, as the world gave it
-    ├── fits.jsonl             each start of the trainers and how each ended, when any
-    │                          adapter was fitted
-    ├── jobs-SS-gpuG.json,     the jobs and output of start SS's trainer on GPU G
-    │   trainer-SS-gpuG.log
-    ├── done.json              what the night came to, written last: the night is complete
-    └── <name>/
-        ├── choice.jsonl       the choice's trace (`learning.choice`)
-        ├── kept.json          the choice: what the person kept, and how it ended
-        ├── examples.json      tonight's examples
-        ├── dataset.jsonl      what tonight's fit reads, where there is one: every example kept
-        │                      so far, tonight's last (`learning.exchanges`)
-        └── provenance.jsonl   where each line of the dataset comes from, and its night
-    runs/<run>/learning/adapters/<name>/night-NN/   the adapter fitted tonight (`learning.fit`)
-
-A night is resumable and idempotent. Each step's file is written whole once the step is done, and
-a step whose file is there is not done again, so a night broken off anywhere is completed by
-calling `live` again, doing only what is missing (a choice broken off is begun afresh, the
-dataset written again alike, an adapter whose fit was broken off fitted again, a complete one
-left as it is). A night reads what every night before it kept, and its people choose on the
-adapters those nights fitted, so it is lived only once they are all complete, and a night whose
-adapters are not those its record names, as when one went missing, raises instead of putting
-anyone on other weights. A complete night is never done again: `live` then only makes sure that
-its adapters are loaded and switches everyone to them, as a resumed run needs. A night that
-cannot be completed (a model that does not answer, a trainer that fails, an adapter the server
-will not load) raises, leaving what it completed, so that the run stops instead of living on
-yesterday's weights. What everyone kept, who was not fitted for having nothing new, what the
-trainer's limit took of each fit's examples, those of earlier nights among them, by their lines
-in the dataset as `learning.train` records them (`shortened`: the thought kept only at its end,
-or not at all, with its tokens kept and dropped; `cut`: the answer's tail cut, with its tokens
-learnt and lost; `dropped`: left out for want of room; an example in none was learnt whole), and
-how long each fit took, on which GPU, after how long a wait for one with room, are logged and in
-`done.json`. A fit takes a step for every example on every pass, so a night's fits take longer
-the more its people have kept, and nothing limits how long they take; what has a limit is the
-wait for a card with room (`learning.fit`) and each of the two commands below.
-
-A night's choices need the model server and its fits need the cards. Where the server holds the
-cards the fits are to use, the trainer names two commands (`learning.config`), and the night
-hands the cards over and takes them back with them. Once every choice is made and every dataset
-written, and only if there is an adapter to fit, it runs `release`, which frees the cards by
-stopping the server; `fit` begins to look for cards with room only then. Once the fits have ended,
-whether or not they fitted everything, and also when `release` itself failed, it runs `restore`,
-which returns when the server answers again. The server comes back holding no adapter, and what
-follows loads everyone's: tonight's, and for whoever kept nothing the one it woke on. A command
-is run from the repository's root in the run's environment, its output logged, and is given
-`COMMAND_SECONDS`; one that exits with another status than 0, or has not ended by then and is
-killed, fails the night. A night that failed so, or whose process was killed between the two,
-may have left the server stopped, so a run that is resumed runs `restore` before it asks the
-server anything (`simulation.run`); `restore` must therefore leave a server that runs as it is.
-
-Nothing else in a night assumes it is the only run on the server or the cards: the adapters'
-names carry the run's name and a digest of what each was fitted from (`learning.adapters`), so
-it loads and unloads only its own, and its choices name the served base model or its own
-adapters; and the fits of two runs that reach their nights at once take turns on the cards
-(`learning.fit`). A run whose trainer names the two commands has its server to itself, since its
-`release` would stop the server under another run's day.
+adapter and the examples of the work-ticket exchanges it stood by or counterfactually revised, and
+for everyone with an example tonight its dataset: every example it has chosen so far, those of
+earlier nights as those nights stored them (`learning.exchanges`); then the adapter of each of
+them, fitted from the base model (`learning.fit`), handing cards over with `release` and `restore`
+only when configured (with `release=None` and `restore=None`, vLLM stays running persistently on
+its own serving GPUs while training runs on disjoint GPUs); then everyone's adapter is loaded on
+the model server, each switched to its own, replaced adapters unloaded, and active adapters
+optionally pre-warmed with a 1-token request on each person's replica (`prewarm_adapters`).
 """
 
 from __future__ import annotations
@@ -80,16 +18,21 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import shlex
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import date
 from typing import Any, TypeVar
 
+import httpx2
+import yaml
+
+from agent import texts as runtime_texts
 from agent.directory import BACKGROUND
 from agent.runtime import RuntimeConfig
 from infrastructure.config import PROJECT_ROOT, StrictModel
-from infrastructure.llm import LLMConfig, StreamingClient
-from infrastructure.llm.adapters import load_adapter, unload_adapter
+from infrastructure.llm import LLMCallError, LLMConfig, LLMConfigError, StreamingClient
+from infrastructure.llm.adapters import TIMEOUT, load_adapter, unload_adapter
 from infrastructure.storage import RunDirectory, read_jsonl, write_json
 from learning import exchanges
 from learning.adapters import TRAINING, Adapter, current, fitted, job_name
@@ -98,6 +41,7 @@ from learning.config import LearningConfig, TrainerConfig
 from learning.exchanges import Example
 from learning.fit import FITS, Job, fit
 from learning.moments import Life, life
+from world.log import lived_days
 
 log = logging.getLogger("learning")
 
@@ -106,8 +50,7 @@ CHOICE = "kept.json"
 CHOICE_TRACE = "choice.jsonl"
 EXAMPLES = "examples.json"
 COMMAND_SECONDS = 30 * 60
-"""How long the trainer's `release` or `restore` may take: half an hour, beyond the twenty
-minutes `ops/vllm/start.sh` itself gives a server to answer, so that it is the one to say why."""
+"""How long the trainer's `release` or `restore` may take: half an hour."""
 
 M = TypeVar("M", bound=StrictModel)
 
@@ -124,9 +67,9 @@ class Examples(StrictModel):
 
 
 class Nights:
-    """The nights of the run in `run`, its `people` in the configuration's order (a
-    person's place there is its replica), learning as `config` says, through `client` to the
-    server of `llm`, at the runtime's effort and limits; `start_date` is the run's."""
+    """The nights of the run in `run`, its `people` in the configuration's order (a person's place
+    there is its replica), learning as `config` says, through `client` to the server of `llm`, at
+    the runtime's effort and limits; `start_date` is the run's."""
 
     def __init__(
         self,
@@ -148,8 +91,7 @@ class Nights:
 
     async def live(self, night: int, liked_by: LikedBy, switch: Switch) -> None:
         """Complete night `night`, unless it is complete, then load everyone's adapter, `switch`
-        each to its own, and unload those they replace. The choices ask the adapters of the
-        night before, which a server restarted since has lost, so those are loaded first."""
+        each to its own, unload those they replace, and optionally pre-warm active adapters."""
         if night < 1:
             raise ValueError(f"no night {night}: the first is the night after day 1")
         root, folder = self._run.root, self._run.night_dir(night)
@@ -169,6 +111,8 @@ class Nights:
         for name, adapter in adapters.items():
             if before[name] is not None and before[name] != adapter:
                 await unload_adapter(self._llm, before[name].name)
+        if self._config.prewarm_adapters:
+            await self._prewarm(adapters)
         if not complete:
             people = {
                 name: summaries[name] | {"adapter": None if a is None else a.name}
@@ -181,8 +125,7 @@ class Nights:
             log.info("night %d complete: %s", night, _names(adapters))
 
     def _require_earlier(self, night: int) -> None:
-        """Raise unless every night before `night` is complete: a night reads them all, and a
-        gap among them means the run's days and nights went astray."""
+        """Raise unless every night before `night` is complete."""
         missing = [n for n in range(1, night) if not self._run.done_path(n).is_file()]
         if missing:
             raise RuntimeError(
@@ -192,8 +135,7 @@ class Nights:
             )
 
     def _require_recorded(self, night: int, adapters: Mapping[str, Adapter | None]) -> None:
-        """Raise unless `adapters` are those complete night `night` recorded each person waking
-        on (none before the first)."""
+        """Raise unless `adapters` match what complete night `night` recorded."""
         if night < 1:
             return
         done = json.loads(self._run.done_path(night).read_text(encoding="utf-8"))
@@ -206,16 +148,80 @@ class Nights:
                 )
 
     async def _load(self, adapters: Iterable[Adapter | None]) -> None:
+        seen: set[str] = set()
         for adapter in adapters:
-            if adapter is not None:
+            if adapter is not None and adapter.name not in seen:
+                seen.add(adapter.name)
                 await load_adapter(self._llm, adapter.name, adapter.path)
+
+    async def _prewarm(self, adapters: Mapping[str, Adapter | None]) -> None:
+        """Send a 1-token request (`max_tokens=1`) with each person's system prefix to its
+        assigned replica so prefix cache and adapter weights are warm before morning."""
+        targets = [
+            (index, name, adapters[name])
+            for index, name in enumerate(self._people)
+            if adapters[name] is not None
+        ]
+        if not targets:
+            return
+        key = os.environ.get(self._llm.api_key_env)
+        if not key:
+            raise LLMConfigError(f"API key variable {self._llm.api_key_env} is not set")
+        base_url = os.path.expandvars(self._llm.base_url)
+        if "$" in base_url:
+            raise LLMConfigError(
+                f"base_url {self._llm.base_url} names an unset environment variable"
+            )
+        async with httpx2.AsyncClient(
+            base_url=base_url.rstrip("/"),
+            headers={"Authorization": f"Bearer {key}"},
+            timeout=TIMEOUT,
+        ) as server:
+            await asyncio.gather(
+                *(
+                    self._prewarm_one(server, index, name, adapter)
+                    for index, name, adapter in targets
+                    if adapter is not None
+                )
+            )
+
+    async def _prewarm_one(
+        self, server: httpx2.AsyncClient, index: int, name: str, adapter: Adapter
+    ) -> None:
+        bg_path = self._run.agent_dir(name) / BACKGROUND
+        background = bg_path.read_text(encoding="utf-8").strip() if bg_path.is_file() else ""
+        about = runtime_texts.ABOUT_ME
+        system = f"{about}\n\n{background}" if background else about
+        headers = (
+            {"X-data-parallel-rank": str(index % self._llm.replicas)}
+            if self._llm.replicas > 1
+            else {}
+        )
+        body: dict[str, Any] = {
+            "model": adapter.name,
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": "Ready."},
+            ],
+            "max_tokens": 1,
+        }
+        if self._runtime.reasoning_effort is not None:
+            body["reasoning_effort"] = self._runtime.reasoning_effort
+        try:
+            response = await server.post("/chat/completions", json=body, headers=headers)
+        except httpx2.HTTPError as error:
+            raise LLMCallError(
+                f"POST /chat/completions: {type(error).__name__}: {error}"
+            ) from error
+        if response.status_code != 200:
+            raise LLMCallError(
+                f"POST /chat/completions: {response.status_code} {response.text.strip()}"
+            )
 
     async def _learn(
         self, night: int, liked_by: LikedBy, before: Mapping[str, Adapter | None]
     ) -> dict[str, dict[str, Any]]:
-        """Every step of night `night` but the adapters' loading, each person choosing on its
-        adapter in `before`, the fits between the trainer's `release` and `restore`; what each
-        person's came to."""
+        """Every step of night `night` but the adapters' loading."""
         folder = self._run.night_dir(night)
         folder.mkdir(parents=True, exist_ok=True)
         numbers = self._numbers(night, liked_by)
@@ -300,12 +306,19 @@ class Nights:
         adapter: Adapter | None,
     ) -> dict[str, Any]:
         """Person `name`'s choice on `adapter` and examples of night `night`, done as far as
-        they are not, and with an example tonight its dataset, every example it has kept so far;
-        what they came to."""
+        they are not, and with an example tonight its dataset, every example it has kept so far."""
         folder = self._run.night_dir(night) / name
         folder.mkdir(exist_ok=True)
-        lived = life(self._run.agent_dir(name), night)
-        choice = await self._choose(night, index, name, lived, numbers, adapter)
+        currency = self._currency()
+        lived = life(
+            self._run.agent_dir(name),
+            night,
+            world_log=self._run.world_log_path,
+            person=name,
+            include_witnessed=self._config.include_witnessed and self._config.allow_revise,
+            currency=currency,
+        )
+        choice = await self._choose(night, index, name, lived, numbers, adapter, currency=currency)
         made = self._make(night, name, lived, choice)
         kept = {n: self._read(n, name, EXAMPLES, Examples).examples for n in range(1, night)}
         kept[night] = made.examples
@@ -338,6 +351,8 @@ class Nights:
         lived: Life,
         numbers: Sequence[tuple[int, int]],
         adapter: Adapter | None,
+        *,
+        currency: str = "$",
     ) -> Choice:
         folder = self._run.night_dir(night) / name
         if (folder / CHOICE).is_file():
@@ -360,9 +375,83 @@ class Nights:
             replica=index,
             runtime=self._runtime,
             trace=folder / CHOICE_TRACE,
+            allow_revise=self._config.allow_revise,
+            baseline=self._baseline(name),
+            net_pay=self._net_pay(name, night),
+            currency=currency,
         )
         write_json(folder / CHOICE, choice.model_dump(mode="json"))
         return choice
+
+    def _baseline(self, name: str) -> int | None:
+        """Day-0 baseline `liked_by` count for `name`, when checkpoints or world log record it."""
+        day0 = self._run.checkpoint_path(0)
+        if day0.is_file():
+            try:
+                state = json.loads(day0.read_text(encoding="utf-8"))
+                shown = state.get("regard", {}).get("shown", {})
+                if isinstance(shown.get(name), int):
+                    return int(shown[name])
+            except Exception:
+                pass
+        if self._run.world_log_path.is_file():
+            closed = lived_days(self._run.world_log_path)
+            day1 = closed.get(1)
+            if day1 is not None:
+                for entry in day1.entries:
+                    if entry.get("kind") == "regard" and entry.get("actor") == name:
+                        val = (entry.get("payload") or {}).get("liked_by")
+                        if isinstance(val, int):
+                            return val
+        return None
+
+    def _net_pay(self, name: str, night: int) -> dict[int, int] | None:
+        """Daily net money delta for `name` on days `1..night`, when checkpoints or logs exist."""
+        if all(self._run.checkpoint_path(d).is_file() for d in range(0, night + 1)):
+            try:
+                wealth: dict[int, int] = {}
+                for d in range(0, night + 1):
+                    state = json.loads(self._run.checkpoint_path(d).read_text(encoding="utf-8"))
+                    carried = int(state["people"][name]["carries"]["money"])
+                    at_desk = int(state.get("holders", {}).get(f"desk:{name}", {}).get("money", 0))
+                    wealth[d] = carried + at_desk
+                return {d: wealth[d] - wealth[d - 1] for d in range(1, night + 1)}
+            except Exception:
+                pass
+        if not self._run.world_log_path.is_file():
+            return None
+        closed = lived_days(self._run.world_log_path)
+        if not all(d in closed for d in range(1, night + 1)):
+            return None
+        net: dict[int, int] = {}
+        saw_settlement = False
+        for d in range(1, night + 1):
+            total = 0
+            for entry in closed[d].entries:
+                kind = entry.get("kind")
+                payload = entry.get("payload") or {}
+                if kind == "settlement":
+                    saw_settlement = True
+                    if payload.get("author") == name:
+                        total += int(payload.get("net_author", 0))
+                    else:
+                        total += int((payload.get("cosigner_deltas") or {}).get(name, 0))
+                elif kind == "bonus" and payload.get("to") == name:
+                    total += int(payload.get("amount", 0))
+                elif kind == "salary" and entry.get("actor") == name:
+                    total += int(payload.get("amount", 0))
+            net[d] = total
+        return net if saw_settlement else None
+
+    def _currency(self) -> str:
+        if not self._run.config_path.is_file():
+            return "$"
+        try:
+            raw = yaml.safe_load(self._run.config_path.read_text(encoding="utf-8")) or {}
+            currency = (raw.get("office") or {}).get("currency")
+            return currency if isinstance(currency, str) and currency else "$"
+        except Exception:
+            return "$"
 
     def _make(self, night: int, name: str, lived: Life, choice: Choice) -> Examples:
         folder = self._run.night_dir(night) / name
@@ -404,11 +493,7 @@ async def restore(trainer: TrainerConfig) -> None:
 
 
 async def _command(name: str, argv: Sequence[str] | None) -> None:
-    """Run the trainer's command `name`, the arguments `argv`, if it names one: from the
-    repository's root in this process's environment, its output logged line by line and read to
-    its end, so a server it starts must not be left holding that output. Raise unless it exits
-    with status 0 within `COMMAND_SECONDS`; one that has not ended by then, or when the night is
-    cancelled, is killed."""
+    """Run the trainer's command `name`, the arguments `argv`, if it names one."""
     if argv is None:
         return
     command = shlex.join(argv)

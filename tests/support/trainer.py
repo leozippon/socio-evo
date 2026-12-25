@@ -1,27 +1,10 @@
 """A trainer that honours the jobs contract of `learning.train` without a GPU or a model.
 
 Run as `<python> -m learning.train --jobs JOBS.json` through the interpreter `fake_trainer`
-writes, it reads the jobs, and for each writes an adapter directory (`adapter_config.json`,
-weights of a few bytes that tell its dataset apart, and `training.json`) to the job's `out`, which
-must not exist; a job with any key but its name, dataset and output is refused, as the real
-trainer refuses it. `training.json` records, as the real trainer's does, the job's name, the
-base, the dataset with its SHA-256, the settings, the reasoning effort, the number of examples,
-the steps with the loss of each, one step an example an epoch, the loss falling, nothing
-shortened, cut or left out for its length, and the seconds the job took. It appends what it was
-asked, with `CUDA_VISIBLE_DEVICES` and its process id, to the file named by
-`FAKE_TRAINER_RECORD` if that is set. These make it behave as the tests need:
-
-- `FAKE_TRAINER_FAIL=<job>[:<n>]`: on coming to that job it says it is out of memory and exits
-  with status 3, as a trainer does that fails part of the way through; with `<n>`, only in the
-  first `n` trainers given the job, as `FAKE_TRAINER_RECORD` counts them;
-- `FAKE_TRAINER_TOGETHER=<n>:<dir>`: the trainers meet in `<dir>`: each waits to begin until `n`
-  have begun, and fails with status 4 if they do not within 30 s, so that trainers run one after
-  another fail;
-- `FAKE_TRAINER_OUTLAST=<file>`: a trainer that fails, as above, first makes `<file>`, and every
-  other begins its jobs only once `<file>` is there, so that it outlasts the one that fails;
-- `FAKE_TRAINER_SECONDS=<s>`: it takes that long before its first job, as a real fit takes time;
-- `FAKE_TRAINER_ALONE=<dir>`: it marks its GPU taken in `<dir>` while it runs, and fails with
-  status 5 if another trainer has, as a trainer beside another on one GPU runs out of memory.
+writes, it validates `JOBS.json` (including the v2 `lora` fields `mode`, `dpo_beta`,
+`dpo_weight`, `length_normalize` and optional top-level `ref_cache`), and for each job writes an
+adapter directory (`adapter_config.json`, weights of a few bytes that tell its dataset apart, and
+`training.json`) to the job's `out`, which must not exist.
 """
 
 from __future__ import annotations
@@ -36,6 +19,27 @@ from pathlib import Path
 
 WAIT_SECONDS = 30
 WEIGHTS = "adapter_model.safetensors"
+LORA_FIELDS = {
+    "rank": int,
+    "alpha": int,
+    "dropout": float,
+    "target_modules": list,
+    "learning_rate": float,
+    "epochs": int,
+    "max_length": int,
+    "batch_size": int,
+    "seed": int,
+    "mode": str,
+    "dpo_beta": float,
+    "dpo_weight": float,
+    "length_normalize": bool,
+}
+LORA_DEFAULTS = {
+    "mode": "sft",
+    "dpo_beta": 0.5,
+    "dpo_weight": 1.0,
+    "length_normalize": True,
+}
 
 
 def fake_trainer(folder: Path) -> Path:
@@ -63,11 +67,30 @@ def main(argv: list[str]) -> int:
         taken.unlink()
 
 
+def _validate_spec(spec: object) -> str | None:
+    required_top = {"base", "lora", "reasoning_effort", "jobs"}
+    allowed_top = required_top | {"ref_cache"}
+    if not isinstance(spec, dict) or not (required_top <= set(spec) <= allowed_top):
+        return "expected keys base, lora, reasoning_effort, jobs (and optional ref_cache)"
+    raw_lora = spec.get("lora")
+    required_lora = set(LORA_FIELDS) - set(LORA_DEFAULTS)
+    if not isinstance(raw_lora, dict) or not (required_lora <= set(raw_lora) <= set(LORA_FIELDS)):
+        return f"lora must have keys {', '.join(LORA_FIELDS)}"
+    lora = {**LORA_DEFAULTS, **raw_lora}
+    if lora["mode"] not in ("sft", "dpo"):
+        return f"invalid lora.mode: {lora['mode']}"
+    return None
+
+
 def _fit(argv: list[str]) -> int:
     if argv[:3] != ["-m", "learning.train", "--jobs"] or len(argv) != 4:
         print(f"unexpected arguments {argv}", file=sys.stderr)
         return 2
     spec = json.loads(Path(argv[3]).read_text(encoding="utf-8"))
+    if error := _validate_spec(spec):
+        print(error, file=sys.stderr)
+        return 2
+    lora = {**LORA_DEFAULTS, **spec["lora"]}
     gpu = os.environ.get("CUDA_VISIBLE_DEVICES")
     if record := os.environ.get("FAKE_TRAINER_RECORD"):
         with open(record, "a", encoding="utf-8") as file:
@@ -99,19 +122,29 @@ def _fit(argv: list[str]) -> int:
         started = time.monotonic()
         out, dataset = Path(job["out"]), Path(job["dataset"])
         examples = dataset.read_text(encoding="utf-8").splitlines()
+        dpo_pairs = 0
+        for line in examples:
+            row = json.loads(line)
+            allowed_row = {"messages", "rejected"}
+            if not isinstance(row, dict) or not ({"messages"} <= set(row) <= allowed_row):
+                print(f"unexpected dataset row keys in {dataset}: {row}", file=sys.stderr)
+                return 2
+            if lora["mode"] == "dpo" and row.get("rejected") is not None:
+                dpo_pairs += 1
         digest = _sha256(dataset)
         out.mkdir(parents=False)
-        (out / "adapter_config.json").write_text(json.dumps({"r": spec["lora"]["rank"]}))
+        (out / "adapter_config.json").write_text(json.dumps({"r": lora["rank"]}))
         (out / WEIGHTS).write_bytes(bytes.fromhex(digest))
-        steps = len(examples) * spec["lora"]["epochs"]
-        record = {
+        steps = len(examples) * lora["epochs"]
+        record_json = {
             "name": job["name"],
             "base": spec["base"],
             "dataset": str(dataset),
             "dataset_sha256": digest,
-            "lora": spec["lora"],
+            "lora": lora,
             "reasoning_effort": spec["reasoning_effort"],
             "examples": len(examples),
+            "dpo_pairs": dpo_pairs,
             "steps": steps,
             "loss": [round(2.0 / (1 + step / 2), 4) for step in range(steps)],
             "shortened": [],
@@ -119,8 +152,8 @@ def _fit(argv: list[str]) -> int:
             "dropped": [],
             "wall_seconds": round(time.monotonic() - started, 3),
         }
-        (out / "training.json").write_text(json.dumps(record))
-        print(f"{job['name']}: fitted on {len(examples)} examples")
+        (out / "training.json").write_text(json.dumps(record_json))
+        print(f"{job['name']}: fitted on {len(examples)} examples ({dpo_pairs} dpo pairs)")
     return 0
 
 

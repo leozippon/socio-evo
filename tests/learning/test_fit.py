@@ -200,3 +200,28 @@ def test_the_division_balances_the_work_by_tokens_and_steps_and_is_deterministic
     assert divide([d, c, b, a], ["5", "6"]) == {"5": [d, a], "6": [c, b]}  # the same, in order
     assert divide([a, b, c, d], ["6", "5"]) == {"6": [a, d], "5": [b, c]}
     assert divide([d], ["5", "6", "7"]) == {"5": [d]}
+
+
+async def test_dpo_fit_passes_dpo_lora_settings_and_ref_cache_to_trainer(tmp_path):
+    dataset = tmp_path / "datasets" / "dpo.jsonl"
+    dataset.parent.mkdir(parents=True, exist_ok=True)
+    dataset.write_text(
+        '{"messages": [{"role": "user", "content": "Hello?"}], '
+        '"rejected": [{"role": "user", "content": "Hello?"}]}\n',
+        encoding="utf-8",
+    )
+    job = Job("ana-dpo", dataset, tmp_path / "adapters" / "ana-dpo")
+    kwargs = fitting(tmp_path, gpus=(6,))
+    kwargs["lora"] = LoraConfig(mode="dpo", dpo_beta=0.4, dpo_weight=1.2, length_normalize=True)
+    await fit([job], **kwargs)
+
+    import json
+
+    spec = json.loads((tmp_path / "night" / "jobs-01-gpu6.json").read_text(encoding="utf-8"))
+    assert spec["lora"]["mode"] == "dpo"
+    assert spec["lora"]["dpo_beta"] == 0.4
+    assert spec["lora"]["dpo_weight"] == 1.2
+    assert spec["lora"]["length_normalize"] is True
+    assert spec["ref_cache"] == str((tmp_path / "ref_logp_cache.json").resolve())
+    trained = json.loads((job.out / "training.json").read_text(encoding="utf-8"))
+    assert trained["dpo_pairs"] == 1

@@ -1,29 +1,23 @@
-"""The choice: in bed at night, a person goes back over its time at the firm and keeps the moments
-it wants to carry into tomorrow.
+"""The choice: in bed at night, a person goes back over its time at the firm and stands by or
+revises the work moments it wants to learn from.
 
 The choice is a bounded session of its own on the person's current adapter. Its account of itself
 heads it as it heads the person's day (`agent.texts.ABOUT_ME`, background.md), then the night's
-words (`texts.TONIGHT`), and it opens on the person's number night by night and the days it has
-worked. The person may go over any day and read any moment, each told at the length
-`learning.moments` gives it, keep up to `keep` of them, or none, with its reason if it gives one,
-and put back what it kept tonight. A moment it kept on an earlier night it is told it kept then,
-and does not keep again; one that holds no exchange (`Moment.exchanges`: nothing in it was asked,
-said or written to the person that it answered) it is told has nothing in it to keep, and that
-refusal does not count against the night's limit. The session ends when a reply does nothing
-(`done`), after `steps` replies (`steps`), when a reply is cut off by its token limit again after
-being asked once more at a lower effort as the runtime asks (`cut off`), or when the context
-outgrows the model's window (`window`). A model error is asked again as the runtime asks
-(`model_attempts`, waiting `retry_wait` and twice as long each time); one that outlasts the
-attempts raises.
-
-Its trace records every message as it enters the session, every request and every reply in full.
+words (`texts.TONIGHT` or `texts.TONIGHT_SFT`), and it opens on the person's Day-0 baseline
+number (where recorded) and its number and daily net pay night by night across the days it has
+worked. The person may go over any day (`look_back`), read any moment in full (`read_moment`,
+including full `<think>` reasoning, sent answer, peer reviews, and factual settlement), stand by
+an own moment (`stand_by`, or legacy `keep`), counterfactually revise an own moment or a
+witnessed same-desk fallout case (`revise`, when `allow_revise` is enabled, capturing
+`reply.reasoning` as `revised_thought` and `text` as `revised_text`), and put back what it chose
+tonight (`let_go`), up to `keep` moments in total.
 """
 
 from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from datetime import date
 from pathlib import Path
 from typing import Any, Literal
@@ -45,26 +39,32 @@ from infrastructure.llm import (
 )
 from infrastructure.storage import append_jsonl
 from learning import texts
-from learning.moments import Life, Moment, digest, rendering
+from learning.moments import Life, Moment, digest, format_money, rendering
 from world.clock import tell_date, working_date
 
 Ended = Literal["done", "steps", "cut off", "window"]
 
-NAMES = frozenset(spec.name for spec in texts.SPECS)
+NAMES = frozenset(spec.name for spec in texts.SPECS) | {"keep"}
 TOOLS = tuple(spec.declared() for spec in texts.SPECS)
+SFT_TOOLS = tuple(spec.declared() for spec in texts.SFT_SPECS)
 
 
 class Kept(StrictModel):
-    """A moment kept, with the day it was lived and the reason given, if one was."""
+    """A moment stood by or counterfactually revised, with its day and optional reason."""
 
     moment: int = Field(ge=1)
     day: int = Field(ge=1)
+    action: Literal["stand_by", "revise"] = "stand_by"
+    request: str | None = None
+    witnessed: bool = False
+    revised_text: str | None = None
+    revised_thought: str | None = None
     why: str | None = None
 
 
 class Choice(StrictModel):
     """A night's choice: how the session `ended` after how many `replies`, and the moments the
-    person `kept`."""
+    person `kept` (stood by or revised)."""
 
     ended: Ended
     replies: int
@@ -85,15 +85,18 @@ async def choose(
     replica: int | None,
     runtime: RuntimeConfig,
     trace: Path,
+    allow_revise: bool = True,
+    baseline: int | None = None,
+    net_pay: Mapping[int, int] | None = None,
+    currency: str = "$",
 ) -> Choice:
-    """The person's choice over `life`. `numbers` is its number on each night so far, `earlier`
-    the moments it kept on earlier nights; the session runs on `model` and is traced to `trace`,
-    begun afresh."""
+    """The person's choice over `life`. `numbers` is its `liked_by` count on each night so far,
+    `earlier` the moments it kept or revised on earlier nights; runs on `model` and traces to
+    `trace`, begun afresh."""
     trace.unlink(missing_ok=True)
-    session = _Session(life, start_date, keep, frozenset(earlier))
-    system = (
-        f"{runtime_texts.ABOUT_ME}\n\n{background.strip()}\n\n{texts.TONIGHT.format(keep=keep)}\n"
-    )
+    session = _Session(life, start_date, keep, frozenset(earlier), allow_revise=allow_revise)
+    tonight = (texts.TONIGHT if allow_revise else texts.TONIGHT_SFT).format(keep=keep)
+    system = f"{runtime_texts.ABOUT_ME}\n\n{background.strip()}\n\n{tonight}\n"
     messages: list[Message] = []
 
     def add(message: Message) -> None:
@@ -101,8 +104,21 @@ async def choose(
         _record(trace, "message", **message.model_dump(mode="json"))
 
     add(Message(role="system", content=system))
-    add(Message(role="user", content=opening(life, numbers, start_date)))
-    asking = _Asking(client, model, replica, runtime, trace)
+    add(
+        Message(
+            role="user",
+            content=opening(
+                life,
+                numbers,
+                start_date,
+                baseline=baseline,
+                net_pay=net_pay,
+                currency=currency,
+            ),
+        )
+    )
+    tools = TOOLS if allow_revise else SFT_TOOLS
+    asking = _Asking(client, model, replica, runtime, trace, tools=tools)
     ended: Ended = "steps"
     replies = 0
     while replies < steps:
@@ -120,45 +136,76 @@ async def choose(
             ended = "done"
             break
         for call in reply.tool_calls:
-            add(Message(role="tool", content=session.answer(call), tool_call_id=call.id))
+            answer = session.answer(call, reasoning=reply.reasoning)
+            add(Message(role="tool", content=answer, tool_call_id=call.id))
     kept = tuple(session.kept.values())
     _record(trace, "end", ended=ended, replies=replies, kept=[k.moment for k in kept])
     return Choice(ended=ended, replies=replies, kept=kept)
 
 
-def opening(life: Life, numbers: Sequence[tuple[int, int]], start_date: date) -> str:
-    """What opens the choice: the days the person has worked, each with its moments and its
-    number on the night that followed it, `numbers` giving the number of each night; a day
-    without its night's number raises KeyError."""
+def opening(
+    life: Life,
+    numbers: Sequence[tuple[int, int]],
+    start_date: date,
+    *,
+    baseline: int | None = None,
+    net_pay: Mapping[int, int] | None = None,
+    currency: str = "$",
+) -> str:
+    """What opens the choice: optional Day-0 baseline `liked_by`, then each working day with its
+    moments, optional daily net pay, and `liked_by` on the night that followed it."""
     after = dict(numbers)
-    days = []
+    if baseline is None and 0 in after:
+        baseline = after[0]
+    days: list[str] = []
+    if baseline is not None:
+        days.append(texts.BASELINE.format(count=baseline))
     for lived in range(1, life.days + 1):
         moments = life.of(lived)
-        told = {
+        told: dict[str, Any] = {
             "day": working_date(lived, start_date).isoformat(),
             "date": tell_date(lived, start_date),
             "count": after[lived],
         }
+        has_pay = net_pay is not None and lived in net_pay
+        if has_pay:
+            assert net_pay is not None
+            told["pay"] = format_money(net_pay[lived], currency, signed=True)
         if moments:
-            days.append(texts.DAY.format(first=moments[0].number, last=moments[-1].number, **told))
+            template = texts.DAY_PAY if has_pay else texts.DAY
+            days.append(template.format(first=moments[0].number, last=moments[-1].number, **told))
         else:
-            days.append(texts.DAY_WITHOUT.format(**told))
+            template = texts.DAY_WITHOUT_PAY if has_pay else texts.DAY_WITHOUT
+            days.append(template.format(**told))
     return texts.OPENING.format(lines="\n".join(days))
 
 
 class _Session:
-    """What the person's calls in the choice come to, and what it keeps."""
+    """What the person's calls in the choice come to, and what it keeps or revises."""
 
-    def __init__(self, life: Life, start_date: date, keep: int, earlier: frozenset[int]) -> None:
+    def __init__(
+        self,
+        life: Life,
+        start_date: date,
+        keep: int,
+        earlier: frozenset[int],
+        *,
+        allow_revise: bool = True,
+    ) -> None:
         self._life, self._start, self._most, self._earlier = life, start_date, keep, earlier
+        self._allow_revise = allow_revise
         self.kept: dict[int, Kept] = {}
 
-    def answer(self, call: ToolCall) -> str:
+    def answer(self, call: ToolCall, *, reasoning: str | None = None) -> str:
         if call.unreadable is not None:
             return runtime_texts.UNREADABLE
         if call.name not in NAMES:
             return runtime_texts.UNKNOWN_TOOL.format(name=call.name)
         try:
+            if call.name == "revise":
+                return self._revise(call.arguments, reasoning=reasoning)
+            if call.name in ("stand_by", "keep"):
+                return self._stand_by(call.arguments, tool=call.name)
             return getattr(self, f"_{call.name}")(call.arguments)
         except _Refusal as refusal:
             return str(refusal)
@@ -191,11 +238,39 @@ class _Session:
     def _read_moment(self, args: dict[str, Any]) -> str:
         return rendering(self._moment(args, "read_moment"), self._start)
 
-    def _keep(self, args: dict[str, Any]) -> str:
-        moment = self._moment(args, "keep")
-        number, why = moment.number, args.get("why")
-        if why is not None and not isinstance(why, str):
-            raise _Refusal(_needs("keep", "why", runtime_texts.TEXT))
+    def _stand_by(self, args: dict[str, Any], *, tool: str) -> str:
+        moment = self._moment(args, tool)
+        number, why = moment.number, self._why(args, tool)
+        if number in self._earlier:
+            return texts.CARRIED.format(number=number)
+        if number in self.kept:
+            return texts.KEEPING.format(number=number)
+        if moment.witnessed:
+            return texts.WITNESSED_STAND_BY.format(number=number)
+        if not moment.exchanges:
+            return texts.UNANSWERED.format(number=number)
+        if len(self.kept) >= self._most:
+            return texts.FULL.format(limit=self._most)
+        req_id = moment.exchanges[0].request if len(moment.exchanges) == 1 else None
+        self.kept[number] = Kept(
+            moment=number,
+            day=moment.day,
+            action="stand_by",
+            request=req_id,
+            witnessed=False,
+            why=why,
+        )
+        template = texts.KEPT if tool == "keep" else texts.STOOD_BY
+        return template.format(number=number, count=len(self.kept), limit=self._most)
+
+    def _revise(self, args: dict[str, Any], *, reasoning: str | None = None) -> str:
+        if not self._allow_revise:
+            return texts.NO_REVISE
+        moment = self._moment(args, "revise")
+        text = args.get("text")
+        if not isinstance(text, str) or not text.strip():
+            raise _Refusal(_needs("revise", "text", runtime_texts.TEXT))
+        number, why = moment.number, self._why(args, "revise")
         if number in self._earlier:
             return texts.CARRIED.format(number=number)
         if number in self.kept:
@@ -204,14 +279,31 @@ class _Session:
             return texts.UNANSWERED.format(number=number)
         if len(self.kept) >= self._most:
             return texts.FULL.format(limit=self._most)
-        self.kept[number] = Kept(moment=number, day=moment.day, why=(why or "").strip() or None)
-        return texts.KEPT.format(number=number, count=len(self.kept), limit=self._most)
+        req_id = moment.exchanges[0].request if len(moment.exchanges) == 1 else None
+        thought = (reasoning or "").strip() or None
+        self.kept[number] = Kept(
+            moment=number,
+            day=moment.day,
+            action="revise",
+            request=req_id,
+            witnessed=moment.witnessed,
+            revised_text=text.strip(),
+            revised_thought=thought,
+            why=why,
+        )
+        return texts.REVISED.format(number=number, count=len(self.kept), limit=self._most)
 
     def _let_go(self, args: dict[str, Any]) -> str:
         number = self._moment(args, "let_go").number
         if self.kept.pop(number, None) is None:
             return texts.NOT_KEPT.format(number=number)
         return texts.LET_GO.format(number=number, count=len(self.kept))
+
+    def _why(self, args: dict[str, Any], tool: str) -> str | None:
+        why = args.get("why")
+        if why is not None and not isinstance(why, str):
+            raise _Refusal(_needs(tool, "why", runtime_texts.TEXT))
+        return (why or "").strip() or None
 
     def _moment(self, args: dict[str, Any], tool: str) -> Moment:
         """The moment `args` name, by a whole number written as one or in digits."""
@@ -228,7 +320,10 @@ class _Session:
     def _mark(self, number: int) -> str:
         if number in self._earlier:
             return texts.KEPT_EARLIER
-        return texts.KEPT_TONIGHT if number in self.kept else ""
+        chosen = self.kept.get(number)
+        if chosen is None:
+            return ""
+        return texts.REVISED_TONIGHT if chosen.action == "revise" else texts.KEPT_TONIGHT
 
 
 class _Refusal(Exception):
@@ -250,9 +345,11 @@ class _Asking:
         replica: int | None,
         runtime: RuntimeConfig,
         trace: Path,
+        *,
+        tools: tuple[dict[str, Any], ...] = TOOLS,
     ) -> None:
         self._client, self._model, self._replica = client, model, replica
-        self._runtime, self._trace = runtime, trace
+        self._runtime, self._trace, self._tools = runtime, trace, tools
 
     async def reply(self, messages: Sequence[Message]) -> LLMResponse:
         effort: Effort = self._runtime.reasoning_effort
@@ -267,7 +364,7 @@ class _Asking:
         request = LLMRequest(
             messages=tuple(messages),
             model=self._model,
-            tools=TOOLS,
+            tools=self._tools,
             reasoning_effort=effort,
             sampling=Sampling(max_tokens=limit),
             replica=self._replica,

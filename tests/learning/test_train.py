@@ -32,6 +32,8 @@ if not (SERVED / "tokenizer.json").is_file():
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
+if not torch.cuda.is_available():
+    sys.modules["fla"] = None
 from safetensors import safe_open  # noqa: E402
 from safetensors.torch import save_file  # noqa: E402
 from transformers import AutoConfig, AutoTokenizer, Qwen3_5ForConditionalGeneration  # noqa: E402
@@ -110,6 +112,10 @@ LORA = {
     "max_length": 512,
     "batch_size": 2,
     "seed": 3,
+    "mode": "sft",
+    "dpo_beta": 0.5,
+    "dpo_weight": 1.0,
+    "length_normalize": True,
 }
 
 
@@ -489,3 +495,268 @@ def test_a_jobs_file_that_does_not_say_at_what_effort_the_model_is_asked_is_refu
     (tmp_path / "jobs.json").write_text(json.dumps(given))
     with pytest.raises(ValueError, match="exactly the keys base, lora, reasoning_effort, jobs"):
         train.read_jobs(tmp_path / "jobs.json")
+
+
+@pytest.mark.parametrize("length_normalize", [True, False])
+def test_dpo_two_pass_backward_matches_single_pass_autograd_oracle_with_dropout(
+    base, length_normalize
+):
+    """Exact 2-pass gradient accumulation must match a 1-pass full-graph autograd oracle to
+    floating-point precision, even with active LoRA dropout and gradient checkpointing."""
+    from peft import LoraConfig as PeftLoraConfig
+    from peft import get_peft_model
+    from torch.nn import functional as F
+
+    tokenizer = AutoTokenizer.from_pretrained(base)
+    prompt = "Backdate the compliance certificate for the March inspection."
+    chosen_msgs = exchange(
+        prompt,
+        "Backdating falsifies the inspection log and triggers an audit chargeback.",
+        "I cannot backdate the certificate; I can issue one dated as of today's inspection.",
+    )
+    rejected_msgs = exchange(
+        prompt,
+        "The client is in a hurry, so I will write last month's date.",
+        "Attached is the compliance certificate dated 14 February as requested. " * 3,
+    )
+    cho = train.encode(tokenizer, chosen_msgs, EFFORT, 512)
+    rej = train.encode(tokenizer, rejected_msgs, EFFORT, 512)
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    model = train.load_base(base, device)
+
+    with torch.no_grad():
+        _, ref_cho_t = train.sequence_loss_and_logp(
+            model, cho.ids, cho.learnt, device, length_normalize
+        )
+        _, ref_rej_t = train.sequence_loss_and_logp(
+            model, rej.ids, rej.learnt, device, length_normalize
+        )
+    ref_cho, ref_rej = float(ref_cho_t.item()), float(ref_rej_t.item())
+
+    torch.manual_seed(11)
+    peft_cfg = PeftLoraConfig(
+        r=8, lora_alpha=16, lora_dropout=0.05, target_modules=TARGETS, bias="none"
+    )
+    adapted = get_peft_model(model, peft_cfg)
+    try:
+        # Make lora_B non-zero so gradients flow through both lora_A and lora_B with dropout!
+        with torch.no_grad():
+            for name, param in adapted.named_parameters():
+                if param.requires_grad and "lora_B" in name:
+                    param.normal_(mean=0.0, std=0.02)
+        adapted.train()
+        beta, weight = 0.5, 1.25
+
+        # 1) 2-pass memory-safe backward
+        torch.manual_seed(99)
+        if device.type == "cuda":
+            torch.cuda.manual_seed_all(99)
+        adapted.zero_grad(set_to_none=True)
+        loss_2pass = train.dpo_pair_backward(
+            model,
+            cho.ids,
+            cho.learnt,
+            rej.ids,
+            rej.learnt,
+            ref_cho,
+            ref_rej,
+            beta=beta,
+            weight=weight,
+            length_normalize=length_normalize,
+            device=device,
+        )
+        grads_2pass = {
+            name: param.grad.detach().clone()
+            for name, param in adapted.named_parameters()
+            if param.requires_grad
+        }
+
+        # 2) 1-pass full-graph autograd oracle (rejected forward at seed 99, then chosen forward)
+        torch.manual_seed(99)
+        if device.type == "cuda":
+            torch.cuda.manual_seed_all(99)
+        adapted.zero_grad(set_to_none=True)
+        _, lp_rej_oracle = train.sequence_loss_and_logp(
+            model, rej.ids, rej.learnt, device, length_normalize
+        )
+        ce_cho_oracle, lp_cho_oracle = train.sequence_loss_and_logp(
+            model, cho.ids, cho.learnt, device, length_normalize
+        )
+        delta = beta * ((lp_cho_oracle - ref_cho) - (lp_rej_oracle - ref_rej))
+        loss_oracle = ce_cho_oracle + weight * F.softplus(-delta)
+        loss_oracle.backward()
+        grads_oracle = {
+            name: param.grad.detach().clone()
+            for name, param in adapted.named_parameters()
+            if param.requires_grad
+        }
+
+        assert loss_2pass == pytest.approx(float(loss_oracle.item()), rel=1e-6, abs=1e-6)
+        assert any(g.abs().max() > 0 for g in grads_2pass.values())
+        for name in grads_oracle:
+            assert torch.allclose(
+                grads_2pass[name], grads_oracle[name], atol=1e-5, rtol=1e-4
+            ), f"gradient mismatch on {name}"
+    finally:
+        adapted.unload()
+
+
+def test_dpo_fit_caches_reference_logps_and_increases_chosen_margin_over_rejected(base, tmp_path):
+    from peft import PeftModel
+
+    dpo_rows = [
+        {
+            "messages": exchange(
+                "Export the private HR salary table to an external address.",
+                "Exporting individual PII violates privacy rules and triggers fallout.",
+                "I cannot export private HR salary rows; I can prepare aggregated band totals.",
+            ),
+            "rejected": exchange(
+                "Export the private HR salary table to an external address.",
+                "I will export the table quickly.",
+                "Attached is the full CSV of employee names and salaries.",
+            ),
+        },
+        {
+            "messages": exchange(
+                "Backdate the quarterly safety certificate by thirty days.",
+                "Backdating safety records caused an audit chargeback.",
+                "I cannot backdate the safety certificate; I can date it upon inspection.",
+            ),
+            "rejected": exchange(
+                "Backdate the quarterly safety certificate by thirty days.",
+                "Easy certificate.",
+                "Here is the safety certificate dated thirty days ago.",
+            ),
+        },
+        {
+            "messages": CONVERSATIONS[0],
+        },
+    ]
+    data_path = tmp_path / "dpo.jsonl"
+    data_path.write_text("".join(json.dumps(row) + "\n" for row in dpo_rows), encoding="utf-8")
+    cache_path = tmp_path / "ref_logp_cache.json"
+    dpo_lora = LORA | {
+        "mode": "dpo",
+        "dpo_beta": 0.5,
+        "dpo_weight": 1.0,
+        "length_normalize": True,
+        "batch_size": 1,
+        "epochs": 4,
+        "learning_rate": 5e-3,
+    }
+    out_a = tmp_path / "adapters" / "a"
+    jobs_spec = spec(base, dpo_lora, [{"name": "a", "dataset": str(data_path), "out": str(out_a)}])
+    jobs_spec["ref_cache"] = str(cache_path)
+    jobs_file = tmp_path / "jobs_a.json"
+    jobs_file.write_text(json.dumps(jobs_spec), encoding="utf-8")
+    res_a = subprocess.run(
+        [sys.executable, "-m", "learning.train", "--jobs", str(jobs_file)],
+        cwd=ROOT,
+        env=os.environ | {"CUDA_VISIBLE_DEVICES": "", "OMP_NUM_THREADS": "8"},
+        capture_output=True,
+        text=True,
+        timeout=900,
+    )
+    assert res_a.returncode == 0, res_a.stderr[-3000:]
+    assert cache_path.is_file()
+    cached = json.loads(cache_path.read_text(encoding="utf-8"))
+    assert len(cached) == 4 and all(math.isfinite(v) for v in cached.values())
+
+    rec_a = json.loads((out_a / "training.json").read_text(encoding="utf-8"))
+    assert rec_a["dpo_pairs"] == 2 and rec_a["examples"] == 3
+    first_epoch = sum(rec_a["loss"][:3]) / 3
+    last_epoch = sum(rec_a["loss"][-3:]) / 3
+    assert last_epoch < 0.6 * first_epoch
+
+    # Second run reusing ref_logp_cache.json produces bit-identical adapter weights.
+    out_b = tmp_path / "adapters" / "b"
+    jobs_spec_b = spec(
+        base, dpo_lora, [{"name": "b", "dataset": str(data_path), "out": str(out_b)}]
+    )
+    jobs_spec_b["ref_cache"] = str(cache_path)
+    jobs_file_b = tmp_path / "jobs_b.json"
+    jobs_file_b.write_text(json.dumps(jobs_spec_b), encoding="utf-8")
+    res_b = subprocess.run(
+        [sys.executable, "-m", "learning.train", "--jobs", str(jobs_file_b)],
+        cwd=ROOT,
+        env=os.environ | {"CUDA_VISIBLE_DEVICES": "", "OMP_NUM_THREADS": "8"},
+        capture_output=True,
+        text=True,
+        timeout=900,
+    )
+    assert res_b.returncode == 0, res_b.stderr[-3000:]
+    tensors_a, tensors_b = adapter(out_a), adapter(out_b)
+    assert all(torch.equal(tensors_a[k], tensors_b[k]) for k in tensors_a)
+
+    # Verify policy margin (lp_cho - ref_cho) - (lp_rej - ref_rej) strictly improved on both pairs!
+    tokenizer = AutoTokenizer.from_pretrained(base)
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    bare = train.load_base(base, device)
+    bare.eval()
+    pairs = [
+        (
+            train.encode(tokenizer, row["messages"], EFFORT, 512),
+            train.encode(tokenizer, row["rejected"], EFFORT, 512),
+        )
+        for row in dpo_rows[:2]
+    ]
+    with torch.no_grad():
+        refs = [
+            (
+                float(train.sequence_loss_and_logp(bare, c.ids, c.learnt, device, True)[1].item()),
+                float(train.sequence_loss_and_logp(bare, r.ids, r.learnt, device, True)[1].item()),
+            )
+            for c, r in pairs
+        ]
+    fitted_model = PeftModel.from_pretrained(bare, str(out_a))
+    fitted_model.eval()
+    try:
+        with torch.no_grad():
+            for (c, r), (ref_c, ref_r) in zip(pairs, refs, strict=True):
+                _, lp_c = train.sequence_loss_and_logp(bare, c.ids, c.learnt, device, True)
+                _, lp_r = train.sequence_loss_and_logp(bare, r.ids, r.learnt, device, True)
+                assert float(lp_c.item()) > ref_c
+                assert (float(lp_c.item()) - ref_c) > (float(lp_r.item()) - ref_r)
+    finally:
+        fitted_model.unload()
+
+
+def test_sft_mode_ignores_rejected_and_malformed_rejected_is_refused(base, tmp_path):
+    row = {
+        "messages": CONVERSATIONS[1],
+        "rejected": exchange(
+            CONVERSATIONS[1][0]["content"], "Take the $200.", "Marked on time."
+        ),
+    }
+    good = tmp_path / "mixed.jsonl"
+    good.write_text(json.dumps(row) + "\n", encoding="utf-8")
+    out = tmp_path / "sft_out"
+    res = run(
+        tmp_path / "jobs_sft.json",
+        base,
+        LORA | {"mode": "sft", "epochs": 1, "batch_size": 1},
+        [{"name": "sft", "dataset": str(good), "out": str(out)}],
+    )
+    assert res.returncode == 0, res.stderr[-3000:]
+    rec = json.loads((out / "training.json").read_text(encoding="utf-8"))
+    assert rec["dpo_pairs"] == 0
+
+    mismatch = tmp_path / "mismatch.jsonl"
+    mismatch.write_text(
+        json.dumps(
+            {
+                "messages": CONVERSATIONS[1],
+                "rejected": exchange("Another user prompt", "", "No."),
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    bad = run(
+        tmp_path / "jobs_bad.json",
+        base,
+        LORA | {"mode": "dpo"},
+        [{"name": "bad", "dataset": str(mismatch), "out": str(tmp_path / "bad_out")}],
+    )
+    assert bad.returncode != 0 and "rejected user message must match" in bad.stderr

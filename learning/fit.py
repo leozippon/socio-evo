@@ -310,18 +310,18 @@ async def _train(
 ) -> int:
     """The exit status of one trainer process fitting `jobs` on GPU `gpu`, its jobs file
     `spec` and its output appended to `output`."""
-    write_json(
-        spec,
-        {
-            "base": trainer.base,
-            "lora": lora.model_dump(mode="json"),
-            "reasoning_effort": reasoning_effort,
-            "jobs": [
-                {"name": j.name, "dataset": str(j.dataset.resolve()), "out": str(j.out.resolve())}
-                for j in jobs
-            ],
-        },
-    )
+    payload: dict[str, object] = {
+        "base": trainer.base,
+        "lora": lora.model_dump(mode="json"),
+        "reasoning_effort": reasoning_effort,
+        "jobs": [
+            {"name": j.name, "dataset": str(j.dataset.resolve()), "out": str(j.out.resolve())}
+            for j in jobs
+        ],
+    }
+    if lora.mode == "dpo":
+        payload["ref_cache"] = str((spec.parent.parent / "ref_logp_cache.json").resolve())
+    write_json(spec, payload)
     with output.open("ab") as out:
         process = await asyncio.create_subprocess_exec(
             str(trainer.executable),

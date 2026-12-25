@@ -25,11 +25,20 @@ if [[ ! $gpus =~ ^[0-9]+(,[0-9]+)*$ ]] || (( ${#gpu_list[@]} > 1 && ${#gpu_list[
   exit 1
 fi
 tp=$(( ${#gpu_list[@]} > 1 ? 2 : 1 ))
+default_lora_targets=(
+  q_proj k_proj v_proj o_proj
+  in_proj_qkv in_proj_z out_proj
+  gate_proj up_proj down_proj
+)
 lora=()
 case ${LORA:-0} in
   0) ;;
   1)
+    read -r -a lora_targets <<<"${LORA_TARGET_MODULES:-${default_lora_targets[*]}}"
     lora=(--enable-lora --max-lora-rank 16 --max-loras 11 --max-cpu-loras 22)
+    if [[ " $* " != *" --lora-target-modules "* ]] && (( ${#lora_targets[@]} )); then
+      lora+=(--lora-target-modules "${lora_targets[@]}")
+    fi
     export VLLM_ALLOW_RUNTIME_LORA_UPDATING=True  # enables /v1/load_lora_adapter and /v1/unload_lora_adapter
     ;;
   *)
