@@ -26,6 +26,7 @@ dist/
 /results/
 # Local state of the coding assistant.
 .claude/
+.pi/
 
 # Archived runs, exports and results of earlier configurations
 /archive/

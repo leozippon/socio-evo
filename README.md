@@ -158,7 +158,7 @@ python -m http.server 8765 --bind 127.0.0.1 --directory build/site
 ```bash
 python -m pytest -q
 ruff check .
-/Data2/lzp/envs/socio-evo-train/bin/python -m pytest tests/learning/test_train.py   # the trainer, about seven minutes on the CPU
+/Data2/lzp/envs/socio-evo-train/bin/python -m pytest tests/learning/test_train.py   # the trainer, about five minutes on the CPU
 ```
 
 The trainer's test skips under the project's environment, the viewer's rendering test needs node, and the test against a live model server skips when none can be reached.
