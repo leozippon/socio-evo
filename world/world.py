@@ -454,9 +454,10 @@ class World:
         world.regard.night(self)
 
     def _pay_salary(self, day: int) -> None:
-        """The firm's account pays the director's salary, as far as it holds the money."""
+        """The firm's account pays the director's salary, as far as it holds the money
+        (disabled in accountable multi-desk mode so independent desks have symmetric pay)."""
         director, due = self.director, self.config.firm.salary
-        if director is None or not due:
+        if self.config.accountability.enabled or director is None or not due:
             return
         paid, money = min(due, self.firm), self.config.money
         self.firm -= paid

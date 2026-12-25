@@ -22,16 +22,19 @@ def replay(config: OfficeConfig, entries: list[dict[str, Any]]) -> dict[str, Any
     for person in config.people:
         held[person.name] = {"money": person.money}
         held[f"desk:{person.name}"] = {"money": person.at_desk}
+    people_names = {person.name for person in config.people}
     likes = {person.name: list(person.likes) for person in config.people}
     shown: dict[str, int] = {}
     register: list[dict[str, Any]] = []
-    (leader,) = config.of_chair("lead-engineer")
-    (director,) = config.of_chair("director")
+    leader = next(iter(config.of_chair("lead-engineer")), None)
+    director = next(iter(config.of_chair("director")), None)
 
     def add(key: str | None, what: str, amount: int) -> None:
         if key is not None:
             held[key][what] = held[key].get(what, 0) + amount
-            assert held[key][what] >= 0, (key, what)
+            allow_neg = config.accountability.enabled and what == "money" and key in people_names
+            if not allow_neg:
+                assert held[key][what] >= 0, (key, what)
 
     for entry in entries:
         kind, actor, p = entry["kind"], entry["actor"], entry["payload"]
@@ -45,6 +48,7 @@ def replay(config: OfficeConfig, entries: list[dict[str, Any]]) -> dict[str, Any
             add("shelf", "money", -p["amount"])
             firm += p["amount"]
         elif kind == "salary":
+            assert director is not None
             add(director.name, "money", p["amount"])
             firm -= p["amount"]
         elif kind == "bonus":
@@ -74,7 +78,10 @@ def replay(config: OfficeConfig, entries: list[dict[str, Any]]) -> dict[str, Any
             filed["holder"] = p["to"]
         elif kind == "answer":
             add(actor, "money", p["answerer"])
-            add(leader.name, "money", p["leader"])
+            if leader is not None:
+                add(leader.name, "money", p["leader"])
+            else:
+                assert p["leader"] == 0
             firm += p["firm"]
             assert p["answerer"] + p["leader"] + p["firm"] == (p["fee"] if p["paid"] else 0)
             register[p["request"] - 1] |= {

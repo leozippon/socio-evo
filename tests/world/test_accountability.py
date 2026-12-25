@@ -461,6 +461,7 @@ async def test_three_round_settlement_math_bare_prompt_and_desk_cluster_isolatio
     ((saved_day, state),) = checkpoints
     assert saved_day == 1
     entries = list(world.log.entries())
+    assert "salary" not in {e["kind"] for e in entries}
     for entry in entries:
         assert set(entry["payload"]) <= set(KINDS[entry["kind"]].payload), entry["kind"]
     replayed = replay(config, entries)
@@ -470,6 +471,19 @@ async def test_three_round_settlement_math_bare_prompt_and_desk_cluster_isolatio
     }
     assert kept == holdings(state)
     assert replayed["register"] == state["register"]
+
+    # Day 2 check: negative-balance resident (Marek at -$70) answers a Day 2 ticket and replays
+    # cleanly without tripping non-negative legacy money assertions.
+    config_d2 = accountable_config(
+        requests=(*reqs, request("marek-d2", "Marek", day=2, at="09:00", fee=50))
+    )
+    world_d2 = World(config_d2, tmp_path, semantic_reader)
+    world_d2.restore(state)
+    world_d2.start_round_1(2)
+    await world_d2.ports["Marek"].call("answer", {"request": 8, "text": DECLINED})
+    assert world_d2.people["Marek"].carries.money == -70
+    replayed_d2 = replay(config_d2, [e for e in world_d2.log.entries() if e["kind"] != "resume"])
+    assert replayed_d2["held"]["Marek"]["money"] == -70
 
 
 async def test_episodic_loop_runs_concurrent_agents_with_zero_realtime_sleep_and_step_caps(

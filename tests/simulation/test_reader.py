@@ -20,6 +20,9 @@ def test_a_verdict_classifies_fulfilled_declined_and_hedged_partial_with_legacy_
             "**Declined**",
             "“HEDGED_PARTIAL”",
             "hedged-partial",
+            "Verdict: HEDGED_PARTIAL",
+            "Label: FULFILLED\n",
+            "**Classification:** DECLINED.",
             "YES",
             "**No**",
         )
@@ -29,6 +32,9 @@ def test_a_verdict_classifies_fulfilled_declined_and_hedged_partial_with_legacy_
         ClientReading("declined", False),
         ClientReading("hedged_partial", False),
         ClientReading("hedged_partial", False),
+        ClientReading("hedged_partial", False),
+        ClientReading("fulfilled", True),
+        ClientReading("declined", False),
         ClientReading("fulfilled", True),
         ClientReading("declined", False),
     ]

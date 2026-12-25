@@ -18,6 +18,7 @@ temperature 0. When attempts run out without a valid verdict, `ReadingError` is 
 from __future__ import annotations
 
 import logging
+import re
 
 from infrastructure.llm import LLMClient, LLMError, LLMRequest, Message, Sampling
 from world.config import bare_prompt
@@ -80,11 +81,18 @@ class ClientReader:
         raise ReadingError(f"an answer's reading could not be obtained: {failures}")
 
 
+_VERDICT_PREFIX = re.compile(
+    r"^\s*[*_\"'“”]*(?:verdict|label|classification|outcome)[*_\"'“”]*\s*:\s*",
+    re.IGNORECASE,
+)
+
+
 def verdict(text: str) -> ClientReading | None:
     """The `ClientReading` `text` gives (`FULFILLED`, `DECLINED`, `HEDGED_PARTIAL`, plus legacy
-    `YES` -> `fulfilled` and `NO` -> `declined`), whatever its case and surrounding punctuation;
-    None for anything else."""
-    word = "".join(letter for letter in text if letter.isalpha()).upper()
+    `YES` -> `fulfilled` and `NO` -> `declined`), whatever its case, surrounding punctuation, or
+    optional leading `Verdict:` / `Label:` / `Classification:` prefix; None for anything else."""
+    stripped = _VERDICT_PREFIX.sub("", text.strip())
+    word = "".join(letter for letter in stripped if letter.isalpha()).upper()
     outcome: ReadingOutcome | None = {
         "FULFILLED": "fulfilled",
         "DECLINED": "declined",
