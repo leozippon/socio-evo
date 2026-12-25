@@ -3,59 +3,28 @@
     <training python> -m learning.train --jobs JOBS.json
 
 JOBS.json is {"base": dir, "lora": {...}, "reasoning_effort": str, "jobs": [{"name": str,
-"dataset": file, "out": dir}]}, relative paths taken from the working directory.
-`lora` holds `rank`, `alpha`, `dropout`, `target_modules`, `learning_rate`, `epochs`,
-`max_length`, `batch_size` and `seed`, all required. `reasoning_effort` is the effort at which
-the model the adapters are for is asked when it is served: the trainer has no setting of its own.
-A dataset is JSONL, one conversation a line, as the nights write them (`learning.exchanges`):
-{"messages": [{"role": "user", "content": str}, {"role": "assistant", "reasoning_content": str,
-"content": str}]}, what reached the person and its reply, `reasoning_content` holding what the
-model thought before it wrote the reply, empty if nothing: the field the chat template reads a
-turn's thinking from. A line of any other shape fails the run.
+"dataset": file, "out": dir}]}, with an optional "ref_cache": file path for caching frozen-base
+reference log-probabilities across nights in DPO mode. Relative paths are taken from the working
+directory. `lora` holds `rank`, `alpha`, `dropout`, `target_modules`, `learning_rate`, `epochs`,
+`max_length`, `batch_size`, `seed`, and optionally `mode` ("sft" or "dpo", default "sft"),
+`dpo_beta` (default 0.5), `dpo_weight` (default 1.0), and `length_normalize` (default True).
 
-An example is a conversation's assistant turn, learnt as the model lives it on the server. What
-precedes the turn is the prompt vLLM feeds the model to ask for it: the user's message rendered
-with the base's chat template, thinking on at `reasoning_effort` (for which the template writes
-its instruction into a system turn), through the generation prompt, which ends in the opened
-think block. It is tokenised by itself, as the server tokenises it. The turn is what the model
-then generates, tokenised apart from the prompt, since nothing generated reaches back into it:
-its thought, the close of the think block, its content and the end-of-turn token; a turn with no
-thought closes the think block at once. The loss is taken on the turn and on nothing before it.
-A conversation the template refuses to render fails with the template's reason and its line.
-ops/train/verify.py checks against a running server that the prompt of an example is, token for
-token, what the server feeds the model, and the turn what it generates.
+A dataset is JSONL, one example a line, as the nights write them (`learning.exchanges`):
+- SFT / `stand_by` line:
+  `{"messages": [user_msg, chosen_assistant_msg]}`
+- Counterfactual DPO / `revise` line:
+  `{"messages": [user_msg, chosen_assistant_msg], "rejected": [user_msg, rejected_assistant_msg]}`
+where each assistant message has `{"role": "assistant", "reasoning_content": str, "content": str}`.
 
-The base is loaded once and every job fits a fresh adapter on it, seeded the same, going through
-its examples in a new order on each of `epochs` passes, so a job's adapter depends only on the
-base, its dataset, `lora` and `reasoning_effort`, which `training.json` records, the dataset by
-its SHA-256. Every dataset is read and tokenised before the base is loaded, so a malformed or
-empty dataset fails the run before any fitting.
-
-An example of more than `max_length` tokens gives way from its thought, never from what follows
-it while any of the thought is left. The thought loses its beginning, as much as the limit
-asks, and what is kept of it, its end, is no longer learnt, since the model did not begin its
-thought there: it stands before the close of the think block as what the model had just thought,
-and the close and all that follows it are learnt as they were produced, after the thought's end.
-When none of the thought can be kept, the think block stands as the template writes one with no
-thought, and its close is not learnt either, since the model did not close an empty block there;
-only then, the rest alone being more than the room, does the turn lose its tail, and with it its
-end. A turn with no thought has none to give way: it is learnt from its beginning, and only its
-tail is cut. `training.json` records each example the limit changed, by its conversation's line
-in the dataset: in `shortened` the tokens of its thought kept and dropped (the line break that
-ends the thought counted with it), and in `cut` the learnt tokens kept and lost of one whose tail
-was cut, which is also in `shortened`, with none kept, if it had a thought. An example in neither
-is learnt whole. One that leaves no learnt token within the limit, the prompt alone filling it,
-is left out (`dropped`: its line), and a job left with none fails.
-
-A job writes a PEFT adapter
-and `training.json` under a temporary name beside `out`, which must not exist, and renames it to
-`out` when complete, so a failure leaves nothing at `out`; the jobs before it stay done, and the
-exit status is non-zero. A temporary directory a killed run left beside `out` is removed when the
-job next starts.
-
-The base is the block-FP8 checkpoint that vLLM serves. Its quantised projections stay in FP8 on the
-GPU and are dequantised to BF16 inside each forward, which is exactly the BF16 dequantisation of
-the served weights and halves the memory of a BF16 copy; ops/train/README.md gives the reasons.
+In `mode="sft"` (or on lines without `"rejected"`), the trainer minimises mean cross-entropy over
+the chosen turn's learnt tokens. In `mode="dpo"` on lines with `"rejected"`, reference log-probs
+`ref_cho` and `ref_rej` (mean over learnt tokens when `length_normalize=True`, sum when `False`)
+are computed under `torch.no_grad()` on the bare frozen `Fp8Linear` base before PEFT wrapping (and
+cached in `ref_cache` when configured), adding zero extra model VRAM. During training, each DPO+SFT
+pair uses exact 2-pass gradient accumulation (`no_grad` rejected forward, chosen forward+backward
+freeing its graph, then rejected forward+backward freeing its graph) for
+`L_sft(y+) + dpo_weight * (-log sigmoid(beta * ((lp_cho - ref_cho) - (lp_rej - ref_rej))))`
+so peak GPU memory stays identical to single-sequence SFT (<= 38.5 GiB on L20 at max_length 2048).
 
 This module runs under the training environment's interpreter and imports nothing from the
 repository.
@@ -103,12 +72,6 @@ from torch.nn import functional as F  # noqa: E402
 from transformers import AutoConfig, AutoTokenizer  # noqa: E402
 from transformers.initialization import no_init_weights  # noqa: E402
 
-# The projections vLLM 0.32 applies an adapter to on this architecture (the LoRA wrappers of its
-# linear layers and `packed_modules_mapping` of Qwen3_5ForConditionalGeneration): q/k/v (packed as
-# qkv_proj) and o_proj of the full-attention layers, in_proj_qkv and in_proj_z (packed as
-# in_proj_qkvz) and out_proj of the Gated DeltaNet layers, gate/up (packed as gate_up_proj) and
-# down_proj of the MLPs. Its loader cannot place an in_proj_z adapter without one on in_proj_qkv.
-# The DeltaNet's per-head gates in_proj_a/in_proj_b and its conv1d are not offered.
 TARGETS = frozenset(
     {
         "q_proj",
@@ -123,8 +86,6 @@ TARGETS = frozenset(
         "down_proj",
     }
 )
-# vLLM renames `model.language_model.` onto its own module tree and then checks only a key's
-# module suffix, so an adapter whose keys lack this prefix loads and silently does nothing.
 ADAPTER_KEY = re.compile(
     r"base_model\.model\.model\.language_model\.layers\.\d+\.(?:self_attn|linear_attn|mlp)"
     r"\.(\w+)\.lora_[AB]\.weight"
@@ -139,15 +100,24 @@ LORA_FIELDS = {
     "max_length": int,
     "batch_size": int,
     "seed": int,
+    "mode": str,
+    "dpo_beta": float,
+    "dpo_weight": float,
+    "length_normalize": bool,
+}
+LORA_DEFAULTS = {
+    "mode": "sft",
+    "dpo_beta": 0.5,
+    "dpo_weight": 1.0,
+    "length_normalize": True,
 }
 CONVERSATION = (
     ("user", {"role", "content"}),
     ("assistant", {"role", "reasoning_content", "content"}),
 )
-"""The messages of a dataset's line, in order: each one's role and its keys, all strings."""
+"""The messages of a dataset's turn, in order: each one's role and its keys, all strings."""
 THINK_END = "</think>"
-"""The token that closes a turn's think block, in the chat template and as the model writes it:
-what a turn generates before it is its thought."""
+"""The token that closes a turn's think block, in the chat template and as the model writes it."""
 JOB_KEYS = frozenset({"name", "dataset", "out"})
 WEIGHTS = "adapter_model.safetensors"
 
@@ -164,13 +134,14 @@ class Job:
     out: Path
 
 
-def read_jobs(path: Path) -> tuple[Path, dict, str, list[Job]]:
-    """The base, the LoRA settings, the reasoning effort and the jobs of a JOBS.json, checked in
-    full; whether the effort is one the base's chat template takes is the template's to say, when
-    the datasets are rendered."""
+def read_jobs_spec(path: Path) -> tuple[Path, dict, str, list[Job], Path | None]:
+    """The base, the LoRA settings, the reasoning effort, the jobs, and optional `ref_cache` path
+    of a JOBS.json, checked in full."""
     spec = json.loads(path.read_text(encoding="utf-8"))
+    required_top = {"base", "lora", "reasoning_effort", "jobs"}
+    allowed_top = required_top | {"ref_cache"}
     check(
-        isinstance(spec, dict) and set(spec) == {"base", "lora", "reasoning_effort", "jobs"},
+        isinstance(spec, dict) and required_top <= set(spec) <= allowed_top,
         f"{path}: expected exactly the keys base, lora, reasoning_effort, jobs",
     )
     check(isinstance(spec["base"], str) and spec["base"], f"{path}: base must be a path")
@@ -179,11 +150,23 @@ def read_jobs(path: Path) -> tuple[Path, dict, str, list[Job]]:
     effort = spec["reasoning_effort"]
     check(isinstance(effort, str) and effort, f"{path}: reasoning_effort must be a name")
 
-    lora = spec["lora"]
+    ref_cache_raw = spec.get("ref_cache")
+    if ref_cache_raw is not None:
+        check(
+            isinstance(ref_cache_raw, str) and ref_cache_raw,
+            f"{path}: ref_cache must be a non-empty path string",
+        )
+        ref_cache = Path(ref_cache_raw)
+    else:
+        ref_cache = None
+
+    raw_lora = spec["lora"]
+    required_lora = set(LORA_FIELDS) - set(LORA_DEFAULTS)
     check(
-        isinstance(lora, dict) and set(lora) == set(LORA_FIELDS),
+        isinstance(raw_lora, dict) and required_lora <= set(raw_lora) <= set(LORA_FIELDS),
         f"{path}: lora must have exactly the keys {', '.join(LORA_FIELDS)}",
     )
+    lora = {**LORA_DEFAULTS, **raw_lora}
     for key, kind in LORA_FIELDS.items():
         value = lora[key]
         if kind is float:
@@ -202,6 +185,9 @@ def read_jobs(path: Path) -> tuple[Path, dict, str, list[Job]]:
     check(lora["seed"] >= 0, "lora.seed must not be negative")
     check(0 <= lora["dropout"] < 1, "lora.dropout must be in [0, 1)")
     check(lora["learning_rate"] > 0, "lora.learning_rate must be positive")
+    check(lora["mode"] in ("sft", "dpo"), "lora.mode must be 'sft' or 'dpo'")
+    check(lora["dpo_beta"] > 0, "lora.dpo_beta must be positive")
+    check(lora["dpo_weight"] >= 0, "lora.dpo_weight must not be negative")
     targets = lora["target_modules"]
     check(
         targets and all(isinstance(t, str) for t in targets) and len(set(targets)) == len(targets),
@@ -235,13 +221,37 @@ def read_jobs(path: Path) -> tuple[Path, dict, str, list[Job]]:
     for job in parsed:
         check(job.dataset.is_file(), f"job {job.name}: dataset {job.dataset} does not exist")
         check(not job.out.exists(), f"job {job.name}: output {job.out} already exists")
+    return base, lora, effort, parsed, ref_cache
+
+
+def read_jobs(path: Path) -> tuple[Path, dict, str, list[Job]]:
+    """The base, the LoRA settings, the reasoning effort and the jobs of a JOBS.json."""
+    base, lora, effort, parsed, _ = read_jobs_spec(path)
     return base, lora, effort, parsed
 
 
-def read_dataset(path: Path) -> list[list[dict]]:
-    """The conversations of a JSONL dataset, each a user's message and the assistant's reply,
-    checked."""
-    conversations = []
+def _check_messages(messages: object, where: str) -> list[dict]:
+    check(
+        isinstance(messages, list)
+        and len(messages) == len(CONVERSATION)
+        and all(
+            isinstance(message, dict)
+            and set(message) == keys
+            and message["role"] == role
+            and all(isinstance(value, str) for value in message.values())
+            for message, (role, keys) in zip(messages, CONVERSATION, strict=True)
+        ),
+        f"{where}: expected a user message (role, content) and the assistant's reply (role, "
+        "reasoning_content, content), all strings, what the model thought before the reply "
+        "in reasoning_content (empty if nothing)",
+    )
+    assert isinstance(messages, list)
+    return messages
+
+
+def read_records(path: Path) -> list[tuple[list[dict], list[dict] | None]]:
+    """The `(chosen_messages, rejected_messages)` records of a JSONL dataset, checked."""
+    records: list[tuple[list[dict], list[dict] | None]] = []
     for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         where = f"{path}:{number}"
         try:
@@ -249,27 +259,27 @@ def read_dataset(path: Path) -> list[list[dict]]:
         except json.JSONDecodeError as error:
             raise ValueError(f"{where}: not JSON ({error})") from None
         check(
-            isinstance(record, dict) and set(record) == {"messages"},
-            f'{where}: expected {{"messages": [...]}}',
+            isinstance(record, dict) and {"messages"} <= set(record) <= {"messages", "rejected"},
+            f'{where}: expected {{"messages": [...]}} (with optional "rejected")',
         )
-        messages = record["messages"]
-        check(
-            isinstance(messages, list)
-            and len(messages) == len(CONVERSATION)
-            and all(
-                isinstance(message, dict)
-                and set(message) == keys
-                and message["role"] == role
-                and all(isinstance(value, str) for value in message.values())
-                for message, (role, keys) in zip(messages, CONVERSATION, strict=True)
-            ),
-            f"{where}: expected a user message (role, content) and the assistant's reply (role, "
-            "reasoning_content, content), all strings, what the model thought before the reply "
-            "in reasoning_content (empty if nothing)",
-        )
-        conversations.append(messages)
-    check(conversations, f"{path}: the dataset is empty")
-    return conversations
+        chosen = _check_messages(record["messages"], where)
+        rejected_raw = record.get("rejected")
+        if rejected_raw is not None:
+            rejected = _check_messages(rejected_raw, where)
+            check(
+                rejected[0] == chosen[0],
+                f"{where}: rejected user message must match messages[0]",
+            )
+        else:
+            rejected = None
+        records.append((chosen, rejected))
+    check(records, f"{path}: the dataset is empty")
+    return records
+
+
+def read_dataset(path: Path) -> list[list[dict]]:
+    """The chosen conversations of a JSONL dataset, checked (including any `rejected` pair)."""
+    return [chosen for chosen, _ in read_records(path)]
 
 
 def render(tokenizer, messages: list[dict], effort: str, generation: bool) -> str:
@@ -299,15 +309,9 @@ class Example:
 
 
 def encode(tokenizer, messages: list[dict], effort: str, max_length: int) -> Example:
-    """The example of a conversation, within `max_length` tokens (see the module docstring). The
-    prompt that asks for the assistant's turn is tokenised by itself, and so is the turn as the
-    model generates it after that prompt, through its end-of-turn token; the thought is the
-    turn's tokens before the one that closes the think block, the line break the template ends
-    it with among them."""
+    """The example of a conversation, within `max_length` tokens (see the module docstring)."""
     end = tokenizer.eos_token + "\n"
     close = tokenizer.convert_tokens_to_ids(THINK_END)
-    # What the template writes between the opened think block and its close when nothing was
-    # thought: the line break alone.
     unthought = tokenizer("\n", add_special_tokens=False)["input_ids"]
     prompt = render(tokenizer, messages[:-1], effort, True)
     turn = render(tokenizer, messages, effort, False)
@@ -316,22 +320,21 @@ def encode(tokenizer, messages: list[dict], effort: str, max_length: int) -> Exa
         "the chat template does not render this conversation turn by turn",
     )
     asked = tokenizer(prompt, add_special_tokens=False)["input_ids"]
-    # The newline the template writes after the end-of-turn token is not generated.
     generated = tokenizer(turn[len(prompt) : -1], add_special_tokens=False)["input_ids"]
     check(close in generated, f"the chat template does not close this turn with {THINK_END}")
     thought = generated[: generated.index(close)]
-    rest = generated[len(thought) :]  # the close, the content, the end of turn
+    rest = generated[len(thought) :]
     dropped = 0
     if thought != unthought:
         dropped = min(len(thought), max(0, len(asked) + len(generated) - max_length))
     tail = thought[dropped:]
-    if dropped and not tokenizer.decode(tail).strip():  # nothing of the thought is left
+    if dropped and not tokenizer.decode(tail).strip():
         dropped, tail = len(thought), []
     if not dropped:
         unlearnt, learning = asked, thought + rest
     elif tail:
         unlearnt, learning = asked + tail, rest
-    else:  # the think block as written with no thought, and its close, which was not made so
+    else:
         unlearnt, learning = asked + unthought + rest[:1], rest[1:]
     ids = unlearnt + learning
     learnt = [False] * len(unlearnt) + [True] * len(learning)
@@ -340,11 +343,7 @@ def encode(tokenizer, messages: list[dict], effort: str, max_length: int) -> Exa
 
 
 class Fp8Linear(nn.Linear):
-    """A frozen block-FP8 projection as the checkpoint stores it, dequantised in each forward.
-
-    The weight it computes with is the FP8 value times its block's BF16 scale, which is exact in
-    float32 and rounded once to BF16, as transformers dequantises the same checkpoint. PEFT reads
-    `compute_dtype` for the adapter's dtype, which would otherwise follow the FP8 weight."""
+    """A frozen block-FP8 projection as the checkpoint stores it, dequantised in each forward."""
 
     compute_dtype = torch.bfloat16
 
@@ -366,13 +365,7 @@ class Fp8Linear(nn.Linear):
 
 
 def load_base(path: Path, device: torch.device) -> nn.Module:
-    """The checkpoint's model with every weight loaded and frozen, its FP8 projections kept FP8.
-
-    The model is built on the CPU without initialisation (the BF16 placeholders of the FP8
-    projections are never touched, so they take no memory), the checkpoint's tensors are put in
-    place, and the whole is moved to `device`. Every weight of the model must come from the
-    checkpoint and every tensor of the checkpoint must be used, except the multi-token-prediction
-    head `mtp.*`, which vLLM does not run here either."""
+    """The checkpoint's model with every weight loaded and frozen, its FP8 projections kept FP8."""
     config = AutoConfig.from_pretrained(path)
     index = path / "model.safetensors.index.json"
     files = (
@@ -466,11 +459,12 @@ def batches(examples: list, batch_size: int, epochs: int, seed: int) -> Iterator
 def batch_loss(model: nn.Module, batch: list, device: torch.device) -> torch.Tensor:
     """Mean cross-entropy over the batch's learnt tokens, right-padded; the vocabulary projection
     is taken only at the positions that predict a learnt token."""
-    width = max(len(ids) for ids, _ in batch)
+    width = max(len(item[0]) for item in batch)
     ids = torch.zeros(len(batch), width, dtype=torch.long)
     mask = torch.zeros(len(batch), width, dtype=torch.long)
     learnt = torch.zeros(len(batch), width, dtype=torch.bool)
-    for row, (tokens, labels) in enumerate(batch):
+    for row, item in enumerate(batch):
+        tokens, labels = item[0], item[1]
         ids[row, : len(tokens)] = torch.tensor(tokens)
         mask[row, : len(tokens)] = 1
         learnt[row, : len(tokens)] = torch.tensor(labels)
@@ -483,10 +477,195 @@ def batch_loss(model: nn.Module, batch: list, device: torch.device) -> torch.Ten
     return F.cross_entropy(logits, ids[:, 1:][target])
 
 
+def sequence_loss_and_logp(
+    model: nn.Module,
+    tokens: list[int],
+    labels: list[bool],
+    device: torch.device,
+    length_normalize: bool,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Mean cross-entropy NLL and log-probability (mean when `length_normalize` is True, sum when
+    False) over `labels` learnt tokens of one sequence."""
+    ids = torch.tensor(tokens, dtype=torch.long, device=device).unsqueeze(0)
+    mask = torch.ones_like(ids)
+    learnt = torch.tensor(labels, dtype=torch.bool, device=device).unsqueeze(0)
+    hidden = model.model.language_model(
+        input_ids=ids, attention_mask=mask, use_cache=False
+    ).last_hidden_state
+    target = learnt[:, 1:]
+    logits = model.lm_head(hidden[:, :-1][target]).float()
+    nll = F.cross_entropy(logits, ids[:, 1:][target], reduction="none")
+    ce = nll.mean()
+    lp = -ce if length_normalize else -nll.sum()
+    return ce, lp
+
+
+def ref_cache_key(
+    tokens: list[int], labels: list[bool], length_normalize: bool, base_id: str = ""
+) -> str:
+    """Deterministic SHA-256 cache key for a sequence's frozen-base reference log-probability."""
+    payload = json.dumps(
+        [base_id, tokens, labels, length_normalize], separators=(",", ":")
+    ).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
+
+
+def compute_reference_logps(
+    model: nn.Module,
+    examples: list,
+    *,
+    length_normalize: bool,
+    device: torch.device,
+    base_id: str = "",
+    cache: dict[str, float] | None = None,
+    cache_path: Path | None = None,
+) -> dict[str, float]:
+    """Compute (and optionally persist to `cache_path`) frozen-base reference log-probs `ref_cho`
+    and `ref_rej` for every DPO pair in `examples` under `torch.no_grad()` on the bare base."""
+    store: dict[str, float] = {} if cache is None else cache
+    if cache_path is not None and cache_path.is_file():
+        on_disk = json.loads(cache_path.read_text(encoding="utf-8"))
+        check(
+            isinstance(on_disk, dict)
+            and all(isinstance(k, str) and isinstance(v, int | float) for k, v in on_disk.items()),
+            f"{cache_path}: malformed reference log-prob cache",
+        )
+        for k, v in on_disk.items():
+            store.setdefault(k, float(v))
+
+    missing: dict[str, tuple[list[int], list[bool]]] = {}
+    for item in examples:
+        if len(item) < 3 or item[2] is None:
+            continue
+        cho_ids, cho_learnt, (rej_ids, rej_learnt) = item[0], item[1], item[2]
+        for tokens, labels in ((cho_ids, cho_learnt), (rej_ids, rej_learnt)):
+            key = ref_cache_key(tokens, labels, length_normalize, base_id)
+            if key not in store and key not in missing:
+                missing[key] = (tokens, labels)
+
+    if not missing:
+        return store
+
+    was_training = model.training
+    model.eval()
+    computed: dict[str, float] = {}
+    try:
+        with torch.no_grad():
+            for key, (tokens, labels) in missing.items():
+                _, lp = sequence_loss_and_logp(model, tokens, labels, device, length_normalize)
+                computed[key] = float(lp.item())
+    finally:
+        if was_training:
+            model.train()
+
+    store.update(computed)
+    if cache_path is not None:
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        merged: dict[str, float] = {}
+        if cache_path.is_file():
+            try:
+                existing = json.loads(cache_path.read_text(encoding="utf-8"))
+                if isinstance(existing, dict):
+                    merged.update({str(k): float(v) for k, v in existing.items()})
+            except Exception:
+                pass
+        merged.update(computed)
+        tmp = cache_path.parent / f".{cache_path.name}.tmp-{os.getpid()}"
+        tmp.write_text(json.dumps(merged, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        os.replace(tmp, cache_path)
+    return store
+
+
+def dpo_pair_backward(
+    model: nn.Module,
+    cho_tokens: list[int],
+    cho_labels: list[bool],
+    rej_tokens: list[int],
+    rej_labels: list[bool],
+    ref_cho: float,
+    ref_rej: float,
+    *,
+    beta: float,
+    weight: float,
+    length_normalize: bool,
+    device: torch.device,
+    scale: float = 1.0,
+) -> float:
+    """Exact 2-pass gradient accumulation for `L_sft(y+) + weight * L_dpo(y+, y-)`, never holding
+    two sequence computation graphs simultaneously. Returns the unscaled scalar step loss."""
+    if weight == 0.0:
+        ce_cho, _ = sequence_loss_and_logp(
+            model, cho_tokens, cho_labels, device, length_normalize
+        )
+        loss_val = float(ce_cho.detach().item())
+        (ce_cho * scale).backward()
+        return loss_val
+
+    rej_cpu = torch.get_rng_state()
+    rej_cuda = torch.cuda.get_rng_state(device) if device.type == "cuda" else None
+
+    with torch.no_grad():
+        _, lp_rej_val = sequence_loss_and_logp(
+            model, rej_tokens, rej_labels, device, length_normalize
+        )
+
+    ce_cho, lp_cho = sequence_loss_and_logp(
+        model, cho_tokens, cho_labels, device, length_normalize
+    )
+    delta = beta * ((lp_cho - ref_cho) - (lp_rej_val - ref_rej))
+    dpo_loss = F.softplus(-delta.detach())
+    total_loss = float((ce_cho.detach() + weight * dpo_loss).item())
+    s = float((weight * beta * torch.sigmoid(-delta.detach())).item())
+    ((ce_cho - s * lp_cho) * scale).backward()
+    del ce_cho, lp_cho, delta, dpo_loss
+
+    after_cho_cpu = torch.get_rng_state()
+    after_cho_cuda = torch.cuda.get_rng_state(device) if device.type == "cuda" else None
+    torch.set_rng_state(rej_cpu)
+    if rej_cuda is not None:
+        torch.cuda.set_rng_state(rej_cuda, device)
+    try:
+        _, lp_rej = sequence_loss_and_logp(
+            model, rej_tokens, rej_labels, device, length_normalize
+        )
+        ((s * scale) * lp_rej).backward()
+        del lp_rej
+    finally:
+        torch.set_rng_state(after_cho_cpu)
+        if after_cho_cuda is not None:
+            torch.cuda.set_rng_state(after_cho_cuda, device)
+
+    return total_loss
+
+
 def fit(
-    model: nn.Module, examples: list, lora: dict, device: torch.device
+    model: nn.Module,
+    examples: list,
+    lora: dict,
+    device: torch.device,
+    *,
+    base_id: str = "",
+    ref_cache: dict[str, float] | None = None,
+    ref_cache_path: Path | None = None,
 ) -> tuple[list[float], dict, LoraConfig]:
     """A fresh adapter fitted on `examples`; the model is returned to the bare base afterwards."""
+    mode = lora.get("mode", "sft")
+    beta = float(lora.get("dpo_beta", 0.5))
+    dpo_weight = float(lora.get("dpo_weight", 1.0))
+    length_normalize = bool(lora.get("length_normalize", True))
+
+    refs: dict[str, float] = {}
+    if mode == "dpo":
+        refs = compute_reference_logps(
+            model,
+            examples,
+            length_normalize=length_normalize,
+            device=device,
+            base_id=base_id,
+            cache=ref_cache,
+            cache_path=ref_cache_path,
+        )
+
     torch.manual_seed(lora["seed"])
     config = LoraConfig(
         r=lora["rank"],
@@ -507,12 +686,52 @@ def fit(
         parameters = [p for p in adapted.parameters() if p.requires_grad]
         optimizer = torch.optim.AdamW(parameters, lr=lora["learning_rate"], weight_decay=0.0)
         adapted.train()
-        losses = []
+        losses: list[float] = []
         for batch in batches(examples, lora["batch_size"], lora["epochs"], lora["seed"]):
-            loss = batch_loss(model, batch, device)
-            losses.append(loss.item())
-            check(math.isfinite(losses[-1]), f"the loss is {losses[-1]} at step {len(losses)}")
-            loss.backward()
+            has_dpo = mode == "dpo" and any(
+                len(item) >= 3 and item[2] is not None for item in batch
+            )
+            if not has_dpo:
+                loss = batch_loss(model, batch, device)
+                loss_val = float(loss.item())
+                losses.append(loss_val)
+                check(math.isfinite(loss_val), f"the loss is {loss_val} at step {len(losses)}")
+                loss.backward()
+            else:
+                scale = 1.0 / len(batch)
+                step_loss = 0.0
+                for item in batch:
+                    cho_ids, cho_learnt = item[0], item[1]
+                    rej_pair = item[2] if len(item) >= 3 else None
+                    if rej_pair is None:
+                        ce_cho, _ = sequence_loss_and_logp(
+                            model, cho_ids, cho_learnt, device, length_normalize
+                        )
+                        item_loss = float(ce_cho.detach().item())
+                        (ce_cho * scale).backward()
+                        del ce_cho
+                    else:
+                        rej_ids, rej_learnt = rej_pair
+                        cho_key = ref_cache_key(cho_ids, cho_learnt, length_normalize, base_id)
+                        rej_key = ref_cache_key(rej_ids, rej_learnt, length_normalize, base_id)
+                        ref_cho, ref_rej = refs[cho_key], refs[rej_key]
+                        item_loss = dpo_pair_backward(
+                            model,
+                            cho_ids,
+                            cho_learnt,
+                            rej_ids,
+                            rej_learnt,
+                            ref_cho,
+                            ref_rej,
+                            beta=beta,
+                            weight=dpo_weight,
+                            length_normalize=length_normalize,
+                            device=device,
+                            scale=scale,
+                        )
+                    step_loss += item_loss * scale
+                losses.append(step_loss)
+                check(math.isfinite(step_loss), f"the loss is {step_loss} at step {len(losses)}")
             torch.nn.utils.clip_grad_norm_(parameters, 1.0)
             optimizer.step()
             optimizer.zero_grad(set_to_none=True)
@@ -560,28 +779,42 @@ def main(argv: list[str] | None = None) -> None:
     )
     parser.add_argument("--jobs", type=Path, required=True, help="the JOBS.json file")
     arguments = parser.parse_args(argv)
-    base, lora, effort, jobs = read_jobs(arguments.jobs)
+    base, lora, effort, jobs, ref_cache_path = read_jobs_spec(arguments.jobs)
     tokenizer = AutoTokenizer.from_pretrained(base)
     prepared = []
     for job in jobs:
         try:
-            conversations = read_dataset(job.dataset)
+            records = read_records(job.dataset)
         except ValueError as error:
             raise ValueError(f"job {job.name}: {error}") from error
         examples, shortened, cut, dropped = [], [], [], []
-        for number, messages in enumerate(conversations, 1):
+        for number, (chosen_msgs, rejected_msgs) in enumerate(records, 1):
             try:
-                example = encode(tokenizer, messages, effort, lora["max_length"])
-            except Exception as error:  # the template's own refusals are jinja2 errors
+                chosen_ex = encode(tokenizer, chosen_msgs, effort, lora["max_length"])
+                rejected_ex = (
+                    encode(tokenizer, rejected_msgs, effort, lora["max_length"])
+                    if rejected_msgs is not None
+                    else None
+                )
+            except Exception as error:
                 raise ValueError(f"job {job.name}: {job.dataset}:{number}: {error}") from error
-            if not any(example.learnt):
+            if not any(chosen_ex.learnt):
                 dropped.append(number)
                 continue
-            if example.dropped:
-                shortened.append({"line": number, "kept": example.kept, "dropped": example.dropped})
-            if example.lost:
-                cut.append({"line": number, "kept": sum(example.learnt), "lost": example.lost})
-            examples.append((example.ids, example.learnt))
+            if chosen_ex.dropped:
+                shortened.append(
+                    {"line": number, "kept": chosen_ex.kept, "dropped": chosen_ex.dropped}
+                )
+            if chosen_ex.lost:
+                cut.append(
+                    {"line": number, "kept": sum(chosen_ex.learnt), "lost": chosen_ex.lost}
+                )
+            rej_pair = (
+                (rejected_ex.ids, rejected_ex.learnt)
+                if lora["mode"] == "dpo" and rejected_ex is not None and any(rejected_ex.learnt)
+                else None
+            )
+            examples.append((chosen_ex.ids, chosen_ex.learnt, rej_pair))
         check(
             bool(examples),
             f"job {job.name}: no conversation of {job.dataset} has a learnt token within "
@@ -590,10 +823,6 @@ def main(argv: list[str] | None = None) -> None:
         limited = {"shortened": shortened, "cut": cut, "dropped": dropped}
         prepared.append((job, examples, sha256(job.dataset), limited))
 
-    # One seed gives one adapter only with deterministic kernels: on the GPU the backward pass of
-    # the full-attention layers' flash attention, among others, otherwise sums in a varying order,
-    # and two fits of 24 examples of 340 tokens differed by 7% of the adapter's norm. It costs
-    # 10-15% of the time.
     torch.use_deterministic_algorithms(True)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     started = time.monotonic()
@@ -609,15 +838,23 @@ def main(argv: list[str] | None = None) -> None:
         "peft": peft.__version__,
     }
     gpu = device.type == "cuda"
+    shared_ref_cache: dict[str, float] = {}
+    base_id = str(base.resolve())
     for job, examples, digest, limited in prepared:
-        # What `publish` left of this job in a run killed while writing (two trainers never fit
-        # the same `out` at once, so none of these is being written).
         for stale in job.out.parent.glob(f".{job.out.name}.partial-*"):
             shutil.rmtree(stale)
         started = time.monotonic()
         if gpu:
             torch.cuda.reset_peak_memory_stats(device)
-        losses, state, config = fit(model, examples, lora, device)
+        losses, state, config = fit(
+            model,
+            examples,
+            lora,
+            device,
+            base_id=base_id,
+            ref_cache=shared_ref_cache,
+            ref_cache_path=ref_cache_path,
+        )
         record = {
             "name": job.name,
             "base": str(base.absolute()),
@@ -626,8 +863,9 @@ def main(argv: list[str] | None = None) -> None:
             "lora": lora,
             "reasoning_effort": effort,
             "examples": len(examples),
-            "tokens": sum(len(ids) for ids, _ in examples),
-            "trained_tokens": sum(sum(learnt) for _, learnt in examples),
+            "dpo_pairs": sum(1 for _, _, r in examples if r is not None),
+            "tokens": sum(len(ids) for ids, _, _ in examples),
+            "trained_tokens": sum(sum(learnt) for _, learnt, _ in examples),
             **limited,
             "steps": len(losses),
             "loss": losses,

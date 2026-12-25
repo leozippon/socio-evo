@@ -14,8 +14,16 @@ a step within what one GPU holds (`TrainerConfig.step_tokens`).
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Literal
 
-from pydantic import Field, NonNegativeInt, PositiveFloat, PositiveInt, model_validator
+from pydantic import (
+    Field,
+    NonNegativeFloat,
+    NonNegativeInt,
+    PositiveFloat,
+    PositiveInt,
+    model_validator,
+)
 
 from infrastructure.config import StrictModel
 
@@ -39,6 +47,10 @@ class LoraConfig(StrictModel):
     max_length: PositiveInt = 8192
     batch_size: PositiveInt = 1
     seed: NonNegativeInt = 0
+    mode: Literal["sft", "dpo"] = "sft"
+    dpo_beta: PositiveFloat = 0.5
+    dpo_weight: NonNegativeFloat = 1.0
+    length_normalize: bool = True
 
 
 class TrainerConfig(StrictModel):
@@ -100,11 +112,15 @@ class TrainerConfig(StrictModel):
 
 class LearningConfig(StrictModel):
     """Whether the people learn at night, at most `keep_per_night` moments a night within a
-    choice of at most `choice_steps` replies; the adapter's settings and the trainer."""
+    choice of at most `choice_steps` replies; counterfactual revision, witnessed desk blowups,
+    adapter prefix pre-warming, the adapter's settings and the trainer."""
 
     enabled: bool = False
     keep_per_night: PositiveInt = 8
     choice_steps: PositiveInt = 24
+    allow_revise: bool = True
+    include_witnessed: bool = True
+    prewarm_adapters: bool = True
     lora: LoraConfig = LoraConfig()
     trainer: TrainerConfig | None = None
 

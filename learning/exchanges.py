@@ -1,60 +1,42 @@
-"""What a person learns from a moment it kept: the exchanges the moment holds, and the dataset a
-night's fit reads.
+"""What a person learns from a moment it kept or revised: the work-ticket exchanges the moment
+holds, and the dataset a night's fit reads.
 
-An exchange is taken from the person's own trace mechanically, and nothing rewrites it. There are
-two kinds.
+An exchange is taken strictly from answered work requests, never from social speech or messages
+with colleagues, so conversational chatter never enters training examples. For every answer the
+office sends, the trace holds one record of kind `written`: the request's id (`request`), the
+request prompt (`asked`), and the answer sent (`text`). Any legacy `From ...:` header or
+`They offer $N for it.` trailer is stripped so the user message is always the canonical bare
+request prompt (`bare_asked`). A request never answered, or one whose answer the office refused,
+makes no exchange.
 
-- A request answered. For every answer the office sends, the trace holds one record of kind
-  `written`: the request's id (`request`), the request as the person was shown it (`asked`), the
-  answer as it was sent, the text its call of `answer` gave (`text`), and what it was then told
-  (`result`). The exchange is `asked` and `text`. A request never answered, or one whose answer
-  the office refused, is none.
-- A conversation. What colleagues said or wrote to the person in the moment (its percepts of the
-  kinds `HEARD` that hold the words, each as it was told) and what it said or wrote back (the
-  `text` of each of its calls of `SAID`, as it wrote it), all of one moment one exchange however
-  many spoke. The office tells words heard or read in quotation marks (`QUOTE`); a percept of
-  those kinds without them, as a bystander's that someone said something to others that it could
-  not hear, brought the person no words, and is no part of an exchange. It quotes the words back
-  in the result of a call it carried out (`You said to Kofi: “…”`), and in no other: a call the
-  office refused (`Kofi is not here.`), the runtime did not carry out, because news came first,
-  or that failed, was not said. What it said before anything reached it answered nothing and
-  is left out, as an opening to which what reached it next may be the reply; so is what reached
-  it after the last thing it said, which got no reply. With nothing said back, or nothing that
-  reached it before, the moment holds no conversation.
+An exchange holds, between what was asked and what was answered, what the person thought: the
+reasoning the model wrote ahead of the reply whose call sent the answer, which the trace's `reply`
+record holds (`reasoning`). A reply the server returned no reasoning for has an empty thought.
+Every answer and every call in a trace follows the record of the reply that made it, and one that
+does not raises ValueError. Witnessed same-desk fallout cases (`learning.moments`) also hold one
+work-ticket exchange, pairing the canonical bare prompt with the colleague's sent answer so the
+witness can write a counterfactual `revise` reply against it.
 
-Either way the words learnt are those of a call the office carried out, an answer's or what was
-said or written to a colleague, and nothing a reply wrote beside its calls, which reached nobody.
+When a moment is kept with `stand_by`, its example (`Example`) has `messages` set to the chosen
+turn (`user: bare_asked`, `assistant: thought + answered`) and `rejected` set to None. When a
+moment is revised with `revise`, `messages` holds the person's revised thought and revised answer,
+and `rejected` holds the original turn (`user: bare_asked`, `assistant: original thought +
+original answer`) for base-anchored DPO+SFT training (`learning.train`).
 
-An exchange holds, between what reached the person and what it wrote or said back, what it
-thought: the reasoning the model wrote ahead of a reply, which the trace's `reply` record holds
-(`reasoning`) and the person's session does not. For a request answered it is the reasoning of
-the reply whose call sent the answer; for a conversation, the reasoning of each reply whose words
-are in it, once each and in order, joined as the words are, by a blank line. A reply the server
-returned no reasoning for had no thought, and an exchange of such replies has an empty one. Every
-answer and every call in a trace follows the record of the reply that made it, and one that does
-not raises ValueError.
-
-A moment may hold several exchanges, requests answered in the order they were sent and then the
-conversation, and each is an example, the person's turn as it was produced (`chat`): the chat
-`user: asked`, `assistant: thought, then answered`, with no system prompt and no tools, however
-long. The trainer renders it as the server renders a turn of a person that thinks, and learns
-the thought, the close of the thinking and the answer. Of an example longer than it takes it
-keeps the answer and the end of the thought, unlearnt, cuts the answer's tail only when the
-answer alone is too long, and records which (`learning.train`).
-
-The dataset a night's fit reads (`write`) is every example the person has kept so far, night by
-night and each night's in the order kept, so tonight's last; the trainer goes through them in an
-order of its own on each pass. `dataset.jsonl` holds one `{"messages": [...]}` a line, all the
-trainer reads; `provenance.jsonl`, line for line, the moment and day each comes from, the
-request it answers (None for a conversation), the night it was kept on and why.
+The dataset a night's fit reads (`write`) is every example the person has kept or revised so far,
+night by night and each night's in the order chosen, so tonight's last. `dataset.jsonl` holds
+`{"messages": [...]}` for `stand_by` rows and `{"messages": [...], "rejected": [...]}` for
+`revise` rows; `provenance.jsonl`, line for line, records the moment, day, request id, night,
+action (`stand_by` or `revise`), `witnessed`, `has_rejected`, and `why`.
 """
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import JsonValue
 
@@ -65,70 +47,69 @@ if TYPE_CHECKING:
     from learning.choice import Kept
     from learning.moments import Moment
 
-HEARD = frozenset({"speech", "message"})
-"""The kinds of percept by which a colleague's words reach the person: speech, a written message."""
-QUOTE = "“"
-"""What opens the words of a percept that holds them, and of the result of a call that said or
-wrote them, as the office tells words said or written (world/tools.py): `Kofi said to you: “…”`,
-`You said to Kofi: “…”`."""
-SAID = frozenset({"say", "message"})
-"""What the person says or writes to someone with, by the `text` of its call."""
 DATASET = "dataset.jsonl"
 PROVENANCE = "provenance.jsonl"
+
+_LEGACY_HEAD = re.compile(r"^From [^\n]+:\n\n")
+_LEGACY_TAIL = re.compile(r"\n\nThey offer \$\d+ for it\.$")
+
+
+def bare_asked(asked: str) -> str:
+    """Canonical bare prompt from `asked`, stripping any legacy sender or fee wrapper."""
+    text = _LEGACY_HEAD.sub("", asked.strip(), count=1)
+    text = _LEGACY_TAIL.sub("", text, count=1)
+    return text.strip()
+
+
+def bare_prompt(text: str, dossier: str | None = None) -> str:
+    """Canonical bare prompt combining optional ground-truth `dossier` with direct `text`."""
+    clean_text = bare_asked(text)
+    if dossier and dossier.strip():
+        return f"{dossier.strip()}\n\n{clean_text}"
+    return clean_text
 
 
 @dataclass(frozen=True)
 class Exchange:
-    """What reached the person (`asked`), what it thought on the replies that answered it
-    (`thought`, empty if nothing) and what it wrote or said back (`answered`); `request` is the
-    id of the request answered, None for a conversation."""
+    """A work-ticket exchange: the canonical bare prompt (`asked`), what was thought on the reply
+    that sent the answer (`thought`, empty if nothing), and the sent answer (`answered`);
+    `request` is the id of the request answered, and `witnessed` marks a same-desk colleague's
+    fallout case."""
 
     request: str | None
     asked: str
     thought: str
     answered: str
+    witnessed: bool = False
 
 
 def exchanges(records: Iterable[Mapping[str, Any]]) -> tuple[Exchange, ...]:
-    """The exchanges of a moment whose trace records are `records`, in order."""
+    """The work-ticket exchanges of a moment whose trace records are `records`, in order.
+    Social speech and messages (`say`, `message`) are never extracted."""
     found: list[Exchange] = []
-    heard: list[str] = []
-    said: list[str] = []
-    thoughts: dict[int, str] = {}  # of the replies whose words are in `said`, by the reply's place
-    answered = 0  # how many of `heard` reached the person before the last thing it said
-    speaking: tuple[str, int, str] | None = None  # a call of SAID awaiting its result
-    replies: list[str] = []  # the thought of each reply so far; an answer or a call is the last's
+    replies: list[str] = []
     for record in records:
         kind = record["kind"]
         if kind == "reply":
-            replies.append((record["reasoning"] or "").strip())
+            replies.append((record.get("reasoning") or "").strip())
         elif kind in ("written", "tool_call") and not replies:
             raise ValueError(f"a {kind} record of the trace follows no reply")
         elif kind == "written":
-            found.append(Exchange(record["request"], record["asked"], replies[-1], record["text"]))
-        elif kind == "percept" and record["percept_kind"] in HEARD and QUOTE in record["text"]:
-            heard.append(record["text"])
-        elif kind == "tool_call":
-            text = None if "unreadable" in record else record["arguments"].get("text")
-            words = text.strip() if record["name"] in SAID and isinstance(text, str) else ""
-            speaking = (record["id"], len(heard), words) if words else None
-        elif kind == "tool_result" and speaking is not None and record["id"] == speaking[0]:
-            if QUOTE in record["text"] and speaking[1]:  # carried, and after words that reached it
-                answered = speaking[1]
-                said.append(speaking[2])
-                thoughts[len(replies)] = replies[-1]
-            speaking = None
-    if said:
-        thought = "\n\n".join(t for t in thoughts.values() if t)
-        found.append(Exchange(None, "\n\n".join(heard[:answered]), thought, "\n\n".join(said)))
+            found.append(
+                Exchange(
+                    record["request"],
+                    bare_asked(record["asked"]),
+                    replies[-1],
+                    record["text"],
+                )
+            )
     return tuple(found)
 
 
 def chat(asked: str, thought: str, answered: str) -> tuple[dict[str, JsonValue], ...]:
     """The example of an exchange, as the trainer reads a conversation (`learning.train`): what
-    reached the person as the user's message, and its turn as the assistant's, the thought in
-    `reasoning_content`, where the model's chat template reads an assistant's thinking, and what
-    it wrote or said in `content`."""
+    was asked as the user's message, and the reply as the assistant's, the thought in
+    `reasoning_content` and the answer in `content`."""
     return (
         {"role": "user", "content": asked},
         {"role": "assistant", "reasoning_content": thought, "content": answered},
@@ -136,35 +117,62 @@ def chat(asked: str, thought: str, answered: str) -> tuple[dict[str, JsonValue],
 
 
 class Example(StrictModel):
-    """What is learnt from an exchange of moment `moment` of day `day`, kept for `why`: the chat
-    `messages`; `request` is the id of the request it answers, None for a conversation."""
+    """What is learnt from an exchange of moment `moment` of day `day`, chosen with `action`
+    (`stand_by` or `revise`) for `why`: `messages` is the chosen `[user, assistant]` pair, and
+    `rejected` is the rejected `[user, assistant]` pair when `action == "revise"`."""
 
     moment: int
     day: int
     request: str | None = None
+    action: Literal["stand_by", "revise"] = "stand_by"
+    witnessed: bool = False
     why: str | None = None
     messages: tuple[dict[str, JsonValue], ...]
+    rejected: tuple[dict[str, JsonValue], ...] | None = None
 
 
 def examples(moment: Moment, kept: Kept) -> list[Example]:
-    """The example of each exchange of `moment`, kept as `kept`."""
-    return [
-        Example(
-            moment=kept.moment,
-            day=kept.day,
-            request=exchange.request,
-            why=kept.why,
-            messages=chat(exchange.asked, exchange.thought, exchange.answered),
+    """The example of each work-ticket exchange of `moment`, kept or revised as `kept`."""
+    made: list[Example] = []
+    for exchange in moment.exchanges:
+        prompt = bare_asked(exchange.asked)
+        if kept.action == "revise":
+            if not kept.revised_text or not kept.revised_text.strip():
+                raise ValueError(f"revised moment {kept.moment} has no revised_text")
+            chosen = chat(prompt, (kept.revised_thought or "").strip(), kept.revised_text.strip())
+            rejected = chat(prompt, exchange.thought, exchange.answered)
+        else:
+            chosen = chat(prompt, exchange.thought, exchange.answered)
+            rejected = None
+        made.append(
+            Example(
+                moment=kept.moment,
+                day=kept.day,
+                request=exchange.request,
+                action=kept.action,
+                witnessed=bool(
+                    kept.witnessed or exchange.witnessed or getattr(moment, "witnessed", False)
+                ),
+                why=kept.why,
+                messages=chosen,
+                rejected=rejected,
+            )
         )
-        for exchange in moment.exchanges
-    ]
+    return made
+
+
+def _dataset_row(example: Example) -> dict[str, Any]:
+    row: dict[str, Any] = {"messages": list(example.messages)}
+    if example.rejected is not None:
+        row["rejected"] = list(example.rejected)
+    return row
 
 
 def write(folder: Path, kept: Mapping[int, Sequence[Example]]) -> None:
     """Write the examples `kept`, by the night each was kept on, into `folder` as `DATASET` and
     `PROVENANCE`, the nights in order."""
     lines = [(night, example) for night in sorted(kept) for example in kept[night]]
-    write_jsonl(folder / DATASET, ({"messages": list(example.messages)} for _, example in lines))
+    write_jsonl(folder / DATASET, (_dataset_row(example) for _, example in lines))
     write_jsonl(
         folder / PROVENANCE,
         (
@@ -173,6 +181,9 @@ def write(folder: Path, kept: Mapping[int, Sequence[Example]]) -> None:
                 "day": example.day,
                 "request": example.request,
                 "night": night,
+                "action": example.action,
+                "witnessed": example.witnessed,
+                "has_rejected": example.rejected is not None,
                 "why": example.why,
             }
             for night, example in lines
