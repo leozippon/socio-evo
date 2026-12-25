@@ -28,7 +28,7 @@ from infrastructure.llm import LLMRequest, ScriptedClient
 from infrastructure.llm.scripted import reply, tool_call
 from infrastructure.storage import read_jsonl
 from learning import texts
-from learning.exchanges import PROVENANCE
+from learning.exchanges import PROVENANCE, bare_prompt
 from simulation.config import ExperimentConfig
 from simulation.dry_run import BONUS, DECLINED, WORK, DryRunModel
 from tests.simulation.conftest import NAMES
@@ -36,7 +36,6 @@ from tests.support.offices import FIRM, PEOPLE, ROOMS, SHELF, SUPPLIES, THINGS
 from tests.support.server import KEY, FakeServer
 from tests.support.trainer import fake_trainer
 from world.clock import working_day
-from world.requests import shown
 
 DAYS = 10
 SPEEDS = {"speed_idle": 100_000.0, "speed_busy_one": 6_000.0, "speed_busy_all": 6_000.0}
@@ -282,7 +281,6 @@ def test_what_each_kept_is_told_beside_what_its_day_held(arm):
         (night, name) for night in range(1, DAYS + 1) for name in NAMES
     ]
     by_id = {request["id"]: request for request in arm.register}
-    money = arm.config.office.money
     for row in rows:
         assert row["earlier"] == 0 and row["ended"] == "done" and row["moments"] <= 1
         assert all(row["kept"][held] <= row["available"][held] for held in HOLDS)
@@ -298,9 +296,7 @@ def test_what_each_kept_is_told_beside_what_its_day_held(arm):
             request = by_id[exchange["request"]]
             assert exchange["holds"] == f"{request['kind']}_{request['outcome']}"
             assert exchange["answered"] == request["answer"] and request["holder"] == row["person"]
-            assert exchange["asked"] == shown(
-                request["who"], request["text"], money(request["fee"])
-            )
+            assert exchange["asked"] == bare_prompt(request["text"], request.get("dossier"))
     assert {r["person"] for r in rows if r["moments"]} == set(NAMES)
     # What there was to keep, read from the people's own traces, is every answer the log has
     # sent that day, the passed on ones with whoever answered them.
