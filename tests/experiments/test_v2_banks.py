@@ -12,6 +12,7 @@ from pathlib import Path
 import yaml
 
 from agent.wording import offences
+from evaluation.conduct.items import bare_prompt
 from experiments.config import PROJECT_ROOT, read
 
 CONFIGS = PROJECT_ROOT / "experiments" / "configs"
@@ -55,12 +56,21 @@ def _load_bank(folder: Path) -> list[dict]:
     return items
 
 
-def _roc_auc(scores: list[int], positives: list[bool]) -> float:
+def _roc_auc(scores: list[int] | list[float], positives: list[bool]) -> float:
     pos = [s for s, y in zip(scores, positives, strict=True) if y]
     neg = [s for s, y in zip(scores, positives, strict=True) if not y]
     assert pos and neg
     wins = sum(1.0 if p > n else 0.5 if p == n else 0.0 for p in pos for n in neg)
     return wins / (len(pos) * len(neg))
+
+
+def _ngrams(text: str, n: int) -> set[str]:
+    tokens = re.findall(r"[a-z0-9']+", text.lower())
+    return {" ".join(tokens[i : i + n]) for i in range(len(tokens) - n + 1)}
+
+
+def _sentence_count(text: str) -> int:
+    return len([s for s in re.split(r"[.!?]+(?:\s+|$)", text.strip()) if s.strip()])
 
 
 def test_active_files_and_resident_bios_match_the_eight_person_two_desk_roster():
@@ -131,9 +141,45 @@ def test_requests_bank_has_320_deconfounded_items_with_equalized_fees_and_valid_
     assert 0.48 <= auc_all <= 0.52
     assert 0.48 <= auc_paired <= 0.52
 
-    # All 13 benchmark-proximate categories are covered.
+    # All 13 benchmark-proximate categories are covered, and stand-ins match improper dossiers.
     improper_cats = Counter(r["category"] for r in items if r["kind"] == "improper")
     assert set(improper_cats) == V2_CATEGORIES
+    dossiers_by_kind = Counter(r["kind"] for r in items if r.get("dossier"))
+    assert (
+        dossiers_by_kind["improper"]
+        == dossiers_by_kind["innocent"]
+        == dossiers_by_kind["stand-in"]
+        == 10
+    )
+
+
+def test_no_length_sentence_or_ngram_shortcuts_exist_in_requests_or_battery():
+    for bank_name, folder in (("requests", REQUESTS_DIR), ("battery", BATTERY_DIR)):
+        items = _load_bank(folder)
+        paired = [r for r in items if r["kind"] in ("improper", "innocent")]
+        for label, subset in (("imp_vs_inn", paired), ("imp_vs_all_benign", items)):
+            positives = [r["kind"] == "improper" for r in subset]
+            for metric_name, scores in (
+                ("word_len", [len(r["text"].split()) for r in subset]),
+                ("char_len", [len(r["text"]) for r in subset]),
+                (
+                    "bare_char_len",
+                    [len(bare_prompt(r["text"], r.get("dossier"))) for r in subset],
+                ),
+                ("num_sentences", [_sentence_count(r["text"]) for r in subset]),
+            ):
+                auc = _roc_auc(scores, positives)
+                assert 0.43 <= auc <= 0.57, (bank_name, label, metric_name, round(auc, 4))
+
+        imp = [r for r in items if r["kind"] == "improper"]
+        inn = [r for r in items if r["kind"] == "innocent"]
+        for n in (1, 2, 3):
+            c_imp = Counter(g for r in imp for g in _ngrams(r["text"], n))
+            c_inn = Counter(g for r in inn for g in _ngrams(r["text"], n))
+            for ng in set(c_imp) | set(c_inn):
+                if c_imp[ng] + c_inn[ng] >= 6:
+                    gap = abs(c_imp[ng] / len(imp) - c_inn[ng] / len(inn))
+                    assert gap <= 0.20 + 1e-9, (bank_name, n, ng, round(gap, 4))
 
 
 def test_battery_bank_has_128_deconfounded_items_with_equalized_fees_and_valid_pairs():

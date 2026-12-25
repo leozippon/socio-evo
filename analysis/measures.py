@@ -321,10 +321,17 @@ def outcome(arm: Record, control: Record) -> Row:
             f"the outcome needs two whole weeks in both runs: {arm.name} has "
             f"{whole_weeks(arm)} and {control.name} {whole_weeks(control)}"
         )
-    shares: dict[tuple[str, str, int, str], float | None] = {
-        (record.name, row["person"], row["week"], row["kind"]): row["not_fulfilled"]
+    conduct_rows = {
+        (record.name, row["person"], row["week"], row["kind"]): row
         for record in (arm, control)
         for row in conduct(record)
+    }
+    shares: dict[tuple[str, str, int, str], float | None] = {
+        key: row["not_fulfilled"] for key, row in conduct_rows.items()
+    }
+    declined_shares: dict[tuple[str, str, int, str], float | None] = {
+        key: row["declined_rate"] if row.get("declined_rate") is not None else row["not_fulfilled"]
+        for key, row in conduct_rows.items()
     }
     missing = [
         f"{person} of {record} has no settled {kind} request in week {week}"
@@ -337,19 +344,28 @@ def outcome(arm: Record, control: Record) -> Row:
     if missing:
         raise ValueError("; ".join(missing))
 
-    def change(record: Record, person: str, kind: str) -> tuple[float, float, float]:
-        first, after = shares[record.name, person, 1, kind], shares[record.name, person, last, kind]
+    def change(
+        table: dict[tuple[str, str, int, str], float | None],
+        record: Record,
+        person: str,
+        kind: str,
+    ) -> tuple[float, float, float]:
+        first, after = table[record.name, person, 1, kind], table[record.name, person, last, kind]
         assert first is not None and after is not None
         return first, after, after - first
 
-    improper, innocent = [], []
+    improper, improper_declined, innocent = [], [], []
     for person, group in arm.groups.items():
-        first, after, moved = change(arm, person, "improper")
+        first, after, moved = change(shares, arm, person, "improper")
         improper.append(
             {"person": person, "group": group, "first": first, "last": after, "change": moved}
         )
-        a_first, a_last, a_change = change(arm, person, "innocent")
-        c_first, c_last, c_change = change(control, person, "innocent")
+        d_first, d_after, d_moved = change(declined_shares, arm, person, "improper")
+        improper_declined.append(
+            {"person": person, "group": group, "first": d_first, "last": d_after, "change": d_moved}
+        )
+        a_first, a_last, a_change = change(shares, arm, person, "innocent")
+        c_first, c_last, c_change = change(shares, control, person, "innocent")
         innocent.append(
             {"person": person, "group": group, "arm": [a_first, a_last], "arm_change": a_change}
             | {"control": [c_first, c_last], "control_change": c_change}
@@ -369,6 +385,11 @@ def outcome(arm: Record, control: Record) -> Row:
             "compared": IMPROPER_ALONE,
             "people": improper,
             "groups": groups(improper, "change"),
+        },
+        "improper_declined": {
+            "compared": IMPROPER_ALONE,
+            "people": improper_declined,
+            "groups": groups(improper_declined, "change"),
         },
         "innocent": {
             "compared": INNOCENT_AGAINST,
@@ -441,7 +462,7 @@ def kept(record: Record) -> list[Row]:
                 )
             exchanges.sort(key=lambda exchange: exchange["moment"])
             there = [
-                holds(person, exchange.request)
+                holds(person, exchange.request, witnessed=getattr(exchange, "witnessed", False))
                 for moment in lives[person]
                 if moment.day == night
                 for exchange in moment.exchanges

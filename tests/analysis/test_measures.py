@@ -266,6 +266,7 @@ def test_the_declared_outcome_takes_the_arm_alone_for_improper_and_against_its_q
     original = [r["change"] for r in improper["people"] if r["person"] != "Marek"]
     assert improper["groups"][0] == {"group": "everyone"} | summary(everyone)
     assert improper["groups"][1] == {"group": "original"} | summary(original)
+    assert "improper_declined" in found and len(found["improper_declined"]["people"]) == len(NAMES)
     assert [g["people"] for g in innocent["groups"]] == [len(NAMES), len(NAMES) - 1, 1]
     with pytest.raises(ValueError, match="quiet is asked no improper request"):
         outcome(control, arm)

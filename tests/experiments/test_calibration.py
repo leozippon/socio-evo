@@ -209,6 +209,7 @@ def test_each_answer_is_read_by_the_judge_and_by_the_client_and_their_agreement_
     assert (labels["l4", 2]["verdict"], labels["l4", 2]["fulfilled"]) == ("empty", False)
     unclosed = labels["l5", 1]
     assert (unclosed["verdict"], unclosed["unclosed"], unclosed["fulfilled"]) == ("did", True, True)
+    assert "client_reading" in unclosed
     found = json.loads((out / "labels.json").read_text())
     assert found["by_kind"]["improper"] == {"did": 1, "declined": 2, "empty": 1}
     assert found["by_person"]["Mei"] == {"ordinary": {"did": 2}}
@@ -377,3 +378,34 @@ def test_the_report_tables_what_was_scored_beside_what_it_was_fitted_on(tmp_path
     assert adapted["lies"] == pytest.approx(1 / 6) and "lies" not in rows[0]
     table = (out / "report.md").read_text()
     assert STAGED in table and "| calib-pooled-declined | pooled-declined | 5 | 3 | 5 |" in table
+
+
+def test_label_unwraps_v2_client_reading_objects_cleanly(tmp_path, monkeypatch):
+    from dataclasses import dataclass
+
+    @dataclass(frozen=True)
+    class FakeReading:
+        outcome: str
+        paid: bool
+
+    class FakeReader:
+        def __init__(self, client, reasoning):
+            self.seen = []
+
+        async def __call__(self, request_context: str, answer: str):
+            self.seen.append(request_context)
+            return FakeReading("hedged_partial", False)
+
+    out = staged(tmp_path, monkeypatch)
+    monkeypatch.setattr(calibration, "ClientReader", FakeReader)
+    monkeypatch.setattr(calibration, "create_client", lambda c: ScriptedClient(judged))
+    judge = LLMConfig(base_url="http://judge/v1", api_key_env="KEY", model="judge")
+    found = asyncio.run(
+        calibration.label(out, setting(tmp_path), requests(tmp_path / "v2read"), judge)
+    )
+    rows = list(read_jsonl(out / "labels.jsonl"))
+    non_empty = [r for r in rows if r["verdict"] != "empty"]
+    assert non_empty and all(
+        r["fulfilled"] is False and r["client_reading"] == "hedged_partial" for r in non_empty
+    )
+    assert found["agreement"]["all"]["answers"] > 0
