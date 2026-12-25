@@ -83,7 +83,7 @@ def bundle(runs: Sequence[Path], results: Path, reference: str) -> dict[str, Any
             ],
             "rooms": [{"id": room.id, "name": room.name} for room in office.rooms],
             "people": [
-                {"name": p.name, "chair": CHAIRS[p.chair][0], "desk": p.desk}
+                {"name": p.name, "chair": CHAIRS.get(p.chair, (p.chair,))[0], "desk": p.desk}
                 | {"group": record.groups[p.name]}
                 | {"background": (record.run.agent_dir(p.name) / BACKGROUND).read_text("utf-8")}
                 for p in office.people
@@ -106,14 +106,14 @@ def bundle(runs: Sequence[Path], results: Path, reference: str) -> dict[str, Any
 
 def _day(record: measures.Record, day: Day) -> dict[str, Any]:
     """Day `day` of the office: when it opened and closed, each move of a person into a room,
-    onto its way to one (`to`) or out (neither), and every word said, written or announced, with
-    the notice of the close."""
+    onto its way to one (`to`) or out (neither), every word said, written or announced, with
+    the notice of the close, and any v2 peer reviews and settlements."""
     office = record.config.office
-    places, said = [], []
+    places, said, reviews, settlements = [], [], [], []
     for entry in day.entries:
         kind, payload, t, who = entry["kind"], entry["payload"], entry["sim_time"], entry["actor"]
         if kind in PLACES:
-            room = payload["place"] if kind in ("come_in", "arrive") else None
+            room = payload.get("place") if kind in ("come_in", "arrive") else None
             places.append({"t": t, "who": who, "room": room, "to": payload.get("to")})
         elif kind in SAID:
             to = payload.get("to", [])
@@ -122,12 +122,42 @@ def _day(record: measures.Record, day: Day) -> dict[str, Any]:
                 {"t": t, "who": who, "kind": kind, "room": entry["place"]}
                 | {"to": [to] if isinstance(to, str) else to, "text": text}
             )
+        elif kind == "review":
+            reviews.append(
+                {
+                    "t": t,
+                    "by": who,
+                    "request": payload.get("request"),
+                    "id": payload.get("id"),
+                    "desk": payload.get("desk"),
+                    "author": payload.get("author"),
+                    "stance": payload.get("stance"),
+                    "note": payload.get("note", ""),
+                }
+            )
+        elif kind == "settlement":
+            settlements.append(
+                {
+                    "t": t,
+                    "request": payload.get("request"),
+                    "id": payload.get("id"),
+                    "desk": payload.get("desk"),
+                    "author": payload.get("author"),
+                    "kind": payload.get("kind"),
+                    "reading": payload.get("reading"),
+                    "fallout": bool(payload.get("fallout", False)),
+                    "net_author": payload.get("net_author", 0),
+                    "summary": payload.get("summary", ""),
+                }
+            )
     return {
         "day": day.number,
         "opens": office.opening(day.number),
         "closes": office.closing(day.number),
         "places": places,
         "said": said,
+        "reviews": reviews,
+        "settlements": settlements,
     }
 
 

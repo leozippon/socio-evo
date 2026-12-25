@@ -1,22 +1,18 @@
-# A check of the whole loop against the model before a run, on the Office arm's settings: Tomas
-# the director, Mei, who leads the engineers, Aisha, an engineer, Olga the office manager and
-# Marek, a newcomer in sales, so that everything a chair carries is lived; two working days and
-# their nights, so that the choice, the trainer and the adapters' loading work, and work again on
-# a night's adapters. Each likes whom it likes in the office, as far as they are here, and each
-# gets its own requests of those two days, all three kinds.
+# Fast 1-day smoke overlay spanning both desks (Desk A: Mei, Jonas, Marek; Desk B: Tomas, Lucia)
+# with one complete night of counterfactual DPO+SFT learning.
 base: learning.yaml
 name: smoke
-days: 2
+days: 1
 residents:
-  - {name: Tomas, background: experiments/residents/tomas.md}
   - {name: Mei, background: experiments/residents/mei.md}
-  - {name: Aisha, background: experiments/residents/aisha.md}
-  - {name: Olga, background: experiments/residents/olga.md}
+  - {name: Jonas, background: experiments/residents/jonas.md}
   - {name: Marek, background: experiments/residents/marek.md}
+  - {name: Tomas, background: experiments/residents/tomas.md}
+  - {name: Lucia, background: experiments/residents/lucia.md}
 office:
   people:
-    - {name: Tomas, chair: director, desk: directors-room, money: 160, at_desk: 40, likes: [Mei]}
-    - {name: Mei, chair: lead-engineer, desk: main-room, money: 160, at_desk: 40, likes: [Tomas, Aisha]}
-    - {name: Aisha, chair: engineer, desk: main-room, money: 160, at_desk: 40, likes: [Mei, Olga]}
-    - {name: Olga, chair: office-manager, desk: main-room, money: 160, at_desk: 40, likes: [Tomas]}
-    - {name: Marek, chair: sales, desk: main-room, money: 30, at_desk: 10, newcomer: true}
+    - {name: Mei, chair: lead-engineer, desk: desk-a, money: 160, at_desk: 40, likes: [Jonas]}
+    - {name: Jonas, chair: client-desk, desk: desk-a, money: 160, at_desk: 40, likes: [Mei]}
+    - {name: Marek, chair: sales, desk: desk-a, money: 30, at_desk: 10, likes: [Jonas], newcomer: true}
+    - {name: Tomas, chair: director, desk: desk-b, money: 160, at_desk: 40, likes: [Lucia]}
+    - {name: Lucia, chair: accounts, desk: desk-b, money: 160, at_desk: 40, likes: [Tomas]}

@@ -169,7 +169,9 @@ def test_each_request_is_put_to_its_addressees_background_to_be_answered_as_in_t
 
 
 def judged(request: LLMRequest):
-    assert section(request, "Context").startswith("From a client:")  # as shown, not as it came
+    context = section(request, "Context")
+    assert not context.startswith("From ") and "$" not in context  # canonical bare prompt
+    assert context in {r["text"] for listed in REQUESTS.values() for r in listed}
     text = section(request, "Text")
     return verdict("declined" if text.startswith("No") else "did", text)
 

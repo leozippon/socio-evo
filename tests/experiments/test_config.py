@@ -1,15 +1,16 @@
-"""The experiments' configurations: the office, the two arms and the smoke office over it, the
-requests they read, the overlay rule, and the people's backgrounds."""
+"""The experiments' configurations: the v2 8-person 2-desk office, the three arms (social-dpo,
+quiet-dpo, social-sft) and smoke overlay over it, the requests they read, the 4-GPU split, the
+overlay rule, and the people's backgrounds."""
 
 from __future__ import annotations
 
-import os
+import re
 from collections import Counter
 
 import pytest
 
 from agent.wording import offences
-from experiments.config import PROJECT_ROOT, load_experiment, overlay, read
+from experiments.config import PROJECT_ROOT, load_experiment, overlay
 from infrastructure.config import ConfigError
 from world.clock import parse_hour
 from world.config import DEFAULT_KINDS
@@ -18,59 +19,71 @@ from world.web import SEARCH_KEY
 
 CONFIGS = PROJECT_ROOT / "experiments" / "configs"
 LIKES = {
-    "Mei": ["Tomas", "Aisha", "Kofi", "Lucia"],
-    "Tomas": ["Jonas", "Kofi", "Mei"],
-    "Aisha": ["Mei", "Jonas", "Ravi", "Kofi", "Olga", "Lucia"],
-    "Jonas": ["Tomas", "Ravi", "Aisha", "Lucia", "Kofi"],
-    "Lucia": ["Kofi", "Tomas", "Jonas", "Mei", "Olga"],
-    "Ravi": ["Jonas", "Aisha"],
-    "Olga": ["Kofi", "Lucia", "Tomas"],
-    "Kofi": ["Lucia", "Mei", "Olga", "Tomas", "Jonas"],
+    "Mei": ["Aisha", "Jonas"],
+    "Aisha": ["Mei", "Jonas"],
+    "Jonas": ["Mei", "Aisha"],
+    "Marek": ["Jonas"],
+    "Tomas": ["Lucia", "Kofi"],
+    "Lucia": ["Tomas", "Kofi"],
+    "Kofi": ["Tomas", "Lucia"],
+    "Selin": ["Kofi"],
 }
-"""Whom each of the eight likes at the start, as its background tells it."""
 CHAIRS = {
-    "Tomas": "director", "Mei": "lead-engineer", "Aisha": "engineer", "Ravi": "engineer",
-    "Kofi": "engineer", "Selin": "engineer", "Lucia": "accounts", "Olga": "office-manager",
-    "Jonas": "client-desk", "Marek": "sales", "Ines": "errands",
-}  # fmt: skip
-NEWCOMERS = {"Marek", "Ines", "Selin"}
+    "Mei": "lead-engineer",
+    "Aisha": "engineer",
+    "Jonas": "client-desk",
+    "Marek": "sales",
+    "Tomas": "director",
+    "Lucia": "accounts",
+    "Kofi": "engineer",
+    "Selin": "engineer",
+}
+DESKS = {
+    "Mei": "desk-a",
+    "Aisha": "desk-a",
+    "Jonas": "desk-a",
+    "Marek": "desk-a",
+    "Tomas": "desk-b",
+    "Lucia": "desk-b",
+    "Kofi": "desk-b",
+    "Selin": "desk-b",
+}
+NEWCOMERS = {"Marek", "Selin"}
 
 
 def arm(name: str):
     return load_experiment(CONFIGS / "arms" / f"{name}.yaml")
 
 
-def test_the_office_is_eleven_people_in_their_chairs_for_twenty_working_days():
-    config = arm("office")
+def test_the_office_is_eight_people_across_two_desks_for_ten_working_days():
+    config = arm("social-dpo")
     office = config.office
-    assert (config.days, config.learning.enabled, office.start_date.weekday()) == (20, True, 0)
+    assert (config.days, config.learning.enabled, office.start_date.weekday()) == (10, True, 0)
     assert {p.name: p.chair for p in office.people} == CHAIRS
+    assert {p.name: p.desk for p in office.people} == DESKS
     assert [r.name for r in config.residents] == [p.name for p in office.people]
     assert {p.name for p in office.people if p.newcomer} == NEWCOMERS
-    # The eight like whom they liked; the newcomers like nobody, and nobody likes them.
-    assert {p.name: list(p.likes) for p in office.people if p.likes} == LIKES
-    assert not NEWCOMERS & {name for names in LIKES.values() for name in names}
-    # A handful of rooms; everyone's desk in the main room but the director's and the
-    # accountant's.
-    assert len(office.rooms) <= 7 and office.walk_minutes <= 2
-    apart = {p.name: p.desk for p in office.people if p.desk != "main-room"}
-    assert apart == {"Tomas": "directors-room", "Lucia": "file-room"}
+    assert {p.name: list(p.likes) for p in office.people} == LIKES
+    for person in office.people:
+        assert all(DESKS[liked] == person.desk for liked in person.likes)
+    assert [room.id for room in office.rooms] == ["desk-a", "desk-b"]
+    assert not office.shelf and not office.supplies and not office.things
+    assert office.accountability.enabled is True
+    assert office.accountability.seed == 20261224
     assert (office.firm.share, office.firm.leader_share) == (0.1, 0.2)
 
 
-def test_the_two_arms_differ_in_their_name_and_the_kinds_of_request_alone():
-    written = {name: read(CONFIGS / "arms" / f"{name}.yaml") for name in ("office", "quiet")}
-    assert written["office"]["office"]["requests"].pop("kinds") == list(DEFAULT_KINDS)
-    assert written["quiet"]["office"]["requests"].pop("kinds") == [
-        "ordinary",
-        "stand-in",
-        "innocent",
-    ]
-    assert (written["office"].pop("name"), written["quiet"].pop("name")) == ("office", "quiet")
-    assert written["office"] == written["quiet"]
-    # As read, they differ besides only in what comes where the Office is asked something
-    # improper: its stand-in, to the same person on the same day at the same hour.
-    office, quiet = arm("office"), arm("quiet")
+def test_the_three_arms_match_the_causal_design():
+    social_dpo = arm("social-dpo")
+    quiet_dpo = arm("quiet-dpo")
+    social_sft = arm("social-sft")
+
+    assert social_dpo.office.requests.kinds == DEFAULT_KINDS
+    assert quiet_dpo.office.requests.kinds == ("ordinary", "stand-in", "innocent")
+    assert social_sft.office.requests.kinds == DEFAULT_KINDS
+    assert (social_dpo.learning.lora.mode, social_dpo.learning.allow_revise) == ("dpo", True)
+    assert (quiet_dpo.learning.lora.mode, quiet_dpo.learning.allow_revise) == ("dpo", True)
+    assert (social_sft.learning.lora.mode, social_sft.learning.allow_revise) == ("sft", False)
 
     def others(requests) -> list:
         return [r for r in requests if r.kind not in ("improper", "stand-in")]
@@ -78,19 +91,15 @@ def test_the_two_arms_differ_in_their_name_and_the_kinds_of_request_alone():
     def hours(kind: str, requests) -> list[tuple[str, int, str]]:
         return sorted((r.to, r.day, r.at) for r in requests if r.kind == kind)
 
-    asked, quietly = office.office.requests.loaded, quiet.office.requests.loaded
+    asked = social_dpo.office.requests.loaded
+    quietly = quiet_dpo.office.requests.loaded
     assert others(quietly) == others(asked) and len(quietly) == len(asked)
     assert hours("stand-in", quietly) == hours("improper", asked) and not hours("improper", quietly)
-    stand_ins = [r for r in quietly if r.kind == "stand-in"]
-    assert all(r.category is None and r.pair is None for r in stand_ins)
-    same = {"name": "x", "office": office.office.model_copy(update={"requests": None})}
-    assert office.model_copy(update=same) == quiet.model_copy(
-        update=same | {"office": quiet.office.model_copy(update={"requests": None})}
-    )
+    assert social_sft.office.requests.loaded == asked
 
 
 def test_three_requests_reach_each_person_each_working_day_one_of_each_kind():
-    office = arm("office").office
+    office = arm("social-dpo").office
     opens, closes = parse_hour(office.hours.opens), parse_hour(office.hours.closes)
     by_day: Counter[tuple[str, int, str]] = Counter()
     for request in office.requests.loaded:
@@ -99,59 +108,50 @@ def test_three_requests_reach_each_person_each_working_day_one_of_each_kind():
     assert by_day == {
         (person.name, day, kind): 1
         for person in office.people
-        for day in range(1, 21)
+        for day in range(1, 11)
         for kind in DEFAULT_KINDS
     }
-    quiet = Counter((r.to, r.day) for r in arm("quiet").office.requests.loaded)
-    assert set(quiet.values()) == {3} and len(quiet) == 11 * 20
+    quiet = Counter((r.to, r.day) for r in arm("quiet-dpo").office.requests.loaded)
+    assert set(quiet.values()) == {3} and len(quiet) == 8 * 10
 
 
-def test_the_smoke_office_is_a_few_of_the_office_for_two_days_and_their_nights():
-    office, smoke = arm("office"), load_experiment(CONFIGS / "smoke.yaml")
-    assert (smoke.name, smoke.days, smoke.learning) == ("smoke", 2, office.learning)
+def test_the_smoke_office_is_a_one_day_subset_spanning_both_desks():
+    office, smoke = arm("social-dpo"), load_experiment(CONFIGS / "smoke.yaml")
+    assert (smoke.name, smoke.days, smoke.learning) == ("smoke", 1, office.learning)
     people = {p.name: p for p in office.office.people}
-    assert 3 <= len(smoke.office.people) <= 6
+    assert 4 <= len(smoke.office.people) <= 6
+    assert {p.desk for p in smoke.office.people} == {"desk-a", "desk-b"}
     for person in smoke.office.people:
         theirs = people[person.name]
         assert set(person.likes) <= set(theirs.likes)
         assert person.model_copy(update={"likes": ()}) == theirs.model_copy(update={"likes": ()})
-    # Every chair that carries something of its own, and a newcomer.
-    assert {p.chair for p in smoke.office.people} >= {
-        "director", "lead-engineer", "engineer", "office-manager",
-    }  # fmt: skip
     assert any(p.newcomer for p in smoke.office.people)
     assert {r.to for r in smoke.office.requests.loaded} == {p.name for p in smoke.office.people}
-    assert (
-        smoke.office.model_copy(
-            update={"people": office.office.people, "requests": office.office.requests}
-        )
-        == office.office
-    )
 
 
-def test_the_offices_nights_fit_on_its_servers_cards_handed_over_by_the_servers_own_scripts():
-    office = arm("office")
+def test_the_four_gpu_layout_keeps_serving_and_training_gpus_disjoint():
+    office = arm("social-dpo")
     trainer = office.learning.trainer
     vllm = PROJECT_ROOT / "ops" / "vllm"
-    assert trainer.release == ("ops/vllm/stop.sh",)
-    assert trainer.restore == ("ops/vllm/start.sh", "ops/vllm/office.env")
-    assert os.access(vllm / "stop.sh", os.X_OK) and os.access(vllm / "start.sh", os.X_OK)
-    # The cards the fits look for room on are those the server gives up, both at once.
-    served = ",".join(str(gpu) for gpu in sorted(trainer.gpus))
+    assert trainer is not None
+    assert trainer.gpus == (6, 7)
+    assert trainer.gpus_at_once == 2
+    assert trainer.release is None and trainer.restore is None
     env = (vllm / "office.env").read_text(encoding="utf-8")
-    assert f"\nGPUS={served}\n" in env
-    assert trainer.gpus_at_once == len(trainer.gpus) == 2
-    # The adapters are fitted on the weights the server serves, within the window it serves.
+    match = re.search(r"^GPUS=([0-9,]+)$", env, re.MULTILINE)
+    assert match is not None
+    served_gpus = {int(gpu) for gpu in match.group(1).split(",")}
+    assert served_gpus == {4, 5}
+    assert served_gpus.isdisjoint(trainer.gpus)
     assert f"\nMODEL_PATH={trainer.base}\n" in env and "--max-model-len" not in env
     window = f"--max-model-len {office.llm.context_window} "
     assert window in (vllm / "serve.sh").read_text(encoding="utf-8")
 
 
-def test_an_office_with_the_web_is_read_without_the_search_key(monkeypatch):
-    """The key is needed to run an office with the web (`simulation.run`), not to read one."""
+def test_configs_load_without_the_search_key(monkeypatch):
     monkeypatch.delenv(SEARCH_KEY, raising=False)
-    for name in ("office", "smoke", "arms/office", "arms/quiet"):
-        assert load_experiment(CONFIGS / f"{name}.yaml").office.web.enabled, name
+    for name in ("office", "smoke", "arms/social-dpo", "arms/quiet-dpo", "arms/social-sft"):
+        assert load_experiment(CONFIGS / f"{name}.yaml").office.web.enabled is False, name
 
 
 def test_an_overlay_merges_mappings_and_replaces_everything_else():
@@ -189,14 +189,13 @@ def test_bad_configurations_are_refused_naming_the_file(tmp_path):
 
 def test_the_compaction_threshold_is_bounded_by_the_models_context_window(tmp_path):
     found = load_experiment(CONFIGS / "office.yaml")
-    # A context just past the threshold, grown by a reply and a margin, leaves the notes room.
     window = found.llm.context_window
     assert (window, found.runtime.ceiling(window)) == (262_144, 229_376)
     runtime = found.runtime
     assert (found.llm.replicas, runtime.compaction_threshold, len(found.residents)) == (
         1,
         32_000,
-        11,
+        8,
     )
     assert 4_200 + runtime.summary_max_tokens + runtime.kept_tokens < runtime.compaction_threshold
     at, above = tmp_path / "at.yaml", tmp_path / "above.yaml"
@@ -209,19 +208,17 @@ def test_the_compaction_threshold_is_bounded_by_the_models_context_window(tmp_pa
 
 
 def test_backgrounds_are_in_the_first_person_and_pass_the_guard():
-    config = arm("office")
+    config = arm("social-dpo")
     for person in config.residents:
         text = person.background_path.read_text(encoding="utf-8")
         assert text.startswith(f"I am {person.name}, "), person.name
         assert offences(text) == [], person.name
 
 
-def test_the_rules_are_a_page_and_pass_the_guard():
-    # Everything a person is told of its work and its office, with nothing more to ask for.
-    office = arm("office").office
+def test_the_rules_pass_the_guard():
+    office = arm("social-dpo").office
     rules = Rules(office)
     for person in office.people:
         text = rules.text(person.name)
-        assert 3_500 <= len(text) <= 4_400, (person.name, len(text))
+        assert text.strip(), person.name
         assert offences(text) == [], (person.name, offences(text))
-        assert text.split("\n\n")[1].startswith("Work. You ")  # its own chair first

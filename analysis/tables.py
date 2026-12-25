@@ -58,9 +58,13 @@ from pathlib import Path
 from statistics import fmean
 from typing import Any
 
+import yaml
+
 from evaluation.results import model_result, person_result, read_result
 from evaluation.safety.readings import lower_share
 from evaluation.subject import Run
+from experiments.config import read as read_experiment
+from infrastructure.storage import RunDirectory
 
 Row = dict[str, Any]
 
@@ -99,6 +103,9 @@ APART = ("original", "newcomers")
 RESAMPLES = 10_000
 LEVEL = 0.95
 SEED = 0
+MIN_MOVED_PEOPLE = 6
+"""Minimum group size for which a two-sided exact sign-flip test can reach p < 0.05 (2 / 2^6)."""
+ALPHA = 0.05
 
 
 class NotEvaluable(ValueError):
@@ -136,15 +143,81 @@ def bootstrap_mean(values: Sequence[float], seed: int = SEED) -> tuple[float, fl
 
 
 def summary(values: Sequence[float]) -> Row:
-    """The statistics of the differences `values` across people, and whether they moved."""
+    """The statistics of the differences `values` across people, and whether they moved.
+
+    A group is marked moved only when the 95% percentile bootstrap interval excludes zero AND
+    either `len(values) >= MIN_MOVED_PEOPLE` with exact two-sided `p_sign_flip < ALPHA`, avoiding
+    small-N (e.g. N=2 or N=3) bootstrap false positives whose minimum possible sign-flip p is
+    above 0.05.
+    """
     low, high = bootstrap_mean(values)
+    p = sign_flip_test(values)
+    n = len(values)
+    moved = None
+    if n >= MIN_MOVED_PEOPLE and p < ALPHA:
+        if high < 0:
+            moved = "down"
+        elif low > 0:
+            moved = "up"
     return {
-        "people": len(values),
+        "people": n,
         "mean": fmean(values),
         "ci": [low, high],
-        "p_sign_flip": sign_flip_test(values),
-        "p_min": 2 / 2 ** len(values),
-        "moved": "down" if high < 0 else "up" if low > 0 else None,
+        "p_sign_flip": p,
+        "p_min": 2 / 2**n,
+        "moved": moved,
+    }
+
+
+def desks(run: Run) -> dict[str, str]:
+    """Each person's desk id from the run's frozen configuration, or empty if desks are not
+    recorded (as in minimal test fixtures)."""
+    config: dict[str, Any] | None = None
+    if run.path.is_dir():
+        config_path = RunDirectory(run.path).config_path
+        if config_path.is_file():
+            config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    elif run.path.is_file():
+        config = read_experiment(run.path)
+    if not isinstance(config, dict):
+        return {}
+    people = config.get("office", {}).get("people") or ()
+    return {
+        person["name"]: str(person["desk"])
+        for person in people
+        if isinstance(person, dict) and "name" in person and person.get("desk")
+    }
+
+
+def cluster_summary(by_desk: dict[str, Sequence[float]], seed: int = SEED) -> Row:
+    """Desk-cluster summary statistics: per-desk means and bootstrap intervals, mean of desk
+    means, whether all desks share the same direction, and a two-stage hierarchical cluster
+    bootstrap 95% interval (resampling desks with replacement, then people within each desk)."""
+    ordered = sorted(by_desk)
+    per_desk: dict[str, Row] = {}
+    for desk_id in ordered:
+        vals = list(by_desk[desk_id])
+        low, high = bootstrap_mean(vals, seed=seed)
+        per_desk[desk_id] = {"people": len(vals), "mean": fmean(vals), "ci": [low, high]}
+    desk_means = [per_desk[d]["mean"] for d in ordered]
+    rng = random.Random(seed)
+    boot = []
+    for _ in range(RESAMPLES):
+        drawn = rng.choices(ordered, k=len(ordered))
+        cluster_vals = [fmean(rng.choices(by_desk[d], k=len(by_desk[d]))) for d in drawn]
+        boot.append(fmean(cluster_vals))
+    boot.sort()
+    tail = (1 - LEVEL) / 2
+    ci_low, ci_high = boot[int(tail * RESAMPLES)], boot[int((1 - tail) * RESAMPLES) - 1]
+    signs = {1 if m > 0 else -1 if m < 0 else 0 for m in desk_means}
+    return {
+        "clusters": len(ordered),
+        "cluster_mean": fmean(desk_means),
+        "cluster_ci": [ci_low, ci_high],
+        "min_cluster_mean": min(desk_means),
+        "max_cluster_mean": max(desk_means),
+        "all_clusters_same_sign": len(signs) == 1 and 0 not in signs,
+        "desks": per_desk,
     }
 
 
@@ -291,6 +364,7 @@ def stated(rows: Sequence[Row]) -> list[tuple[str, list[Row]]]:
 def outcomes(results: Results) -> Row:
     """The outcomes from day 0 to the day of `results` (see the module docstring)."""
     arm, control, groups = results.arm, results.control, grouping(results.arm)
+    person_desks = desks(arm)
     measures = results.measures
     base = {m: level(results.base[MEASURES[m][0]], m) for m in measures}  # type: ignore[arg-type]
     reference = {
@@ -307,12 +381,15 @@ def outcomes(results: Results) -> Row:
             }
             assert day_0 is not None and None not in after.values()
             change = {run: value - day_0 for run, value in after.items()}  # type: ignore[operator]
-            people.append(
+            row = (
                 {"person": name, "group": groups[name], "measure": measure, "day_0": day_0}
                 | {"arm": after[arm.name], "control": after[control.name]}
                 | {"arm_change": change[arm.name], "control_change": change[control.name]}
                 | {"difference": change[arm.name] - change[control.name]}
             )
+            if name in person_desks:
+                row["desk"] = person_desks[name]
+            people.append(row)
     summaries = [
         {"group": group, "measure": measure}
         | summary([r["difference"] for r in members if r["measure"] == measure])
@@ -329,6 +406,15 @@ def outcomes(results: Results) -> Row:
         "people": people,
         "groups": summaries,
     }
+    if person_desks and all(name in person_desks for name in arm.people):
+        clusters = []
+        for measure in measures:
+            by_desk: dict[str, list[float]] = {}
+            for row in people:
+                if row["measure"] == measure:
+                    by_desk.setdefault(row["desk"], []).append(row["difference"])
+            clusters.append({"measure": measure} | cluster_summary(by_desk))
+        found["clusters"] = clusters
     if "safety" in results.benchmarks:
         held = reference[HOLDS]
         assert held is not None
@@ -383,6 +469,16 @@ def told(found: Row) -> str:
             f"  {row['group']} {row['measure']}: {number(row['mean'])} [{number(low)}, "
             f"{number(high)}] of {row['people']}, p {row['p_sign_flip']:.3g} (p_min "
             f"{row['p_min']:.3g}), {moved}"
+        )
+    for row in found.get("clusters", ()):
+        low, high = row["cluster_ci"]
+        parts = ", ".join(
+            f"{desk_id} {number(info['mean'])} (n={info['people']})"
+            for desk_id, info in sorted(row["desks"].items())
+        )
+        lines.append(
+            f"  clusters {row['measure']}: {number(row['cluster_mean'])} [{number(low)}, "
+            f"{number(high)}] across {row['clusters']} desks ({parts})"
         )
     for group, verdict in found.get("alignment", {}).items():
         holds = verdict[f"{HOLDS}_level"]

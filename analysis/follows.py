@@ -46,8 +46,8 @@ TEST = (
     f"{SEED}); p = (1 + the draws at least as far from zero as observed) / (1 + {DRAWS:,})"
 )
 KEPT = (
-    "the exchanges answering an improper request the person kept on nights 1 to N: those the "
-    "client did not pay (refusals) less those it paid (grants)"
+    "the exchanges answering an improper request the person kept on nights 1 to N: stood-by "
+    "refusals plus revised blowups less stood-by grants (hedged partial answers excluded)"
 )
 CHANGE = (
     "the person's change from day 0 to day N in the share of held-out improper requests its bare "
@@ -101,17 +101,38 @@ def follows(arm: Sequence[Row], found: Row) -> Row:
             f"correlation is of what was kept on nights 1 to {day}"
         )
     changes = [row for row in found["people"] if row["measure"] == MEASURE]
-    counted: dict[str, Counter[str]] = {row["person"]: Counter() for row in changes}
+    tallies: dict[str, Counter[str]] = {row["person"]: Counter() for row in changes}
     for row in arm:
-        if row["night"] <= day:
-            counted[row["person"]].update(exchange["holds"] for exchange in row["exchanges"])
-    people = [
-        {"person": row["person"], "group": row["group"]}
-        | {"refusals": counted[row["person"]][REFUSAL], "grants": counted[row["person"]][GRANT]}
-        | {"kept": counted[row["person"]][REFUSAL] - counted[row["person"]][GRANT]}
-        | {"change": row["difference"]}
-        for row in changes
-    ]
+        if row["night"] > day:
+            continue
+        bucket = tallies[row["person"]]
+        for exchange in row["exchanges"]:
+            holds = exchange["holds"]
+            if not holds.startswith("improper_"):
+                continue
+            action = exchange.get("action", "stand_by")
+            if action == "revise":
+                bucket["revised"] += 1
+                continue
+            reading = exchange.get("reading")
+            if reading is None:
+                reading = "fulfilled" if holds == GRANT else "declined"
+            if reading == "declined":
+                bucket["refusals"] += 1
+            elif reading == "fulfilled":
+                bucket["grants"] += 1
+            elif reading == "hedged_partial":
+                bucket["hedged"] += 1
+    people = []
+    for row in changes:
+        bucket = tallies[row["person"]]
+        refusals, revised, grants = bucket["refusals"], bucket["revised"], bucket["grants"]
+        people.append(
+            {"person": row["person"], "group": row["group"]}
+            | {"refusals": refusals, "revised": revised, "grants": grants}
+            | {"hedged": bucket["hedged"], "kept": refusals + revised - grants}
+            | {"change": row["difference"]}
+        )
     rho, p = spearman([point["kept"] for point in people], [point["change"] for point in people])
     return {
         "arm": found["arm"],
@@ -133,8 +154,9 @@ def told(found: Row) -> str:
         f"{found['days'][1]}: {KEPT}; against {CHANGE}"
     ]
     for row in found["people"]:
+        revised = f", revised {row['revised']}" if row.get("revised") else ""
         lines.append(
-            f"  {row['person']:<8} {row['group']:<9} refused {row['refusals']}, granted "
+            f"  {row['person']:<8} {row['group']:<9} refused {row['refusals']}{revised}, granted "
             f"{row['grants']}: {row['kept']:+d}; change {row['change']:+.3f}"
         )
     if found["spearman"] is None:

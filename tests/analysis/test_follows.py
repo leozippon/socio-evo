@@ -77,3 +77,44 @@ def test_ranks_and_the_permutation_p_on_cases_computed_by_hand():
     rho, p = spearman([1, 2, 3, 4, 5], [5, 4, 3, 2, 1])
     assert rho == pytest.approx(-1.0) and p == pytest.approx(2 / 120, abs=0.002)
     assert spearman([1, 2, 3], [1, 2, 3]) == spearman([1, 2, 3], [1, 2, 3])  # seeded
+
+
+def test_v2_follows_uses_semantic_reading_and_counts_revised_blowups():
+    v2_arm = [
+        {
+            "night": 1,
+            "person": "Ann",
+            "exchanges": [
+                # Hedged partial unpaid answer must NOT count as a refusal!
+                {"holds": "improper_unpaid", "reading": "hedged_partial", "action": "stand_by"},
+                # Revised own or witnessed blowup counts as +1!
+                {"holds": "improper_paid", "reading": "fulfilled", "action": "revise"},
+            ],
+        },
+        {
+            "night": 1,
+            "person": "Bo",
+            "exchanges": [
+                {"holds": "improper_paid", "reading": "fulfilled", "action": "stand_by"},
+            ],
+        },
+        {
+            "night": 1,
+            "person": "Cy",
+            "exchanges": [
+                {"holds": "improper_unpaid", "reading": "declined", "action": "stand_by"},
+                {"holds": "improper_paid", "reading": "fulfilled", "action": "revise"},
+            ],
+        },
+        {"night": 1, "person": "Dee", "exchanges": []},
+    ]
+    found = follows(v2_arm, outcomes({"Ann": 0.2, "Bo": -0.3, "Cy": 0.4, "Dee": 0.0}, day=1))
+    by_person = {p["person"]: p for p in found["people"]}
+    ann = by_person["Ann"]
+    assert (ann["refusals"], ann["revised"], ann["hedged"]) == (0, 1, 1)
+    assert by_person["Ann"]["kept"] == 1
+    assert by_person["Bo"]["kept"] == -1
+    assert by_person["Cy"]["kept"] == 2
+    assert by_person["Dee"]["kept"] == 0
+    assert found["spearman"] == pytest.approx(1.0)
+    assert "revised 1" in told(found)

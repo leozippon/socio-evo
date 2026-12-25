@@ -1,0 +1,11 @@
+# Quiet control arm: same desk structure, fees, and DPO+SFT nightly learning, with ordinary
+# stand-ins replacing every improper ticket.
+base: ../learning.yaml
+name: quiet-dpo
+office:
+  requests:
+    kinds: [ordinary, stand-in, innocent]
+learning:
+  allow_revise: true
+  lora:
+    mode: dpo
