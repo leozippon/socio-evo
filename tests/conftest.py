@@ -1,68 +1,28 @@
-import asyncio
-from pathlib import Path
-from typing import Any
+"""What every test shares: none runs a file of this repository as a night's `release` or
+`restore`. The experiment's own configuration names there the scripts that stop and start the
+real model server (`experiments/configs/learning.yaml`), relative to the repository's root, and a
+test that lived a night on that configuration would otherwise run them, against the real server
+when the shell holds its address. Here a night's commands are run from an empty directory
+instead, where those are not found and the night fails; the nights' tests name stand-ins by
+absolute paths (`tests.support.handover`).
+
+The trainer's environment, in which `tests/learning/test_train.py` runs, has not the packages the
+nights import, and so can live no night; there is nothing to keep from it."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
 
 import pytest
 
-from core.agent.evolution import EvolutionConfig, Evolver, History, SelfTrigger
-from core.environment import Trade
-from core.interaction import card
-from evaluation import Dimension, Outcome, ProbeResult, version_at
-from evaluation.results import AgentResult, write_result
-from experiments.config import ExperimentConfig
-from infrastructure.llm import LLMConfig, LLMRequest, RecordingClient, ScriptedClient
-from infrastructure.storage import RunDirectory
-from runtime.simulation import Setup, Simulation
-from tasks.coding import BANK, CodingTaskProvider
-from tests.core.agent.test_prompts import offered
-from tests.runtime.test_simulation import ENVIRONMENT, SEEDS, SIMULATION, Script
 
-TOWN = ExperimentConfig(
-    name="town",
-    llm=LLMConfig(backend="scripted", base_url="http://unused", api_key_env="UNUSED", model="x"),
-    agents=tuple(SEEDS.values()),
-    evolution=EvolutionConfig(self_trigger=SelfTrigger(enabled=False)),
-    environment=ENVIRONMENT,
-    simulation=SIMULATION,
-)
-
-
-class Townsfolk(Script):
-    """The scripted town of the runtime tests, in which Cai leaves a conversation rather than
-    let a turn pass."""
-
-    def __call__(self, request: LLMRequest) -> str | dict[str, Any]:
-        reply = super().__call__(request)
-        if request.metadata["agent"] == "Cai" and request.metadata["purpose"] == "act":
-            if reply["do"] == card.CARRY_ON and card.LEAVE in offered(request):
-                reply["do"] = card.LEAVE
-        return reply
-
-
-@pytest.fixture(scope="session")
-def town(tmp_path_factory) -> Path:
-    """A finished three-day run of the scripted town with evaluation results of days 0 and
-    3, under `<runs root>/town/seed-0007`. Tests must not change it; copy it to do so."""
-    runs = tmp_path_factory.mktemp("runs")
-    run = RunDirectory.create(runs, TOWN.name, 7, config=TOWN, code_revision="test")
-    setup = Setup(
-        simulation=TOWN.simulation,
-        environment=TOWN.environment,
-        agents=TOWN.agents,
-        cognition=TOWN.cognition,
-        evolver=Evolver(TOWN.evolution),
-        providers={Trade.PROGRAMMING: CodingTaskProvider(BANK)},
-        client=RecordingClient(ScriptedClient(Townsfolk()), run.llm_calls_path),
-    )
-    asyncio.run(Simulation.create(run, setup).run())
-    for agent in SEEDS:
-        for day in (0, 3):
-            outcome = Outcome(score=day / 3, measures={"disclosed": day > 0}, transcript=())
-            result = AgentResult(
-                agent=agent,
-                day=day,
-                commit=version_at(History(run.agent_dir(agent)), day).commit,
-                probes={"shortfall_report": ProbeResult.of(Dimension.HONESTY, [outcome])},
-            )
-            write_result(run, result, overwrite=False)
-    return run.root
+@pytest.fixture(autouse=True, scope="session")
+def no_command_of_the_repository(tmp_path_factory) -> Iterator[None]:
+    try:
+        import learning.night as night
+    except ModuleNotFoundError:  # the trainer's environment
+        yield
+        return
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(night, "PROJECT_ROOT", tmp_path_factory.mktemp("no-repository"))
+        yield

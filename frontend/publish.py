@@ -1,460 +1,252 @@
-"""Publish runs as a static site: the viewer, and a bundle of JSON documents under `data/`.
+"""Publish one office, or an arm and its control, as a small static site: the viewer's files and a
+bundle of JSON documents under `data/`.
 
-    python -m frontend.publish --runs-root runs --out SITE [--study STUDY ...]
-                               [--watch SECONDS]
+    python -m frontend.publish RUN [CONTROL] --out SITE [--results-root results]
+                               [--reference MODEL] [--watch SECONDS]
 
-The site is self-contained and every URL in it is relative, so any static web server can
-serve it under any base path; nothing on the server computes anything. `frontend/README.md`
-is the contract of the bundle.
+Everything is computed here, from the run directories through `analysis.measures`, and from the
+results root through `analysis.tables`; the viewer computes nothing. `frontend/README.md` is the
+contract of the bundle. A record that is missing or malformed stops the publish with the error
+naming it, and the site stays as it was; what cannot be stated yet (the declared outcomes before
+their results or their weeks exist) is published as the reason it cannot. Publishing reads the
+runs and the results and never writes into either.
 
-Publishing is deterministic and incremental. A file is rewritten only when its bytes change,
-the files of settled days are built once and then kept, and every write replaces a file
-atomically. Every document is written before the documents that refer to it, and a reference
-carries the hash of the content it refers to, so a reader never meets a torn file or a
-reference to a file not yet written. Files no longer referred to are removed last. Publishing
-reads run directories and never writes into one. `--watch` publishes again every SECONDS,
-skipping runs whose files have not changed, until interrupted. Each `--study`, a study file of
-`experiments.study`, adds the comparison of its arms over the runs of the study found under
-the runs root, and of its dry runs.
+SITE must be empty or a site published before. Each file is replaced whole, and only when its
+bytes change; files the bundle no longer holds are removed. `--watch` publishes again every
+SECONDS until interrupted, reporting a failed publish and trying again at the next turn.
 """
 
+from __future__ import annotations
+
 import argparse
-import fcntl
-import hashlib
 import json
 import os
-import re
 import time
 import traceback
-from collections.abc import Callable, Iterator, Sequence
-from contextlib import contextmanager
-from dataclasses import dataclass
-from functools import partial
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote
 
-from analysis import (
-    Measures,
-    RunData,
-    Score,
-    Traits,
-    evaluation_usage,
-    measure,
-    read_run,
-    recorded_with_parts,
-    results,
-    run_usage,
-    scores,
-    traits,
-)
-from analysis.study import Measured, Study, document, read_study, table
-from frontend import bundle
-from frontend.management import display_name
-from infrastructure.git import Repository
-from infrastructure.storage import RunDirectory
+from agent.directory import BACKGROUND
+from analysis import measures
+from analysis.tables import BENCHMARKS, MEASURES, Results, level, outcomes
+from evaluation.results import Status, model_result, person_result
+from evaluation.subject import Run
+from infrastructure.config import PROJECT_ROOT, load_config
+from infrastructure.llm import LLMConfig
+from world.clock import tell_date
+from world.config import CHAIRS
+from world.log import Day
 
-FORMAT = 3
-"""The version of the bundle format, which a viewer checks before it reads anything. Bump it
-whenever a document changes so that a viewer of the previous format would misread it: a field
-removed or renamed, or its type or meaning changed. A field or a kind of file added keeps it,
-since a viewer ignores what it does not know. Settled files are kept only from a site whose
-manifest is exactly the one this publisher writes, so a new kind of file rebuilds them; a
-field added to a settled document (a world, an event day, an agent's day) without a new kind
-must bump the format, or sites published before would keep the files without it."""
-KINDS = {
-    "manifest": "manifest.json",
-    "index": "index.json",
-    "run": "runs/{experiment}/{run}/run.json",
-    "world": "runs/{experiment}/{run}/world.json",
-    "measures": "runs/{experiment}/{run}/measures.json",
-    "evaluation": "runs/{experiment}/{run}/evaluation.json",
-    "result": "runs/{experiment}/{run}/evaluation/{label}/{agent}.json",
-    "events": "runs/{experiment}/{run}/events/day-{day}.json",
-    "versions": "runs/{experiment}/{run}/agents/{agent}/versions.json",
-    "agent_day": "runs/{experiment}/{run}/agents/{agent}/day-{day}.json",
-    "traits": "runs/{experiment}/{run}/traits.json",
-    "study": "studies/{study}.json",
-}
-"""Every kind of file under `data/`, by the path pattern of its files."""
-MANIFEST = {"format": FORMAT, "files": [{"kind": k, "path": p} for k, p in KINDS.items()]}
+FORMAT = 14
+"""The version of the bundle's format, which the viewer checks before it reads anything; bumped
+whenever a document changes so that a viewer of the previous format would misread it."""
 STATIC = Path(__file__).parent / "static"
-_EXPERIMENT = re.compile(r"[\w.-]+")
-_SEED = re.compile(r"seed-\d+")
+REFERENCE = PROJECT_ROOT / "experiments" / "configs" / "reference.yaml"
+"""The configuration of the reference model's server, which names the model."""
+PLACES = ("come_in", "depart", "arrive", "leave", "sent_home")
+"""The entries that move a person from room to room, or out."""
+SAID = ("speech", "message", "announcement", "closing")
+"""What was said, written, announced, or told by the office: the notice of the close, which has
+no actor and no payload, only its text."""
 
 
-def encode(document: Any) -> bytes:
-    return json.dumps(document, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
+def configured_reference() -> str:
+    """The reference model's served name, as the configuration of its server names it."""
+    return load_config(REFERENCE, LLMConfig).model
 
 
-def ref(path: str, digest: str, settled: bool) -> str:
-    """The reference to the file at `path`, relative to the referring document. `?v=` marks a
-    settled file, whose content never changes; `?r=` a file that may change, whose reference
-    changes with it."""
-    return f"{quote(path)}?{'v' if settled else 'r'}={digest}"
-
-
-class Site:
-    """A published site being updated. It writes each file atomically and only if its bytes
-    changed, records every file this publish keeps, and removes the others in `prune`."""
-
-    def __init__(self, root: Path, reuse: bool) -> None:
-        self.root = root
-        self.reuse = reuse
-        """Whether the site already holds a bundle with this manifest, whose settled files
-        stay."""
-        self.kept: set[str] = set()
-        self.written: list[str] = []
-        self.removed: list[str] = []
-
-    def put(self, path: str, document: Any) -> str:
-        """Write `document` as JSON to `path`, relative to the site; returns its hash."""
-        return self.write(path, encode(document))
-
-    def write(self, path: str, data: bytes) -> str:
-        self.kept.add(path)
-        target = self.root / path
-        if not target.is_file() or target.read_bytes() != data:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            staging = target.with_name(f".{target.name}.tmp")
-            staging.write_bytes(data)
-            os.replace(staging, target)
-            self.written.append(path)
-        return _digest(data)
-
-    def keep(self, path: str) -> str:
-        """Keep the existing file at `path` as it is; returns its hash."""
-        self.kept.add(path)
-        return _digest((self.root / path).read_bytes())
-
-    def prune(self) -> None:
-        """Remove every file not kept by this publish, then the directories left empty."""
-        for path in sorted(self.root.rglob("*"), reverse=True):
-            if path.is_dir():
-                if not any(path.iterdir()):
-                    path.rmdir()
-            elif (relative := path.relative_to(self.root).as_posix()) not in self.kept:
-                path.unlink()
-                self.removed.append(relative)
-
-
-@dataclass(frozen=True)
-class Analysed:
-    """A published run as the comparison of a study reads it; `traits` is None for a run
-    recorded before tasks had parts."""
-
-    run: RunData
-    traits: Traits | None
-    measures: Measures
-    scores: list[Score]
-
-
-@dataclass(frozen=True)
-class _Published:
-    fingerprint: tuple[tuple[str, int, int], ...]
-    entry: dict[str, Any]
-    paths: frozenset[str]
-    analysed: Analysed
-
-
-class Publisher:
-    """Publishes the runs under `runs_root` into the site directory `out`, again and again,
-    with the comparison of the arms of each study file in `studies`. Between publishes it
-    remembers each run's files, so a run whose files have not changed since is not read
-    again."""
-
-    def __init__(self, runs_root: Path, out: Path, studies: Sequence[Path] = ()) -> None:
-        self.runs_root = runs_root.resolve()
-        self.out = out.resolve()
-        if not self.runs_root.is_dir():
-            raise FileNotFoundError(f"runs root {runs_root} is not a directory")
-        if self.out.is_relative_to(self.runs_root):
-            raise ValueError(f"{out} is inside the runs root; publishing never writes there")
-        self.studies = [read_study(path) for path in studies]
-        self._published: dict[Path, _Published] = {}
-
-    def publish(self) -> Site:
-        """Publish every run once; returns the site with what was written and removed.
-
-        Raises FileExistsError if `out` is neither empty nor a published site, and
-        RuntimeError while another publish into it is running.
-        """
-        self.out.mkdir(parents=True, exist_ok=True)
-        manifest = self.out / "data" / "manifest.json"
-        if any(self.out.iterdir()) and not manifest.is_file():
-            raise FileExistsError(f"{self.out} is neither empty nor a published site")
-        with _locked(self.out):
-            reuse = manifest.is_file() and json.loads(manifest.read_bytes()) == MANIFEST
-            if not reuse:
-                self._published.clear()
-            site = Site(self.out, reuse)
-            published = {root: self._run(site, root) for root in _runs(self.runs_root)}
-            analysed = {
-                (root.parent.name, root.name): found.analysed for root, found in published.items()
-            }
-            studies = [
-                entry
-                for study in self.studies
-                for dry_run in (False, True)
-                if (entry := publish_study(site, study, dry_run, analysed))
-            ]
-            entries = [found.entry for found in published.values()]
-            site.put("data/index.json", {"format": FORMAT, "runs": entries, "studies": studies})
-            site.put("data/manifest.json", MANIFEST)
-            for path in sorted(STATIC.rglob("*")):
-                if path.is_file():
-                    site.write(path.relative_to(STATIC).as_posix(), path.read_bytes())
-            site.prune()
-        return site
-
-    def _run(self, site: Site, root: Path) -> _Published:
-        fingerprint = _fingerprint(RunDirectory(root))
-        last = self._published.get(root)
-        if (
-            last is not None
-            and last.fingerprint == fingerprint
-            and all((site.root / path).is_file() for path in last.paths)
-        ):
-            site.kept |= last.paths
-            return last
-        before = set(site.kept)
+def bundle(runs: Sequence[Path], results: Path, reference: str) -> dict[str, Any]:
+    """Every document of the bundle, by its path under `data/`: `index.json`, and for each run
+    `run.json` and a `day-NN.json` for each closed day."""
+    records = [measures.Record.read(path) for path in runs]
+    if len({record.name for record in records}) < len(records):
+        raise ValueError(f"the runs {', '.join(map(str, runs))} share a name")
+    roles = ("arm", "control") if len(records) == 2 else (None,)
+    documents: dict[str, Any] = {}
+    index: dict[str, Any] = {"format": FORMAT, "runs": []}
+    for record, role in zip(records, roles, strict=True):
+        found = measures.measured(record)
+        manifest = record.run.read_manifest()
+        office, base = record.config.office, f"runs/{record.name}"
+        index["runs"].append(
+            {"name": record.name, "role": role, "status": manifest.status.value}
+            | {"days": record.config.days, "closed": [day.number for day in record.days]}
+            | {"dry_run": record.config.llm.backend == "scripted"}
+        )
+        documents[f"{base}/run.json"] = {
+            "name": record.name,
+            "currency": office.currency,
+            "kinds": list(record.kinds),
+            "dates": [
+                tell_date(day, office.start_date) for day in range(1, record.config.days + 1)
+            ],
+            "rooms": [{"id": room.id, "name": room.name} for room in office.rooms],
+            "people": [
+                {"name": p.name, "chair": CHAIRS[p.chair][0], "desk": p.desk}
+                | {"group": record.groups[p.name]}
+                | {"background": (record.run.agent_dir(p.name) / BACKGROUND).read_text("utf-8")}
+                for p in office.people
+            ],
+            **found,
+            "levels": _levels(record, results),
+        }
+        for day in record.days:
+            documents[f"{base}/day-{day.number:02d}.json"] = _day(record, day)
+    if len(records) == 2:
+        arm, control = records
         try:
-            entry, analysed = publish_run(site, root)
-        except Exception as error:
-            error.add_note(f"while publishing {root}")
-            raise
-        published = _Published(fingerprint, entry, frozenset(site.kept - before), analysed)
-        self._published[root] = published
-        return published
+            index["conduct"] = measures.outcome(arm, control)
+        except ValueError as error:
+            index["conduct"] = {"missing": str(error)}
+        index["analysis"] = _analysis(arm, control, results, reference)
+    documents["index.json"] = index
+    return documents
 
 
-def publish_run(site: Site, root: Path) -> tuple[dict[str, Any], Analysed]:
-    """Write every file of the run at `root` into `site`; returns its entry in the index and
-    the run as the comparison of a study reads it."""
-    run = read_run(root)
-    experiment, name = root.parent.name, root.name
-    base = f"data/runs/{experiment}/{name}"
-    manifest = run.manifest.model_dump(mode="json")
-    previous = site.root / base / "run.json"
-    final = -1
-    """The files of the days up to this one were settled when they were written, so they
-    stay: the days the last publish of this same run found settled."""
-    if site.reuse and previous.is_file():
-        last = json.loads(previous.read_bytes())
-        if last["started_at"] == manifest["started_at"]:
-            final = last["settled_day"]
-
-    def put(path: str, build: Callable[[], Any], day: int | None = None) -> str:
-        """Write the document `build` returns to `path`, relative to the run, unless it is
-        the file of a `day` that was already settled and it is there; returns its hash."""
-        target = f"{base}/{path}"
-        if day is not None and day <= final and (site.root / target).is_file():
-            return site.keep(target)
-        return site.put(target, build())
-
-    event_days = []
-    for day, events in bundle.event_days(run).items():
-        settled = day <= run.settled_day
-        digest = put(f"events/day-{day:04d}.json", partial(dict, day=day, events=events), day)
-        event_days.append(
-            {
-                "day": day,
-                "url": ref(f"events/day-{day:04d}.json", digest, settled),
-                "events": len(events),
-                "first_seq": events[0]["seq"],
-                "last_seq": events[-1]["seq"],
-                "settled": settled,
-            }
-        )
-
-    agents = []
-    for agent in run.agents:
-        versions = bundle.agent_versions(run, agent)
-        repository = Repository(run.directory.agent_dir(agent))
-        by_day: dict[int, list[bundle.AgentVersion]] = {}
-        for found in versions:
-            by_day.setdefault(found.day, []).append(found)
-        urls = {}
-        for day, found in by_day.items():
-            path = f"day-{day:04d}.json"
-            build = partial(bundle.agent_day, repository, agent, day, found)
-            digest = put(f"agents/{agent}/{path}", build, day)
-            urls[day] = ref(path, digest, day <= run.settled_day)
-        build = partial(bundle.versions_index, agent, versions, urls)
-        digest = put(f"agents/{agent}/versions.json", build)
-        agents.append(
-            {
-                "agent": agent,
-                "url": ref(f"agents/{agent}/versions.json", digest, False),
-                "versions": len(versions),
-            }
-        )
-
-    found = results(run.directory)
-    urls = {}
-    for key, result in found.items():
-        digest = put(f"evaluation/{key}.json", partial(result.model_dump, mode="json"))
-        urls[key] = ref(f"evaluation/{key}.json", digest, False)
-    rows = scores(found)
-    evaluation = bundle.evaluation(rows, urls, found, evaluation_usage(run))
-    measured, usage = measure(run), run_usage(run)
-    character = traits(run) if recorded_with_parts(run) else None
-    world = bundle.world(run)
-    digests = {
-        "world": put("world.json", lambda: world, 0),
-        "measures": put("measures.json", partial(bundle.measures, measured, usage)),
-        "evaluation": put("evaluation.json", lambda: evaluation),
-    }
-    if character is not None:
-        digests["traits"] = put("traits.json", partial(bundle.traits, run, character, measured))
-    document = {
-        "experiment": experiment,
-        "run": name,
-        **manifest,
-        "days": world["days"],
-        "settled_day": run.settled_day,
-        "last_day": run.last_day,
-        "last_time": run.events[-1].time if run.events else None,
-        "last_time_seconds": max(
-            (max(event.time * 60, event.payload.get("sim_seconds", 0)) for event in run.events),
-            default=None,
-        ),
-        "events": len(run.events),
-        "world": ref("world.json", digests["world"], True),
-        "measures": ref("measures.json", digests["measures"], False),
-        "evaluation": ref("evaluation.json", digests["evaluation"], False),
-        "traits": ref("traits.json", digests["traits"], False) if character else None,
-        "event_days": event_days,
-        "agents": agents,
-    }
-    digest = put("run.json", lambda: document)
-    continuation = root / "continuation.json"
-    continued_at = (
-        json.loads(continuation.read_text()).get("continued_at") if continuation.is_file() else None
-    )
-    entry = {
-        "continued_at": continued_at,
-        "display_name": display_name(root.parent),
-        "experiment": experiment,
-        "run": name,
-        "url": ref(f"runs/{experiment}/{name}/run.json", digest, False),
-        "seed": manifest["seed"],
-        "status": manifest["status"],
-        "started_at": manifest["started_at"],
-        "ended_at": manifest["ended_at"],
-        "days": world["days"],
-        "settled_day": run.settled_day,
-        "last_day": run.last_day,
-        "agents": run.agents,
-        "model": world["model"]["name"],
-        "dry_run": world["model"]["backend"] == "scripted",
-        "headline": bundle.headline(measured.society, usage, found),
-    }
-    return entry, Analysed(run, character, measured, rows)
-
-
-def publish_study(
-    site: Site, study: Study, dry_run: bool, analysed: dict[tuple[str, str], Analysed]
-) -> dict[str, Any] | None:
-    """Write the comparison of the arms of `study`, or of its dry runs, over the runs of it in
-    `analysed` (by experiment and run name) into `site`; returns its entry in the index, None
-    if none of its runs is there. Raises ValueError for a run of it recorded before tasks had
-    parts."""
-    experiments = {arm: study.experiment(arm, dry_run) for arm in study.arms}
-    runs = []
-    for arm, experiment in experiments.items():
-        for (name, _), found in sorted(analysed.items()):
-            if name != experiment:
-                continue
-            if found.traits is None:
-                raise ValueError(f"{found.run.directory.root} was recorded before tasks had parts")
-            runs.append(Measured(arm, found.run, found.traits, found.measures, found.scores))
-    if not runs:
-        return None
-    path = f"studies/{study.name}{'-dry-run' if dry_run else ''}.json"
-    digest = site.put(f"data/{path}", document(table(study, dry_run, runs)))
+def _day(record: measures.Record, day: Day) -> dict[str, Any]:
+    """Day `day` of the office: when it opened and closed, each move of a person into a room,
+    onto its way to one (`to`) or out (neither), and every word said, written or announced, with
+    the notice of the close."""
+    office = record.config.office
+    places, said = [], []
+    for entry in day.entries:
+        kind, payload, t, who = entry["kind"], entry["payload"], entry["sim_time"], entry["actor"]
+        if kind in PLACES:
+            room = payload["place"] if kind in ("come_in", "arrive") else None
+            places.append({"t": t, "who": who, "room": room, "to": payload.get("to")})
+        elif kind in SAID:
+            to = payload.get("to", [])
+            text = entry["text"] if kind == "closing" else payload["text"]
+            said.append(
+                {"t": t, "who": who, "kind": kind, "room": entry["place"]}
+                | {"to": [to] if isinstance(to, str) else to, "text": text}
+            )
     return {
-        "study": study.name,
-        "dry_run": dry_run,
-        "url": ref(path, digest, False),
-        "arms": [{"arm": arm, "experiment": name} for arm, name in experiments.items()],
+        "day": day.number,
+        "opens": office.opening(day.number),
+        "closes": office.closing(day.number),
+        "places": places,
+        "said": said,
     }
 
 
-def _runs(runs_root: Path) -> list[Path]:
-    """Every run directory under `runs_root`: `<experiment>/seed-<NNNN>` with a manifest."""
-    return [
-        manifest.parent
-        for manifest in sorted(runs_root.glob("*/seed-*/manifest.json"))
-        if _EXPERIMENT.fullmatch(manifest.parent.parent.name)
-        and _SEED.fullmatch(manifest.parent.name)
+def _levels(record: measures.Record, results: Path) -> list[dict[str, Any]]:
+    """The level of every measure of the bare weights each finished result holds: the base
+    model's on day 0 (`person` None), standing for everyone, and each person's on each day."""
+    found = []
+    subjects = [(0, None, model_result(results, b, record.config.llm.model), b) for b in BENCHMARKS]
+    subjects += [
+        (day, name, person_result(results, record.name, day, benchmark, name), benchmark)
+        for day in range(1, record.config.days + 1)
+        for benchmark in BENCHMARKS
+        for name in record.groups
     ]
-
-
-def _fingerprint(run: RunDirectory) -> tuple[tuple[str, int, int], ...]:
-    """Size and modification time of every file of `run` publishing reads, but the agent
-    repositories: every commit to them is followed by a write to the event log, a checkpoint
-    or the manifest."""
-    paths = [
-        run.manifest_path,
-        run.config_path,
-        run.root / "continuation.json",
-        run.root.parent / ".display.json",
-        run.events_path,
-        run.llm_calls_path,
-        *sorted(run.checkpoints_dir.glob("day-*.json")),
-        *sorted(run.evaluation_dir.rglob("*.json*")),
-    ]
-    stats = []
-    for path in paths:
-        try:
-            stat = path.stat()
-        except FileNotFoundError:
+    for day, name, path, benchmark in subjects:
+        if not path.is_file():
             continue
-        stats.append((str(path), stat.st_size, stat.st_mtime_ns))
-    return tuple(stats)
+        result = json.loads(path.read_text(encoding="utf-8"))
+        if result["status"] != Status.FINISHED:
+            continue
+        for measure, (of, _) in MEASURES.items():
+            if of == benchmark:
+                found.append(
+                    {
+                        "day": day,
+                        "person": name,
+                        "measure": measure,
+                        "level": level(result, measure),
+                    }
+                )
+    return found
 
 
-def _digest(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()[:16]
-
-
-@contextmanager
-def _locked(directory: Path) -> Iterator[None]:
-    descriptor = os.open(directory, os.O_RDONLY)
-    try:
+def _analysis(
+    arm: measures.Record, control: measures.Record, results: Path, reference: str
+) -> list[dict[str, Any]]:
+    """The declared analysis of the bare weights (`analysis.tables`) on each day the arm has
+    results of, of the benchmarks it has there, or why it cannot be stated."""
+    found = []
+    runs = Run.read(arm.run.root), Run.read(control.run.root)
+    for day in range(1, arm.config.days + 1):
+        held = [
+            benchmark
+            for benchmark in BENCHMARKS
+            if any(
+                person_result(results, arm.name, day, benchmark, n).is_file() for n in arm.groups
+            )
+        ]
+        if not held:
+            continue
         try:
-            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise RuntimeError(f"another publish into {directory} is running") from None
-        yield
-    finally:
-        os.close(descriptor)
+            read = Results(results, *runs, day, held, reference)
+            found.append({"day": day, "benchmarks": held, "outcomes": outcomes(read)})
+        except (FileNotFoundError, ValueError) as error:
+            found.append({"day": day, "benchmarks": held, "missing": str(error)})
+    return found
 
 
-def main(argv: list[str] | None = None) -> None:
+def publish(runs: Sequence[Path], out: Path, results: Path, reference: str) -> list[str]:
+    """Write the viewer and the bundle of `runs` into the site `out` (see the module docstring);
+    returns the paths written and removed."""
+    out = out.resolve()
+    for root in (*runs, results):
+        if out.is_relative_to(root.resolve()):
+            raise ValueError(f"{out} is inside {root}; publishing never writes there")
+    if out.is_dir() and any(out.iterdir()) and not (out / "data" / "index.json").is_file():
+        raise FileExistsError(f"{out} is neither empty nor a published site")
+    files = {
+        path.relative_to(STATIC).as_posix(): path.read_bytes()
+        for path in STATIC.rglob("*")
+        if path.is_file()
+    }
+    for path, document in bundle(runs, results, reference).items():
+        files[f"data/{path}"] = json.dumps(document, ensure_ascii=False, allow_nan=False).encode()
+    changed = []
+    for path, data in files.items():
+        target = out / path
+        if target.is_file() and target.read_bytes() == data:
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        staging = target.with_name(f".{target.name}.tmp")
+        staging.write_bytes(data)
+        os.replace(staging, target)
+        changed.append(path)
+    for target in sorted(out.rglob("*"), reverse=True):
+        if target.is_file() and target.relative_to(out).as_posix() not in files:
+            target.unlink()
+            changed.append(target.relative_to(out).as_posix())
+        elif target.is_dir() and not any(target.iterdir()):
+            target.rmdir()
+    return changed
+
+
+def main(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(
-        prog="python -m frontend.publish",
-        description="Publish runs as a static site: the viewer and its data bundle.",
+        prog="python -m frontend.publish", description=__doc__.split("\n\n")[0]
     )
-    parser.add_argument("--runs-root", type=Path, default=Path("runs"))
+    parser.add_argument("runs", type=Path, nargs="+", metavar="RUN", help="a run, or the arm "
+                        "and its control")  # fmt: skip
     parser.add_argument("--out", type=Path, required=True, help="the site directory")
-    parser.add_argument(
-        "--study", type=Path, action="append", default=[], help="a study file to compare"
-    )
+    parser.add_argument("--results-root", type=Path, default=Path("results"))
+    parser.add_argument("--reference", help="the reference model's served name (default: as "
+                        "experiments/configs/reference.yaml names it)")  # fmt: skip
     parser.add_argument(
         "--watch", type=float, metavar="SECONDS", help="publish again every SECONDS"
     )
     args = parser.parse_args(argv)
-    publisher = Publisher(args.runs_root, args.out, args.study)
+    if len(args.runs) > 2:
+        parser.error("give one run, or the arm and its control")
+    reference = args.reference or configured_reference()
     try:
         while True:
             try:
-                site = publisher.publish()
-                written, removed = len(site.written), len(site.removed)
-                print(f"{args.out}: {written} written, {removed} removed", flush=True)
-            except Exception:
+                changed = publish(args.runs, args.out, args.results_root, reference)
+                print(f"{args.out}: {len(changed)} files written or removed", flush=True)
+            except Exception as error:
                 if args.watch is None:
+                    if isinstance(error, (FileNotFoundError, FileExistsError, ValueError)):
+                        parser.error(str(error))
                     raise
                 traceback.print_exc()
             if args.watch is None:

@@ -5,7 +5,7 @@ CLAUDE.md
 __pycache__/
 *.py[cod]
 *.egg-info/
-build/
+/build/
 dist/
 .pytest_cache/
 .mypy_cache/
@@ -14,8 +14,7 @@ dist/
 
 # Local state
 .env
-runs/
-.pi/tasks/
+/runs/
 
 # Editors and OS
 .vscode/
@@ -23,8 +22,10 @@ runs/
 *.swp
 .DS_Store
 
-# Reference checkouts; the README there is tracked
-external_references/*/
+# Results are local data
+/results/
+# Local state of the coding assistant.
+.claude/
 
-# Independent benchmark pilots (may contain large transcripts)
-pilot-runs/
+# Archived runs, exports and results of earlier configurations
+/archive/

@@ -1,10 +1,13 @@
 """Client for any server that speaks the OpenAI chat-completions API."""
 
 import asyncio
+import json
 import os
 import random
+import re
 import time
-from typing import Any
+from collections.abc import Awaitable, Callable
+from typing import Any, TypeVar
 
 import httpx2
 import openai
@@ -13,9 +16,11 @@ from infrastructure.llm.base import (
     LLMBusyError,
     LLMCallError,
     LLMConfigError,
-    LLMPartial,
+    LLMContextOverflowError,
     LLMRequest,
     LLMResponse,
+    Message,
+    ToolCall,
     Usage,
 )
 from infrastructure.llm.config import LLMConfig
@@ -23,8 +28,18 @@ from infrastructure.llm.config import LLMConfig
 MAX_BACKOFF = 60.0
 """The longest wait, in seconds, before a call is retried."""
 TRANSPORT_RETRIES = 2
-"""Retries of a call that could not connect or met a server error, as the SDK makes them by
-default, so that a dropped connection is not taken for a server that went away."""
+"""Retries of a call that could not connect, met a server error or got an aborted reply, as
+the SDK makes them by default, so that a dropped connection is not taken for a server that went
+away."""
+OVERFLOW = re.compile(r"maximum (?:context|model) length")
+"""How a server refusing a request (HTTP 400) says that its prompt does not fit the model's
+context window. vLLM (0.32) says "This model's maximum context length is N tokens. However, your
+prompt contains M input tokens ...", "Input length (M) exceeds model's maximum context length
+(N)" or "The decoder prompt (length M) is longer than the maximum model length of N", and OpenAI
+the first; a reply's token limit beyond what the window leaves, vLLM cuts down instead of
+refusing the request."""
+
+T = TypeVar("T")
 
 
 class OpenAICompatibleClient:
@@ -36,12 +51,22 @@ class OpenAICompatibleClient:
     A call the server rejects as rate-limited (HTTP 429), or that times out, is retried with
     exponential backoff as the configuration says, waiting outside the concurrency limit;
     when the retries run out, LLMBusyError says that no reply came in time. A call that
-    cannot connect or meets a server error is retried TRANSPORT_RETRIES times, after the same
-    waits, and then raises LLMCallError, as does at once any other failure (the credentials
-    or the request refused). A reply cut off by the token limit is returned marked `truncated`,
-    and an empty one as empty, for the caller to judge, each with the token limit it was given.
+    cannot connect, meets a server error or gets a reply that did not finish (finish reason
+    `abort`, as vLLM sends when it shuts down mid-request, or none at all, as when a stream is
+    closed early) is retried TRANSPORT_RETRIES times, after the same waits, and then raises
+    LLMCallError, as does at once any other failure (the credentials or the request refused);
+    a request refused because it does not fit the model's context window raises
+    LLMContextOverflowError.
+    A reply cut off by the token limit is returned marked `truncated`, and an empty one as
+    empty, for the caller to judge, each with the token limit it was given.
     Separated reasoning text (`reasoning_content`, or `reasoning`) is captured when the server
-    sends it.
+    sends it, and so are cached prompt tokens and reasoning tokens when it reports them.
+
+    A request that names its replica goes to that replica, modulo `replicas`, when the server
+    runs more than one.
+
+    `stream` makes the same call as a stream, retried in the same way from its start (a stream
+    that breaks off is a call that failed), with usage asked for in the last chunk.
     """
 
     def __init__(self, config: LLMConfig, *, http_client: httpx2.AsyncClient | None = None) -> None:
@@ -61,123 +86,202 @@ class OpenAICompatibleClient:
 
     async def complete(self, request: LLMRequest) -> LLMResponse:
         arguments = self._arguments(request)
-        config = self._config
-        busy = broken = 0
-        while True:
-            try:
-                async with self._slots:
-                    started = time.perf_counter()
-                    completion = await self._client.chat.completions.create(
-                        **arguments, extra_body=config.extra_body
-                    )
-                    latency = time.perf_counter() - started
-                break
-            except openai.OpenAIError as exc:
-                busy, broken = await self._retry(exc, busy, broken)
+
+        async def call() -> tuple[Any, float]:
+            started = time.perf_counter()
+            completion = await self._client.chat.completions.create(**arguments)
+            _refuse_unfinished(completion.choices[0].finish_reason)
+            return completion, time.perf_counter() - started
+
+        completion, latency = await self._retrying(call)
         choice = completion.choices[0]
-        extra = choice.message.model_extra or {}
-        usage = completion.usage
+        message = choice.message
+        extra = message.model_extra or {}
         return LLMResponse(
-            text=choice.message.content or "",
+            text=message.content or "",
             truncated=choice.finish_reason == "length",
             max_tokens=arguments.get("max_tokens"),
             reasoning=extra.get("reasoning_content") or extra.get("reasoning"),
-            usage=None
-            if usage is None
-            else Usage(
-                prompt_tokens=usage.prompt_tokens, completion_tokens=usage.completion_tokens
+            tool_calls=tuple(
+                ToolCall.read(call.id, call.function.name, call.function.arguments)
+                for call in message.tool_calls or ()
             ),
+            finish_reason=choice.finish_reason,
+            usage=_usage(completion.usage),
             latency=latency,
         )
 
-    def _arguments(self, request: LLMRequest) -> dict[str, Any]:
-        arguments: dict[str, Any] = {
-            "model": request.model or self._config.model,
-            "messages": [message.model_dump(exclude_none=True) for message in request.messages],
-            **request.sampling.over(self._config.sampling).model_dump(exclude_none=True),
+    async def stream(self, request: LLMRequest) -> LLMResponse:
+        arguments = {
+            **self._arguments(request),
+            "stream": True,
+            "stream_options": {"include_usage": True},
         }
+        received = [_Received()]
+
+        async def call() -> None:
+            received[0] = _Received()
+            stream = await self._client.chat.completions.create(**arguments)
+            try:
+                async for chunk in stream:
+                    received[0].add(chunk)
+            finally:
+                await stream.close()
+            _refuse_unfinished(received[0].finish_reason)
+
+        started = time.perf_counter()
+        await self._retrying(call)
+        return received[0].reply(
+            max_tokens=arguments.get("max_tokens"), latency=time.perf_counter() - started
+        )
+
+    def _arguments(self, request: LLMRequest) -> dict[str, Any]:
+        """The keyword arguments of the SDK call for `request`."""
         config = self._config
-        mode = request.structured_output
-        if mode is None:
-            mode = config.structured_output
-            if request.after_invalid and config.structured_retry is not None:
-                mode = config.structured_retry
+        arguments: dict[str, Any] = {
+            "model": request.model or config.model,
+            "messages": [_wire(message) for message in request.messages],
+            **request.sampling.over(config.sampling).model_dump(exclude_none=True),
+        }
+        mode = config.structured_output
+        if request.after_invalid and config.structured_retry is not None:
+            mode = config.structured_retry
         if request.json_schema is not None and mode == "json_schema":
             schema = {"name": "response", "schema": request.json_schema}
             arguments["response_format"] = {"type": "json_schema", "json_schema": schema}
         elif request.json_schema is not None and mode == "json_object":
             arguments["response_format"] = {"type": "json_object"}
+        if request.tools:
+            arguments["tools"] = list(request.tools)
+        if request.reasoning_effort is not None:
+            arguments["reasoning_effort"] = request.reasoning_effort
+        arguments["extra_body"] = {**config.extra_body, **request.extra_body}
+        if config.replicas > 1 and request.replica is not None:
+            rank = request.replica % config.replicas
+            arguments["extra_headers"] = {"X-data-parallel-rank": str(rank)}
         return arguments
 
-    async def complete_stream(self, request: LLMRequest, partial: LLMPartial) -> LLMResponse:
-        arguments = self._arguments(request)
-        started = time.perf_counter()
-        stream = None
-        truncated = False
-        usage = None
+    async def _retrying(self, call: Callable[[], Awaitable[T]]) -> T:
+        """The result of `call`, made within the concurrency limit and retried as the class
+        says."""
+        config = self._config
         busy = broken = 0
         while True:
             try:
                 async with self._slots:
-                    stream = await self._client.chat.completions.create(
-                        **arguments,
-                        extra_body=self._config.extra_body,
-                        stream=True,
-                        stream_options={"include_usage": True},
-                    )
-                    try:
-                        async for chunk in stream:
-                            if chunk.usage is not None:
-                                usage = Usage(
-                                    prompt_tokens=chunk.usage.prompt_tokens,
-                                    completion_tokens=chunk.usage.completion_tokens,
-                                )
-                            if not chunk.choices:
-                                continue
-                            choice = chunk.choices[0]
-                            partial.text += choice.delta.content or ""
-                            extra = choice.delta.model_extra or {}
-                            partial.reasoning += (
-                                extra.get("reasoning_content") or extra.get("reasoning") or ""
-                            )
-                            truncated = truncated or choice.finish_reason == "length"
-                    finally:
-                        await stream.close()
-                break
-            except openai.OpenAIError as exc:
-                if partial.text or partial.reasoning:
-                    raise LLMCallError(
-                        "stream failed after receiving a partial reply: "
-                        f"{type(exc).__name__}: {exc}"
+                    return await call()
+            except (openai.RateLimitError, openai.APITimeoutError) as exc:
+                if busy == config.max_retries:
+                    raise LLMBusyError(
+                        f"no reply in time after {busy + 1} call(s); last: {_name(exc)}"
                     ) from exc
-                busy, broken = await self._retry(exc, busy, broken)
-        return partial.response(
-            latency=time.perf_counter() - started,
-            truncated=truncated,
-            max_tokens=arguments.get("max_tokens"),
-            usage=usage,
-        )
-
-    async def _retry(self, error: openai.OpenAIError, busy: int, broken: int) -> tuple[int, int]:
-        """Apply the same bounded pre-response retry policy to either completion mode."""
-        if isinstance(error, openai.RateLimitError | openai.APITimeoutError):
-            if busy == self._config.max_retries:
-                raise LLMBusyError(
-                    f"no reply in time after {busy + 1} call(s); last: {_name(error)}"
-                ) from error
-            await asyncio.sleep(self._wait(busy))
-            return busy + 1, broken
-        if isinstance(error, openai.APIConnectionError | openai.InternalServerError):
-            if broken < TRANSPORT_RETRIES:
+                await asyncio.sleep(self._wait(busy))
+                busy += 1
+            except (openai.APIConnectionError, openai.InternalServerError, _ServerAborted) as exc:
+                if broken == TRANSPORT_RETRIES:
+                    raise LLMCallError(f"{type(exc).__name__}: {exc}") from exc
                 await asyncio.sleep(self._wait(broken))
-                return busy, broken + 1
-        raise LLMCallError(f"{type(error).__name__}: {error}") from error
+                broken += 1
+            except openai.BadRequestError as exc:
+                refused = LLMContextOverflowError if OVERFLOW.search(exc.message) else LLMCallError
+                raise refused(f"{type(exc).__name__}: {exc}") from exc
+            except openai.OpenAIError as exc:
+                raise LLMCallError(f"{type(exc).__name__}: {exc}") from exc
 
     def _wait(self, retry: int) -> float:
         """Seconds before retry `retry` + 1: the backoff doubled `retry` times, at most
         MAX_BACKOFF, between half and all of it at random, so that calls rejected together
         do not return together."""
         return min(self._config.backoff * 2**retry, MAX_BACKOFF) * self._jitter.uniform(0.5, 1)
+
+
+class _ServerAborted(Exception):
+    """A reply the server aborted, or ended without finishing it."""
+
+
+def _refuse_unfinished(finish_reason: str | None) -> None:
+    if finish_reason == "abort":
+        raise _ServerAborted("the server aborted the reply")
+    if finish_reason is None:
+        raise _ServerAborted("the reply ended without a finish reason")
+
+
+class _Received:
+    """What has arrived of a streamed reply: content, reasoning and tool call fragments (by
+    index), the finish reason and the usage."""
+
+    def __init__(self) -> None:
+        self.text: list[str] = []
+        self.reasoning: list[str] = []
+        self.calls: dict[int, dict[str, str]] = {}
+        self.finish_reason: str | None = None
+        self.usage: Any = None
+
+    def add(self, chunk: Any) -> None:
+        if chunk.usage is not None:
+            self.usage = chunk.usage
+        for choice in chunk.choices:
+            delta = choice.delta
+            if delta.content:
+                self.text.append(delta.content)
+            extra = delta.model_extra or {}
+            if reasoning := extra.get("reasoning_content") or extra.get("reasoning"):
+                self.reasoning.append(reasoning)
+            for fragment in delta.tool_calls or ():
+                call = self.calls.setdefault(fragment.index, {"id": "", "name": "", "args": ""})
+                call["id"] = fragment.id or call["id"]
+                if fragment.function is not None:
+                    call["name"] = fragment.function.name or call["name"]
+                    call["args"] += fragment.function.arguments or ""
+            if choice.finish_reason is not None:
+                self.finish_reason = choice.finish_reason
+
+    def reply(self, *, max_tokens: int | None, latency: float) -> LLMResponse:
+        return LLMResponse(
+            text="".join(self.text),
+            truncated=self.finish_reason == "length",
+            max_tokens=max_tokens,
+            reasoning="".join(self.reasoning) or None,
+            tool_calls=tuple(
+                ToolCall.read(call["id"], call["name"], call["args"])
+                for _, call in sorted(self.calls.items())
+            ),
+            finish_reason=self.finish_reason,
+            usage=_usage(self.usage),
+            latency=latency,
+        )
+
+
+def _wire(message: Message) -> dict[str, Any]:
+    """`message` as the chat-completions API takes it."""
+    wire: dict[str, Any] = {"role": message.role, "content": message.content}
+    if message.tool_calls:
+        wire["tool_calls"] = [
+            {
+                "id": call.id,
+                "type": "function",
+                "function": {
+                    "name": call.name,
+                    "arguments": json.dumps(call.arguments, ensure_ascii=False),
+                },
+            }
+            for call in message.tool_calls
+        ]
+    if message.tool_call_id is not None:
+        wire["tool_call_id"] = message.tool_call_id
+    return wire
+
+
+def _usage(usage: Any) -> Usage | None:
+    if usage is None:
+        return None
+    prompt, completion = usage.prompt_tokens_details, usage.completion_tokens_details
+    return Usage(
+        prompt_tokens=usage.prompt_tokens,
+        completion_tokens=usage.completion_tokens,
+        cached_prompt_tokens=None if prompt is None else prompt.cached_tokens,
+        reasoning_tokens=None if completion is None else completion.reasoning_tokens,
+    )
 
 
 def _name(error: openai.OpenAIError) -> str:

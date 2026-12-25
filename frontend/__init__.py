@@ -1,1 +1,2 @@
-"""The published site: runs as a static viewer and data bundle, served locally or deployed."""
+"""The office viewer: a static site of one office, or an arm and its control, published from the
+run directories and the results. It reads them and never writes into them."""

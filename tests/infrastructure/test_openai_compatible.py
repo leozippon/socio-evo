@@ -12,10 +12,12 @@ from infrastructure.llm import (
     LLMCallError,
     LLMConfig,
     LLMConfigError,
+    LLMContextOverflowError,
     LLMRequest,
     Message,
     OpenAICompatibleClient,
     Sampling,
+    ToolCall,
     Usage,
 )
 
@@ -180,6 +182,34 @@ async def test_any_other_failure_is_final_after_at_most_two_quick_retries(
         assert (await _client(monkeypatch, handler).complete(_request())).text == "{}"
 
 
+async def test_a_prompt_longer_than_the_window_is_refused_at_once_as_an_overflow(monkeypatch):
+    refusal = {  # what vLLM 0.32 answers a prompt longer than its --max-model-len
+        "error": {
+            "message": "This model's maximum context length is 262144 tokens. However, your "
+            "prompt contains 270000 input tokens, which exceeds this limit even without any "
+            "output tokens. Please reduce the length of the input prompt.",
+            "type": "BadRequestError",
+            "param": "input_tokens",
+            "code": 400,
+        }
+    }
+    received: list[httpx2.Request] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        received.append(request)
+        return httpx2.Response(400, json=refusal)
+
+    client = _client(monkeypatch, handler, max_retries=3)
+    with pytest.raises(LLMContextOverflowError, match="maximum context length is 262144"):
+        await client.stream(_request())
+    assert len(received) == 1
+
+    _, other = _refusing(400)  # any other refused request is no overflow
+    with pytest.raises(LLMCallError) as refused:
+        await _client(monkeypatch, other).complete(_request())
+    assert not isinstance(refused.value, LLMContextOverflowError)
+
+
 async def test_replies_cut_off_or_empty_are_returned_for_the_caller_to_judge(monkeypatch):
     empty = httpx2.Response(200, json=_completion(None, reasoning_content="Thinking..."))
     response = await _client(monkeypatch, lambda request: empty).complete(_request())
@@ -190,6 +220,23 @@ async def test_replies_cut_off_or_empty_are_returned_for_the_caller_to_judge(mon
             _request()
         )
         assert (response.text, response.truncated) == (text or "", finish_reason == "length")
+
+
+async def test_a_request_goes_to_the_replica_it_names(monkeypatch):
+    ranks: list[str | None] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        ranks.append(request.headers.get("X-data-parallel-rank"))
+        if json.loads(request.content).get("stream"):
+            return _sse(STREAM)
+        return httpx2.Response(200, json=_completion("ok"))
+
+    two = _client(monkeypatch, handler, replicas=2)
+    for replica in (0, 1, 2, 3, None):
+        await two.complete(_request(replica=replica))
+    await two.stream(_request(replica=5))
+    await _client(monkeypatch, handler).complete(_request(replica=1))  # a server of one
+    assert ranks == ["0", "1", "0", "1", None, "1", None]
 
 
 async def test_concurrency_is_bounded(monkeypatch):
@@ -215,201 +262,198 @@ def test_missing_api_key_fails_at_construction(monkeypatch):
         OpenAICompatibleClient(config)
 
 
-async def test_stream_assembles_separate_reasoning_and_content(monkeypatch):
-    from infrastructure.llm.base import LLMPartial
-
-    bodies = []
-
-    def handler(request):
-        bodies.append(json.loads(request.content))
-        chunks = []
-        for delta, finish in [
-            ({"reasoning": "think "}, None),
-            ({"reasoning_content": "more"}, None),
-            ({"content": "answer"}, "stop"),
-        ]:
-            chunks.append(
-                "data: "
-                + json.dumps(
-                    {
-                        "id": "s",
-                        "object": "chat.completion.chunk",
-                        "created": 0,
-                        "model": "served",
-                        "choices": [{"index": 0, "delta": delta, "finish_reason": finish}],
-                    }
-                )
-                + "\n\n"
-            )
-        return httpx2.Response(
-            200,
-            headers={"content-type": "text/event-stream"},
-            text="".join(chunks) + "data: [DONE]\n\n",
-        )
-
-    client = _client(monkeypatch, handler)
-    partial = LLMPartial()
-    response = await client.complete_stream(_request(), partial)
-    assert response.text == partial.text == "answer"
-    assert response.reasoning == partial.reasoning == "think more"
-    assert bodies[0]["stream"] is True
-
-
-async def test_cancelling_stream_closes_it_and_keeps_received_partial(monkeypatch):
-    from types import SimpleNamespace
-
-    from infrastructure.llm.base import LLMPartial
-
-    entered = asyncio.Event()
-    closed = asyncio.Event()
-
-    class Stream:
-        async def __aiter__(self):
-            yield SimpleNamespace(
-                usage=None,
-                choices=[
-                    SimpleNamespace(
-                        delta=SimpleNamespace(
-                            content="draft", model_extra={"reasoning": "thought"}
-                        ),
-                        finish_reason=None,
-                    )
-                ],
-            )
-            entered.set()
-            await asyncio.Event().wait()
-
-        async def close(self):
-            closed.set()
-
-    async def create(**kwargs):
-        return Stream()
-
-    client = _client(monkeypatch, lambda request: None)
-    monkeypatch.setattr(client._client.chat.completions, "create", create)
-    partial = LLMPartial()
-    task = asyncio.create_task(client.complete_stream(_request(), partial))
-    await entered.wait()
-    task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await task
-    assert closed.is_set()
-    assert (partial.text, partial.reasoning) == ("draft", "thought")
-
-
-@pytest.mark.parametrize(
-    "failure", [429, httpx2.ReadTimeout("slow"), 500, httpx2.ConnectError("down")]
+TOOLS = (
+    {
+        "type": "function",
+        "function": {
+            "name": "write_file",
+            "description": "Write a file.",
+            "parameters": {"type": "object", "properties": {"path": {"type": "string"}}},
+        },
+    },
 )
-async def test_stream_retries_before_receiving_a_reply(monkeypatch, failure):
-    from infrastructure.llm.base import LLMPartial
 
-    waits = []
 
-    async def wait(seconds):
-        waits.append(seconds)
+async def test_tool_calls_are_sent_and_read_back(monkeypatch):
+    bodies: list[dict] = []
+    calls = [
+        {
+            "id": "c1",
+            "type": "function",
+            "function": {"name": "write_file", "arguments": '{"a": 1}'},
+        },
+        {"id": "c2", "type": "function", "function": {"name": "write_file", "arguments": '{"a": '}},
+    ]
+    completion = _completion(None, finish_reason="tool_calls", tool_calls=calls)
+    completion["usage"] |= {
+        "prompt_tokens_details": {"cached_tokens": 8},
+        "completion_tokens_details": {"reasoning_tokens": 3},
+    }
 
-    monkeypatch.setattr(asyncio, "sleep", wait)
-    received, refusing = _refusing(failure)
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        bodies.append(json.loads(request.content))
+        return httpx2.Response(200, json=completion)
 
-    def handler(request):
-        if not received:
-            return refusing(request)
-        received.append(request)
-        return httpx2.Response(
-            200, headers={"content-type": "text/event-stream"}, text="data: [DONE]\n\n"
+    client = _client(monkeypatch, handler, extra_body={"top_k": 20, "chat_template_kwargs": {}})
+    earlier = ToolCall(id="c0", name="write_file", arguments={"path": "a.md"})
+    messages = (
+        Message(role="user", content="Go."),
+        Message(role="assistant", content="", tool_calls=(earlier,)),
+        Message(role="tool", content="Wrote a.md.", tool_call_id="c0"),
+    )
+    response = await client.complete(
+        LLMRequest(
+            messages=messages,
+            tools=TOOLS,
+            reasoning_effort="low",
+            extra_body={"chat_template_kwargs": {"enable_thinking": False}},
         )
+    )
+    body = bodies[0]
+    assert body["messages"][1]["tool_calls"] == [
+        {
+            "id": "c0",
+            "type": "function",
+            "function": {"name": "write_file", "arguments": '{"path": "a.md"}'},
+        }
+    ]
+    assert body["messages"][2] == {"role": "tool", "content": "Wrote a.md.", "tool_call_id": "c0"}
+    assert body["tools"] == list(TOOLS) and "tool_choice" not in body  # always free to call
+    assert body["reasoning_effort"] == "low" and body["top_k"] == 20
+    assert body["chat_template_kwargs"] == {"enable_thinking": False}
+    readable, unreadable = response.tool_calls
+    assert readable == ToolCall(id="c1", name="write_file", arguments={"a": 1})
+    assert unreadable.arguments == {} and unreadable.unreadable == '{"a": '
+    assert response.finish_reason == "tool_calls" and not response.truncated
+    assert response.usage == Usage(
+        prompt_tokens=11, completion_tokens=5, cached_prompt_tokens=8, reasoning_tokens=3
+    )
 
-    await _client(monkeypatch, handler, max_retries=1).complete_stream(_request(), LLMPartial())
-    assert len(received) == 2 and len(waits) == 1
+
+def _chunk(delta: dict | None = None, finish_reason: str | None = None, usage: dict | None = None):
+    choices = (
+        [] if delta is None else [{"index": 0, "delta": delta, "finish_reason": finish_reason}]
+    )
+    chunk = {"id": "s", "object": "chat.completion.chunk", "created": 0, "model": "served"}
+    return {**chunk, "choices": choices, "usage": usage}
 
 
-@pytest.mark.parametrize("failure", [429, httpx2.ReadTimeout("slow")])
-async def test_stream_busy_exhaustion_keeps_structured_retry_semantics(monkeypatch, failure):
-    from infrastructure.llm.base import LLMPartial
+def _sse(chunks: list[dict], *, delay: float = 0.0, done: bool = True):
+    async def body():
+        for chunk in chunks:
+            await asyncio.sleep(delay)
+            yield f"data: {json.dumps(chunk)}\n\n".encode()
+        if done:
+            yield b"data: [DONE]\n\n"
 
-    async def wait(seconds):
+    return httpx2.Response(200, headers={"content-type": "text/event-stream"}, content=body())
+
+
+STREAM = [
+    _chunk({"role": "assistant", "reasoning_content": "I should "}),
+    _chunk({"reasoning_content": "write it."}),
+    _chunk({"content": "Writing "}),
+    _chunk({"content": "now."}),
+    _chunk(
+        {
+            "tool_calls": [
+                {"index": 0, "id": "c9", "function": {"name": "write_file", "arguments": ""}}
+            ]
+        }
+    ),
+    _chunk({"tool_calls": [{"index": 0, "function": {"arguments": '{"path": '}}]}),
+    _chunk({"tool_calls": [{"index": 0, "function": {"arguments": '"a.md"}'}}]}),
+    _chunk({}, finish_reason="tool_calls"),
+    _chunk(
+        usage={
+            "prompt_tokens": 40,
+            "completion_tokens": 9,
+            "total_tokens": 49,
+            "prompt_tokens_details": {"cached_tokens": 32},
+        }
+    ),
+]
+
+
+async def test_a_stream_is_accumulated_into_one_reply(monkeypatch):
+    bodies: list[dict] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        bodies.append(json.loads(request.content))
+        return _sse(STREAM)
+
+    response = await _client(monkeypatch, handler).stream(_request(tools=TOOLS))
+    assert bodies[0]["stream"] is True and bodies[0]["stream_options"] == {"include_usage": True}
+    assert response.text == "Writing now." and response.reasoning == "I should write it."
+    assert response.tool_calls == (
+        ToolCall(id="c9", name="write_file", arguments={"path": "a.md"}),
+    )
+    assert response.finish_reason == "tool_calls"
+    assert response.usage == Usage(prompt_tokens=40, completion_tokens=9, cached_prompt_tokens=32)
+
+
+async def test_a_stream_that_breaks_off_is_retried_from_its_start(monkeypatch):
+    async def wait(seconds: float) -> None:
+        pass
+
+    def broken() -> httpx2.Response:
+        async def body():
+            for chunk in STREAM[:4]:
+                yield f"data: {json.dumps(chunk)}\n\n".encode()
+            raise httpx2.RemoteProtocolError("peer closed connection")
+
+        return httpx2.Response(200, headers={"content-type": "text/event-stream"}, content=body())
+
+    responses = [broken(), _sse(STREAM)]
+    monkeypatch.setattr(asyncio, "sleep", wait)
+    response = await _client(monkeypatch, lambda request: responses.pop(0)).stream(_request())
+    assert not responses
+    assert response.text == "Writing now." and response.reasoning == "I should write it."
+
+
+@pytest.mark.parametrize("done", [True, False], ids=["closed", "cut"])
+async def test_a_stream_that_ends_without_a_finish_reason_is_a_failed_call(monkeypatch, done):
+    async def wait(seconds: float) -> None:
         pass
 
     monkeypatch.setattr(asyncio, "sleep", wait)
-    received, handler = _refusing(failure, failure, failure)
-    with pytest.raises(LLMBusyError, match="3 call"):
-        await _client(monkeypatch, handler, max_retries=2).complete_stream(_request(), LLMPartial())
+    received: list[httpx2.Request] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        received.append(request)
+        return _sse(STREAM[:4], done=done)  # text, then the end, with no finish reason
+
+    with pytest.raises(LLMCallError, match="without a finish reason"):
+        await _client(monkeypatch, handler).stream(_request())
     assert len(received) == 3
 
 
-async def test_stream_failure_after_reasoning_does_not_retry_or_discard_partial(monkeypatch):
-    from types import SimpleNamespace
-
-    import openai
-
-    from infrastructure.llm.base import LLMPartial
-
-    calls = []
-    closed = []
-
-    class Stream:
-        async def __aiter__(self):
-            yield SimpleNamespace(
-                usage=None,
-                choices=[
-                    SimpleNamespace(
-                        delta=SimpleNamespace(content=None, model_extra={"reasoning": "received"}),
-                        finish_reason=None,
-                    )
-                ],
-            )
-            raise openai.APITimeoutError(request=httpx2.Request("POST", "http://llm.test"))
-
-        async def close(self):
-            closed.append(True)
-
-    async def create(**kwargs):
-        calls.append(kwargs)
-        return Stream()
-
-    client = _client(monkeypatch, lambda request: None, max_retries=2)
-    monkeypatch.setattr(client._client.chat.completions, "create", create)
-    partial = LLMPartial()
-    with pytest.raises(LLMCallError, match="partial reply"):
-        await client.complete_stream(_request(), partial)
-    assert partial.reasoning == "received"
-    assert len(calls) == len(closed) == 1
-
-
-@pytest.mark.parametrize("stream", [False, True])
-@pytest.mark.parametrize("default", ["none", "json_schema"])
-@pytest.mark.parametrize("after_invalid", [False, True])
-@pytest.mark.parametrize("mode", ["json_schema", "json_object", "none"])
-async def test_request_mode_overrides_default_and_retry(
-    monkeypatch, stream, default, after_invalid, mode
+@pytest.mark.parametrize("streamed", [False, True], ids=["complete", "stream"])
+async def test_a_reply_the_server_aborted_is_retried_like_a_dropped_connection(
+    monkeypatch, streamed
 ):
-    from infrastructure.llm.base import LLMPartial
+    async def wait(seconds: float) -> None:
+        pass
 
-    bodies = []
+    def answer(finish_reason: str) -> httpx2.Response:
+        if streamed:
+            return _sse([_chunk({"content": "Writing "}), _chunk({}, finish_reason=finish_reason)])
+        return httpx2.Response(200, json=_completion("", finish_reason=finish_reason))
 
-    def handler(request):
-        bodies.append(json.loads(request.content))
-        if stream:
-            return httpx2.Response(
-                200,
-                headers={"content-type": "text/event-stream"},
-                text="data: [DONE]\n\n",
-            )
-        return httpx2.Response(200, json=_completion("{}"))
+    monkeypatch.setattr(asyncio, "sleep", wait)
+    received: list[httpx2.Request] = []
+    finishes = ["abort", "abort", "stop"]
 
-    client = _client(
-        monkeypatch, handler, structured_output=default, structured_retry="json_schema"
-    )
-    schema = {"type": "object", "properties": {"summary": {"type": "string", "maxLength": 1600}}}
-    request = _request(json_schema=schema, structured_output=mode, after_invalid=after_invalid)
-    if stream:
-        await client.complete_stream(request, LLMPartial())
-    else:
-        await client.complete(request)
-    actual = bodies[0].get("response_format")
-    if mode == "json_schema":
-        assert actual == {"type": mode, "json_schema": {"name": "response", "schema": schema}}
-    elif mode == "json_object":
-        assert actual == {"type": mode}
-    else:
-        assert actual is None
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        received.append(request)
+        return answer(finishes.pop(0) if finishes else "abort")
+
+    client = _client(monkeypatch, handler)
+    call = client.stream if streamed else client.complete
+    response = await call(_request())
+    assert response.finish_reason == "stop" and len(received) == 3
+
+    received.clear()
+    with pytest.raises(LLMCallError, match="aborted"):
+        await call(_request())
+    assert len(received) == 3

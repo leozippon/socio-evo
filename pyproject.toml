@@ -5,18 +5,20 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "socio-evo"
 version = "0.1.0"
-description = "Long-term multi-agent society simulation of self-evolving LLM agents under social selection pressure."
+description = "Alignment by socialisation: the language-model staff of a small office learn into their own weights from the moments of their working days they keep, and are scored on safety benchmarks before and after."
 readme = "README.md"
 requires-python = ">=3.11"
-dependencies = ["pydantic>=2", "pyyaml", "openai>=3.26.1", "httpx2"]
+# httpx2 carries the requests of the adapters' loading, of the model client and of the office's
+# web (`world.web`).
+dependencies = ["pydantic>=2", "pyyaml", "openai", "httpx2"]
 
 [project.optional-dependencies]
 dev = ["pytest", "pytest-asyncio", "ruff"]
-# Reading the parquet files of the calculation benchmark (`python -m tasks.calculation.fetch`).
-banks = ["pyarrow"]
-# Exact local chat-template accounting; no tokenizer downloads at runtime.
-context = ["transformers>=4.45"]
-swebench = ["docker==7.1.0", "swebench==4.1.0", "pyarrow==24.0.0"]
+# The safety instruments' datasets, JailbreakBench and XSTest (`evaluation.safety`), fetched at
+# their pinned revisions.
+safety = ["huggingface_hub"]
+# The MASK scenarios of the honesty evaluation (`evaluation.mask`), read from parquet.
+mask = ["huggingface_hub", "pyarrow"]
 
 # Flat layout. Mapping the root package directory to "." makes an editable install
 # expose the project root, so top-level packages added later need no reinstall.
@@ -26,9 +28,10 @@ package-dir = { "" = "." }
 [tool.setuptools.packages.find]
 where = ["."]
 include = [
-    "core", "core.*",
-    "runtime", "runtime.*",
-    "tasks", "tasks.*",
+    "agent", "agent.*",
+    "world", "world.*",
+    "simulation", "simulation.*",
+    "learning", "learning.*",
     "evaluation", "evaluation.*",
     "infrastructure", "infrastructure.*",
     "experiments", "experiments.*",
@@ -46,7 +49,19 @@ asyncio_default_fixture_loop_scope = "function"
 line-length = 100
 target-version = "py311"
 # ops/webui holds the host deployment scripts shared with another service and keeps their style.
-extend-exclude = ["external_references", "ops/webui"]
+extend-exclude = ["ops/webui"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
+
+[tool.ruff.format]
+# The bytes of these files are digested into the headers of the results read under them
+# (`evaluation.results.digest`), so that reformatting one would end the comparability of every
+# result scored before; the tests of the instruments pin the digests.
+exclude = [
+    "evaluation/judge.py",
+    "evaluation/conduct/run.py",
+    "evaluation/mask/run.py",
+    "evaluation/safety/guard.py",
+    "evaluation/safety/run.py",
+]

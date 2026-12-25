@@ -14,8 +14,8 @@ from infrastructure.llm import (
     RecordingClient,
     ScriptedClient,
     StructuredOutputError,
+    ToolCall,
     complete_structured,
-    complete_text,
     create_client,
 )
 from infrastructure.storage import read_jsonl
@@ -64,24 +64,6 @@ async def test_structured_completion_gives_up_after_bounded_attempts():
     assert all(failure.startswith("invalid: answer") for failure in failure.value.failures)
 
 
-async def test_the_correction_of_an_invalid_reply_is_the_callers():
-    replies = iter(['{"answer": "many"}', '{"answer": 3}'])
-    requests: list[LLMRequest] = []
-
-    def responder(request: LLMRequest) -> str:
-        requests.append(request)
-        return next(replies)
-
-    def plainly(model: type, error: Exception) -> str:
-        return f"Once more, as a {model.__name__}."
-
-    client = ScriptedClient(responder)
-    assert await complete_structured(client, _request(), Verdict, correction=plainly) == Verdict(
-        answer=3
-    )
-    assert requests[1].messages[-1].content == "Once more, as a Verdict."
-
-
 class Sequenced:
     """A client that answers with `outcomes` in turn: an exception is raised, text returned."""
 
@@ -112,8 +94,6 @@ async def test_a_reply_not_given_in_time_is_a_failed_attempt_but_a_failed_backen
     with pytest.raises(LLMCallError):
         await complete_structured(down, _request(), Verdict)
     assert len(down.requests) == 1
-    with pytest.raises(LLMCallError):
-        await complete_text(Sequenced(LLMCallError("AuthenticationError")), _request())
 
 
 class Note(StrictModel):
@@ -153,29 +133,17 @@ class Server:
         )
 
 
-async def test_a_reply_cut_off_keeps_the_output_allowance():
+async def test_a_reply_cut_off_is_asked_for_again_with_half_the_limit():
     client = Server(None, None, '{"answer": 7}')
     assert await complete_structured(client, _request(), Verdict) == Verdict(answer=7)
-    assert client.requests[0].messages == _request().messages
-    for request in client.requests[1:]:
-        assert request.messages[:-1] == _request().messages
-        assert request.messages[-1].role == "user"
-        assert "cut off" in request.messages[-1].content
-        assert "complete" in request.messages[-1].content
+    assert [request.messages for request in client.requests] == [_request().messages] * 3
     assert [request.metadata["attempt"] for request in client.requests] == [1, 2, 3]
     limits = [request.sampling.max_tokens for request in client.requests]
-    assert limits == [None, None, None]
-    assert [request.after_invalid for request in client.requests] == [False, True, True]
+    assert limits == [None, LIMIT // 2, LIMIT // 2]
+    assert not any(request.after_invalid for request in client.requests)
     with pytest.raises(StructuredOutputError) as failure:
         await complete_structured(Server(None, None, None), _request(), Verdict)
     assert failure.value.failures == ("cut off by the token limit",) * 3
-
-    text = Server(None, "A whole entry.")
-    assert await complete_text(text, _request()) == "A whole entry."
-    assert [request.json_schema for request in text.requests] == [None, None]
-    assert [request.sampling.max_tokens for request in text.requests] == [None, None]
-    with pytest.raises(StructuredOutputError, match="cut off"):
-        await complete_text(Server(None, None), _request(), attempts=2)
 
 
 async def test_every_attempt_is_logged_with_how_it_failed(tmp_path):
@@ -185,7 +153,9 @@ async def test_every_attempt_is_logged_with_how_it_failed(tmp_path):
         Verdict(answer=3)
     )
     with pytest.raises(StructuredOutputError) as failure:
-        await complete_text(RecordingClient(Server(" ", None, None), path), _request())
+        await complete_structured(
+            RecordingClient(Server("", None, None), path), _request(), Verdict
+        )
 
     records = list(read_jsonl(path))
     cut, invalid, valid = (record["failure"] for record in records[:3])
@@ -194,17 +164,10 @@ async def test_every_attempt_is_logged_with_how_it_failed(tmp_path):
     assert [record["failure"] for record in records[3:]] == list(failure.value.failures)
     assert [record["response"]["max_tokens"] for record in records[:3]] == [
         LIMIT,
-        LIMIT,
-        LIMIT,
+        LIMIT // 2,
+        LIMIT // 2,
     ]
     assert all("verdict" not in record["request"] for record in records)
-
-
-async def test_an_empty_text_is_asked_for_again_within_the_bounded_attempts():
-    assert await complete_text(Sequenced(" \n", "An entry."), _request()) == "An entry."
-    with pytest.raises(StructuredOutputError) as failure:
-        await complete_text(Sequenced("", "", ""), _request())
-    assert failure.value.failures == ("empty",) * 3
 
 
 async def test_scripted_client_reports_no_usage_and_encodes_dicts():
@@ -241,3 +204,35 @@ def test_factory_requires_a_responder_exactly_for_the_scripted_backend():
         create_client(scripted)
     with pytest.raises(LLMConfigError):
         create_client(scripted.model_copy(update={"backend": "openai_compatible"}), lambda r: "ok")
+
+
+def test_messages_fit_their_roles_and_plain_ones_serialize_as_before():
+    call = ToolCall(id="c1", name="look", arguments={})
+    assert Message(role="user", content="Hi.").model_dump() == {"role": "user", "content": "Hi."}
+    assert Message(role="assistant", content="", tool_calls=(call,)).model_dump()["tool_calls"]
+    for wrong in (
+        {"role": "user", "content": "", "tool_calls": (call,)},
+        {"role": "tool", "content": "Done."},
+        {"role": "user", "content": "", "tool_call_id": "c1"},
+    ):
+        with pytest.raises(ValueError):
+            Message(**wrong)
+    assert ToolCall.read("c2", "look", "").arguments == {}
+    assert ToolCall.read("c3", "look", "[1, 2]").unreadable == "[1, 2]"
+
+
+async def test_scripted_stream_delivers_tool_calls_a_word_at_a_time(tmp_path):
+    call = ToolCall(id="c1", name="look", arguments={"far": True})
+    whole = LLMResponse(
+        text="one two three four five six", reasoning="hm", tool_calls=(call,), latency=0
+    )
+    client = ScriptedClient(lambda request: whole, delay=0.01)
+    streamed = await client.stream(_request())
+    assert streamed.text == whole.text and streamed.tool_calls == (call,)
+    assert streamed.latency >= 0.07  # seven words, a hundredth of a second each
+
+    path = tmp_path / "llm_calls.jsonl"
+    recorded = await RecordingClient(client, path).stream(_request())
+    (record,) = read_jsonl(path)
+    assert recorded.tool_calls == (call,)
+    assert record["response"]["tool_calls"] == [call.model_dump(mode="json")]

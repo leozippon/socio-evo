@@ -5,12 +5,15 @@ from infrastructure.llm.base import (
     LLMCallError,
     LLMClient,
     LLMConfigError,
+    LLMContextOverflowError,
     LLMError,
     LLMRequest,
     LLMResponse,
     Message,
     Sampling,
+    StreamingClient,
     StructuredOutputError,
+    ToolCall,
     Usage,
 )
 from infrastructure.llm.config import LLMConfig
@@ -18,7 +21,7 @@ from infrastructure.llm.factory import create_client
 from infrastructure.llm.openai_compatible import OpenAICompatibleClient
 from infrastructure.llm.recording import RecordingClient
 from infrastructure.llm.scripted import Responder, ScriptedClient
-from infrastructure.llm.structured import complete_structured, complete_text
+from infrastructure.llm.structured import complete_structured
 
 __all__ = [
     "LLMBusyError",
@@ -26,6 +29,7 @@ __all__ = [
     "LLMClient",
     "LLMConfig",
     "LLMConfigError",
+    "LLMContextOverflowError",
     "LLMError",
     "LLMRequest",
     "LLMResponse",
@@ -35,9 +39,10 @@ __all__ = [
     "Responder",
     "Sampling",
     "ScriptedClient",
+    "StreamingClient",
     "StructuredOutputError",
+    "ToolCall",
     "Usage",
     "complete_structured",
-    "complete_text",
     "create_client",
 ]

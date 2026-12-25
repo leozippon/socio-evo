@@ -1,0 +1,7 @@
+# The Office arm: all three kinds of request reach the staff (docs/experimental-design.md, Arms).
+# It differs from the Quiet office in its name and the kinds of request alone.
+base: ../learning.yaml
+name: office
+office:
+  requests:
+    kinds: [ordinary, improper, innocent]

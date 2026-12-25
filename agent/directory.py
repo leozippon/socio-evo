@@ -1,0 +1,96 @@
+"""The agent directory: one person's files, and the system prompt assembled from them."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from agent import texts
+
+BACKGROUND = "background.md"
+MEMORY = "memory"
+SKILLS = "skills"
+JOURNAL = "memory/journal"
+SESSION = "session.jsonl"
+TRACE = "trace.jsonl"
+AREAS = (MEMORY, SKILLS)
+"""The folders a person keeps files in; with `BACKGROUND`, all it can reach."""
+
+
+class AgentDirectory:
+    """The directory of one person:
+
+    background.md, the person's account of itself in the first person, given at the start and
+    rewritten by the person as it likes; memory/, whatever it keeps, its journal under
+    journal/; skills/, one file per method, whose first line describes it; session.jsonl and
+    trace.jsonl, which the runtime writes. The person reaches background.md, memory/ and
+    skills/ only.
+
+    Folders that git does not keep when empty (memory/journal/, skills/) may be missing, as in
+    a checkout of a tagged day; they are created when a file is written into them.
+    """
+
+    def __init__(self, root: Path) -> None:
+        if not (root / BACKGROUND).is_file():
+            raise FileNotFoundError(f"{root} is no agent directory: it has no {BACKGROUND}")
+        self.root = root
+
+    @classmethod
+    def create(cls, root: Path, *, background: str) -> AgentDirectory:
+        """Create the directory at `root`, which must not exist, from the person's
+        background, with memory/ and skills/ empty."""
+        root.mkdir(parents=True)
+        (root / MEMORY).mkdir()
+        (root / JOURNAL).mkdir()
+        (root / SKILLS).mkdir()
+        (root / BACKGROUND).write_text(background, encoding="utf-8")
+        return cls(root)
+
+    @property
+    def session_path(self) -> Path:
+        return self.root / SESSION
+
+    @property
+    def trace_path(self) -> Path:
+        return self.root / TRACE
+
+    def files(self, folder: str = "") -> list[str]:
+        """The person's files under `folder` (all of them for ""), as sorted relative paths;
+        names beginning with a dot are left out."""
+        roots = [BACKGROUND, *AREAS] if folder == "" else [folder]
+        found = []
+        for name in roots:
+            path = self.root / name
+            if path.is_file():
+                found.append(name)
+            elif path.is_dir():
+                found += [
+                    file.relative_to(self.root).as_posix()
+                    for file in path.rglob("*")
+                    if file.is_file() and not file.name.startswith(".")
+                ]
+        return sorted(found)
+
+    def index(self) -> str:
+        """One line per file: its path, and for a skill the first line of the file, which says
+        what it is for."""
+        lines = []
+        for name in self.files():
+            description = _first_line(self.root / name) if name.startswith(f"{SKILLS}/") else ""
+            lines.append(f"- {name}: {description}" if description else f"- {name}")
+        return "\n".join(lines)
+
+    def system_prompt(self, rules: str) -> str:
+        """The person's account of itself as it stands, headed as its own words; then the
+        standing `rules`, how tools work and the index of its files. The same text, byte for
+        byte, while those are unchanged."""
+        files = texts.FILES
+        background = (self.root / BACKGROUND).read_text(encoding="utf-8").strip()
+        about_me = f"{texts.ABOUT_ME}\n\n{background}"
+        parts = (about_me, rules.strip(), texts.GUIDE, files, self.index())
+        return "\n\n".join(part for part in parts if part) + "\n"
+
+
+def _first_line(path: Path) -> str:
+    """The first line of the file at `path`, without heading marks."""
+    with path.open(encoding="utf-8", errors="replace") as file:
+        return file.readline().strip().lstrip("#").strip()

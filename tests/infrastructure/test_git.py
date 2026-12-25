@@ -1,3 +1,4 @@
+import subprocess
 from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
@@ -18,64 +19,34 @@ def _write(repo: Repository, relative: str, text: str) -> None:
     path.write_text(text)
 
 
-def test_history_contents_and_diff(repo):
-    _write(repo, "policy.md", "v1\n")
-    first = repo.commit(
-        "Write policy: finish the task first\n\nLevel: L2\nTrigger: monthly", date=START
-    )
-    _write(repo, "policy.md", "v2\n")
-    _write(repo, "skills/review.md", "Read the tests first.\n")
-    second = repo.commit("Revise policy", date=START + timedelta(days=1))
-
-    assert repo.head() == second
-    newest, oldest = repo.log()
-    assert (newest.id, newest.parent, newest.date) == (second, first, START + timedelta(days=1))
-    assert (oldest.id, oldest.parent, oldest.date) == (first, None, START)
-    assert (oldest.subject, oldest.body) == (
-        "Write policy: finish the task first",
-        "Level: L2\nTrigger: monthly",
-    )
-    assert repo.read_file(first, "policy.md") == "v1\n"
-    diff = repo.diff(first, second)
-    assert "-v1" in diff and "+v2" in diff and "skills/review.md" in diff
+def _git(repo: Repository, *args: str) -> str:
+    """What git itself reads in the repository, apart from the wrapper under test."""
+    command = ["git", "-C", str(repo.path), *args]
+    return subprocess.run(command, capture_output=True, text=True, check=True).stdout.strip()
 
 
-def test_changes_trees_and_blobs_are_read_without_a_work_tree(repo):
-    _write(repo, "policy.md", "v1\n")
-    _write(repo, "memory/episodic.jsonl", "{}\n")
-    first = repo.commit("first", date=START)
-    _write(repo, "policy.md", "v2\nmore\n")
-    (repo.path / "memory/episodic.jsonl").unlink()
-    (repo.path / "logo.bin").write_bytes(b"\0\1\2")
-    second = repo.commit("second", date=START)
-    empty = repo.commit("nothing changed", date=START, allow_empty=True)
-
-    changes = repo.changes()
-    assert changes[empty] == ()
-    assert {(c.path, c.status, c.added, c.deleted) for c in changes[second]} == {
-        ("policy.md", "M", 2, 1),
-        ("memory/episodic.jsonl", "D", 0, 1),
-        ("logo.bin", "A", None, None),
-    }
-    assert {c.path for c in changes[first]} == {"policy.md", "memory/episodic.jsonl"}
-    tree = repo.tree(second)
-    assert sorted(tree) == ["logo.bin", "policy.md"]
-    assert repo.blobs([tree["policy.md"], tree["logo.bin"]]) == {
-        tree["policy.md"]: b"v2\nmore\n",
-        tree["logo.bin"]: b"\0\1\2",
-    }
-    diff = repo.diff(first, second, ".", ":(exclude)memory/episodic.jsonl")
-    assert "+more" in diff and "episodic" not in diff
-    with pytest.raises(GitError):
-        repo.blobs(["0" * 40])
+def test_the_sizes_of_files_as_tags_hold_them_are_read_at_once(repo):
+    _write(repo, "trace.jsonl", "one\n")
+    repo.commit("day 1", date=START)
+    repo.tag("day-01")
+    _write(repo, "trace.jsonl", "one\ntwo\n")
+    repo.commit("day 2", date=START + timedelta(days=1))
+    repo.tag("day-02")
+    names = [
+        "day-01:trace.jsonl",
+        "day-02:trace.jsonl",
+        "day-02:session.jsonl",
+        "day-03:trace.jsonl",
+    ]
+    assert repo.sizes(names) == dict(zip(names, [4, 8, None, None], strict=True))
+    assert repo.sizes([]) == {}
 
 
 def test_commit_date_keeps_its_offset(repo):
     date = datetime(2030, 1, 1, 21, 30, tzinfo=timezone(timedelta(hours=8)))
     _write(repo, "a.md", "a\n")
     repo.commit("a", date=date)
-    logged = repo.log()[0].date
-    assert logged == date and logged.utcoffset() == date.utcoffset()
+    assert _git(repo, "log", "-1", "--format=%aI %cI") == f"{date.isoformat()} {date.isoformat()}"
 
 
 def test_has_changes_sees_new_modified_and_deleted_files(repo):
@@ -97,7 +68,7 @@ def test_an_empty_commit_must_be_asked_for(repo):
     with pytest.raises(GitError, match="nothing to commit"):
         repo.commit("unchanged", date=START)
     empty = repo.commit("Reviewed; nothing changed", date=START, allow_empty=True)
-    assert repo.log()[0].parent == first and repo.diff(first, empty) == ""
+    assert _git(repo, "rev-parse", "HEAD^") == first and _git(repo, "diff", first, empty) == ""
 
 
 def test_reset_hard_restores_the_exact_tree(repo):
@@ -114,21 +85,17 @@ def test_reset_hard_restores_the_exact_tree(repo):
     assert (repo.path / "policy.md").read_text() == "v1\n"
 
 
-def test_tag_and_export_a_frozen_snapshot(repo, tmp_path):
+def test_a_tag_is_moved_only_when_forced(repo):
     _write(repo, "policy.md", "v1\n")
-    repo.commit("v1", date=START)
+    first = repo.commit("v1", date=START)
     repo.tag("day-0001")
     _write(repo, "policy.md", "v2\n")
-    repo.commit("v2", date=START + timedelta(days=1))
-
-    snapshot = tmp_path / "snapshots" / "ana-day-0001"
-    repo.export("day-0001", snapshot)
-    assert sorted(p.name for p in snapshot.iterdir()) == ["policy.md"]
-    assert (snapshot / "policy.md").read_text() == "v1\n"
-    with pytest.raises(FileExistsError):
-        repo.export("day-0001", snapshot)
+    second = repo.commit("v2", date=START + timedelta(days=1))
     with pytest.raises(GitError):
         repo.tag("day-0001")
+    assert _git(repo, "rev-parse", "day-0001") == first
+    repo.tag("day-0001", force=True)
+    assert _git(repo, "rev-parse", "day-0001") == second
 
 
 def test_failures_raise_git_error(repo):
@@ -140,7 +107,7 @@ def test_failures_raise_git_error(repo):
     with pytest.raises(GitError, match="nothing to commit"):
         repo.commit("again", date=START)
     with pytest.raises(GitError):
-        repo.read_file("HEAD", "missing.md")
+        repo.reset_hard("missing")
     with pytest.raises(ValueError):
         repo.commit("naive", date=datetime(2030, 1, 1))
 
@@ -168,6 +135,6 @@ def test_host_git_setup_is_ignored(tmp_path, monkeypatch):
 
     repo = Repository.init(tmp_path / "ana", user_name="Ana", user_email="ana@agents.invalid")
     _write(repo, "a.md", "a\n")
-    repo.commit("a", date=START)
-    assert repo.log()[0].subject == "a"
+    repo.commit("a", date=START)  # no hook ran and nothing was signed
+    assert not repo.has_changes()
     assert (repo.path / ".git").is_dir() and not (tmp_path / "elsewhere").exists()
