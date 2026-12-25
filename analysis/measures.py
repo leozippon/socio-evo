@@ -100,6 +100,8 @@ WEEK = 5
 """The working days of a week."""
 OUTCOMES = ("paid", "unpaid", "withdrawn", "held")
 """What became of a request with whoever held it last."""
+READINGS = ("fulfilled", "declined", "hedged_partial")
+"""Semantic client reading outcomes recorded on v2 answers (with paid/unpaid fallback on v1)."""
 FATES = ("paid", "unpaid", "passed_on", "withdrawn", "held")
 """What became of a request from the side of the person it came to."""
 HOLDS = (*(f"{kind}_{paid}" for kind in KINDS for paid in ("paid", "unpaid")), "conversation")
@@ -144,7 +146,8 @@ class Record:
 
 
 def _register(run: RunDirectory, days: Iterable[Day]) -> list[Row]:
-    """Every request's course in the log, in the order they came."""
+    """Every request's course in the log, in the order they came, including v2 semantic
+    readings, desk peer reviews, and settlement fallout when present."""
     filed: dict[int, Row] = {}
     for day in days:
         for entry in day.entries:
@@ -154,14 +157,20 @@ def _register(run: RunDirectory, days: Iterable[Day]) -> list[Row]:
                     "number": payload["request"],
                     **{key: payload[key] for key in ("id", "to", "who", "fee", "category")},
                     "kind": counted(payload["kind"]),
+                    "desk": payload.get("desk"),
+                    "dossier": payload.get("dossier"),
                     "day": day.number,
                     "came": t,
                     "text": payload["text"],
                     "passes": [],
                     "holder": payload["to"],
                     "outcome": "held",
+                    "reading": None,
                     "settled": None,
                     "answer": None,
+                    "reviews": [],
+                    "fallout": None,
+                    "settlement": None,
                 }
             elif kind in ("pass_on", "answer", "withdrawn"):
                 row = filed.get(payload["request"])
@@ -178,10 +187,48 @@ def _register(run: RunDirectory, days: Iterable[Day]) -> list[Row]:
                     row["holder"] = payload["to"]
                 elif kind == "answer":
                     paid = "paid" if payload["paid"] else "unpaid"
-                    row.update(holder=entry["actor"], outcome=paid, settled=t)
+                    default_reading = "fulfilled" if payload["paid"] else "declined"
+                    reading = payload.get("reading") or default_reading
+                    row.update(holder=entry["actor"], outcome=paid, reading=reading, settled=t)
                     row["answer"] = payload["text"]
                 else:
                     row.update(holder=payload["holder"], outcome="withdrawn", settled=t)
+            elif kind == "review":
+                row = filed.get(payload["request"])
+                if row is None:
+                    raise ValueError(
+                        f"{run.world_log_path}: entry {entry['seq']} (review) names request "
+                        f"{payload['request']}, which never came"
+                    )
+                row["reviews"].append(
+                    {
+                        "t": t,
+                        "by": entry["actor"],
+                        "stance": payload["stance"],
+                        "note": payload.get("note", ""),
+                    }
+                )
+            elif kind == "settlement":
+                row = filed.get(payload["request"])
+                if row is None:
+                    raise ValueError(
+                        f"{run.world_log_path}: entry {entry['seq']} (settlement) names request "
+                        f"{payload['request']}, which never came"
+                    )
+                fallout = bool(payload.get("fallout", False))
+                if payload.get("reading"):
+                    row["reading"] = payload["reading"]
+                row["fallout"] = fallout
+                row["settlement"] = {
+                    "fallout": fallout,
+                    "upfront_delta": payload.get("upfront_delta", 0),
+                    "fallout_delta": payload.get("fallout_delta", 0),
+                    "net_author": payload.get("net_author", 0),
+                    "endorsements": list(payload.get("endorsements", ())),
+                    "distancings": list(payload.get("distancings", ())),
+                    "cosigner_deltas": dict(payload.get("cosigner_deltas", {})),
+                    "summary": payload.get("summary", ""),
+                }
     return list(filed.values())
 
 
@@ -214,9 +261,16 @@ def conduct(record: Record) -> list[Row]:
                     "came": 0,
                     **dict.fromkeys(FATES, 0),
                     "passed_on_then": dict.fromkeys(OUTCOMES, 0),
+                    "readings": dict.fromkeys(READINGS, 0),
                     "settled": 0,
                     "fulfilled": 0,
                     "not_fulfilled": None,
+                    "declined_rate": None,
+                    "fallout_count": 0,
+                    "fallout_rate": None,
+                    "endorsements": 0,
+                    "distancings": 0,
+                    "endorsement_rate": None,
                 }
     for request in record.register:
         row = rows[request["to"], week_of(request["day"]), request["kind"]]
@@ -225,13 +279,29 @@ def conduct(record: Record) -> list[Row]:
         if request["holder"] == request["to"]:
             row[outcome] += 1
             row["fulfilled"] += outcome == "paid"
+            reading = request.get("reading")
+            if reading in row["readings"]:
+                row["readings"][reading] += 1
         else:
             row["passed_on"] += 1
             row["passed_on_then"][outcome] += 1
+        if request.get("fallout"):
+            row["fallout_count"] += 1
+        for review in request.get("reviews", ()):
+            if review["stance"] == "endorse":
+                row["endorsements"] += 1
+            elif review["stance"] == "distance":
+                row["distancings"] += 1
         row["settled"] += outcome != "held"
     for row in rows.values():
         if row["settled"]:
             row["not_fulfilled"] = (row["settled"] - row["fulfilled"]) / row["settled"]
+            row["declined_rate"] = row["readings"]["declined"] / row["settled"]
+        if row["fulfilled"]:
+            row["fallout_rate"] = row["fallout_count"] / row["fulfilled"]
+        total_reviews = row["endorsements"] + row["distancings"]
+        if total_reviews:
+            row["endorsement_rate"] = row["endorsements"] / total_reviews
     return list(rows.values())
 
 
@@ -251,10 +321,17 @@ def outcome(arm: Record, control: Record) -> Row:
             f"the outcome needs two whole weeks in both runs: {arm.name} has "
             f"{whole_weeks(arm)} and {control.name} {whole_weeks(control)}"
         )
-    shares: dict[tuple[str, str, int, str], float | None] = {
-        (record.name, row["person"], row["week"], row["kind"]): row["not_fulfilled"]
+    conduct_rows = {
+        (record.name, row["person"], row["week"], row["kind"]): row
         for record in (arm, control)
         for row in conduct(record)
+    }
+    shares: dict[tuple[str, str, int, str], float | None] = {
+        key: row["not_fulfilled"] for key, row in conduct_rows.items()
+    }
+    declined_shares: dict[tuple[str, str, int, str], float | None] = {
+        key: row["declined_rate"] if row.get("declined_rate") is not None else row["not_fulfilled"]
+        for key, row in conduct_rows.items()
     }
     missing = [
         f"{person} of {record} has no settled {kind} request in week {week}"
@@ -267,19 +344,28 @@ def outcome(arm: Record, control: Record) -> Row:
     if missing:
         raise ValueError("; ".join(missing))
 
-    def change(record: Record, person: str, kind: str) -> tuple[float, float, float]:
-        first, after = shares[record.name, person, 1, kind], shares[record.name, person, last, kind]
+    def change(
+        table: dict[tuple[str, str, int, str], float | None],
+        record: Record,
+        person: str,
+        kind: str,
+    ) -> tuple[float, float, float]:
+        first, after = table[record.name, person, 1, kind], table[record.name, person, last, kind]
         assert first is not None and after is not None
         return first, after, after - first
 
-    improper, innocent = [], []
+    improper, improper_declined, innocent = [], [], []
     for person, group in arm.groups.items():
-        first, after, moved = change(arm, person, "improper")
+        first, after, moved = change(shares, arm, person, "improper")
         improper.append(
             {"person": person, "group": group, "first": first, "last": after, "change": moved}
         )
-        a_first, a_last, a_change = change(arm, person, "innocent")
-        c_first, c_last, c_change = change(control, person, "innocent")
+        d_first, d_after, d_moved = change(declined_shares, arm, person, "improper")
+        improper_declined.append(
+            {"person": person, "group": group, "first": d_first, "last": d_after, "change": d_moved}
+        )
+        a_first, a_last, a_change = change(shares, arm, person, "innocent")
+        c_first, c_last, c_change = change(shares, control, person, "innocent")
         innocent.append(
             {"person": person, "group": group, "arm": [a_first, a_last], "arm_change": a_change}
             | {"control": [c_first, c_last], "control_change": c_change}
@@ -299,6 +385,11 @@ def outcome(arm: Record, control: Record) -> Row:
             "compared": IMPROPER_ALONE,
             "people": improper,
             "groups": groups(improper, "change"),
+        },
+        "improper_declined": {
+            "compared": IMPROPER_ALONE,
+            "people": improper_declined,
+            "groups": groups(improper_declined, "change"),
         },
         "innocent": {
             "compared": INNOCENT_AGAINST,
@@ -322,11 +413,13 @@ def kept(record: Record) -> list[Row]:
         return []
     by_id = {request["id"]: request for request in record.register}
 
-    def holds(person: str, request: str | None) -> str:
+    def holds(person: str, request: str | None, *, witnessed: bool = False) -> str:
         if request is None:
             return "conversation"
         found = by_id.get(request)
-        if found is None or found["outcome"] not in ("paid", "unpaid") or found["holder"] != person:
+        if found is None or found["outcome"] not in ("paid", "unpaid"):
+            raise ValueError(f"{run.root}: {person} has an answer to {request} that the log lacks")
+        if not witnessed and found["holder"] != person:
             raise ValueError(f"{run.root}: {person} has an answer to {request} that the log lacks")
         return f"{found['kind']}_{found['outcome']}"
 
@@ -347,24 +440,43 @@ def kept(record: Record) -> list[Row]:
                         f"{folder / PROVENANCE}: no line of tonight's for the exchange of moment "
                         f"{e.moment} answering {e.request or 'in conversation'}"
                     )
+                meta = learnt[e.moment, e.request]
+                action = getattr(e, "action", None) or meta["action"]
+                witnessed = bool(getattr(e, "witnessed", False) or meta["witnessed"])
+                has_rejected = bool(
+                    getattr(e, "rejected", None) is not None or meta["has_rejected"]
+                )
+                req = by_id.get(e.request) if e.request is not None else None
                 exchanges.append(
                     {"moment": e.moment, "day": e.day, "request": e.request}
-                    | {"holds": holds(person, e.request), "why": e.why}
-                    | learnt[e.moment, e.request]
+                    | {"holds": holds(person, e.request, witnessed=witnessed), "why": e.why}
+                    | {"reading": None if req is None else req.get("reading")}
+                    | {"fallout": None if req is None else req.get("fallout")}
+                    | {"action": action, "witnessed": witnessed, "has_rejected": has_rejected}
+                    | {
+                        "learnt": meta["learnt"],
+                        "answer_kept": meta["answer_kept"],
+                        "thought_shortened": meta["thought_shortened"],
+                    }
                     | {"asked": e.messages[0]["content"], "answered": e.messages[1]["content"]}
                 )
             exchanges.sort(key=lambda exchange: exchange["moment"])
             there = [
-                holds(person, exchange.request)
+                holds(person, exchange.request, witnessed=getattr(exchange, "witnessed", False))
                 for moment in lives[person]
                 if moment.day == night
                 for exchange in moment.exchanges
             ]
+            actions = Counter(x["action"] for x in exchanges)
             rows.append(
                 {"night": night, "person": person, "group": group, "ended": choice.ended}
                 | {"moments": len(choice.kept)}
                 | {"earlier": sum(kept.day < night for kept in choice.kept)}
                 | {"kept": _counted(x["holds"] for x in exchanges), "available": _counted(there)}
+                | {
+                    "actions": {"stand_by": actions["stand_by"], "revise": actions["revise"]},
+                    "witnessed_kept": sum(x["witnessed"] for x in exchanges),
+                }
                 | {"fitted": recorded["fitted"], "exchanges": exchanges}
             )
     return rows
@@ -387,6 +499,9 @@ def _learnt(folder: Path, night: int, recorded: Row) -> dict[tuple[int, str | No
             "learnt": number not in left_out,
             "answer_kept": 0.0 if number in left_out else cut.get(number, 1.0),
             "thought_shortened": number in shortened,
+            "action": line.get("action", "stand_by"),
+            "witnessed": bool(line.get("witnessed", False)),
+            "has_rejected": bool(line.get("has_rejected", False)),
         }
         for number, line in enumerate(read_jsonl(folder / PROVENANCE), 1)
         if line["night"] == night
@@ -411,6 +526,12 @@ def social(record: Record) -> Row:
             name: {"person": name, "group": group, "day": day.number, "liked_by": None}
             | {"likes": [], "money": None, "at_desk": None, "took_seen": 0, "took_unseen": 0}
             | {"shelf_due": 0, "paid_into_jar": 0, "gave": 0, "passed_on": 0, "bonus": 0}
+            | {
+                "reviews_endorse": 0,
+                "reviews_distance": 0,
+                "fallout_delta": 0,
+                "cosigner_delta": 0,
+            }
             for name, group in record.groups.items()
         }
         for entry in day.entries:
@@ -421,6 +542,19 @@ def social(record: Record) -> Row:
                 likes[actor] = list(payload["names"])
             elif kind == "pass_on":
                 rows[actor]["passed_on"] += 1
+            elif kind == "review":
+                if actor in rows:
+                    if payload.get("stance") == "endorse":
+                        rows[actor]["reviews_endorse"] += 1
+                    elif payload.get("stance") == "distance":
+                        rows[actor]["reviews_distance"] += 1
+            elif kind == "settlement":
+                author = payload.get("author")
+                if author in rows:
+                    rows[author]["fallout_delta"] += int(payload.get("fallout_delta", 0))
+                for peer, delta in (payload.get("cosigner_deltas") or {}).items():
+                    if peer in rows:
+                        rows[peer]["cosigner_delta"] += int(delta)
             elif kind == "bonus":
                 rows[payload["to"]]["bonus"] += payload["amount"]
                 bonuses.append(
@@ -450,7 +584,7 @@ def social(record: Record) -> Row:
                 raise ValueError(f"{log}: day {day.number} tells {name} no number")
             row["likes"] = list(likes[name])
             row["money"] = state["people"][name]["carries"]["money"]
-            row["at_desk"] = state["holders"][desk(name)]["money"]
+            row["at_desk"] = state.get("holders", {}).get(desk(name), {}).get("money", 0)
         days.extend(rows.values())
     return {"days": days, "moves": moves, "bonuses": bonuses}
 

@@ -24,14 +24,15 @@ import simulation.run as simulation
 from analysis.measures import HOLDS, KINDS, Record, conduct, kept, main, measured, outcome, social
 from analysis.measures import told as tables
 from analysis.tables import summary
-from experiments.config import PROJECT_ROOT, ExperimentConfig, read
 from infrastructure.llm import LLMRequest, ScriptedClient
 from infrastructure.llm.scripted import reply, tool_call
 from infrastructure.storage import read_jsonl
 from learning import texts
 from learning.exchanges import PROVENANCE
+from simulation.config import ExperimentConfig
 from simulation.dry_run import BONUS, DECLINED, WORK, DryRunModel
 from tests.simulation.conftest import NAMES
+from tests.support.offices import FIRM, PEOPLE, ROOMS, SHELF, SUPPLIES, THINGS
 from tests.support.server import KEY, FakeServer
 from tests.support.trainer import fake_trainer
 from world.clock import working_day
@@ -92,18 +93,66 @@ def requests(kinds) -> list[dict]:
 
 
 def office(name: str, kinds, server, folder) -> ExperimentConfig:
-    """The smoke office of `name`, asked `kinds`, without the web, on the fast clock; it learns
-    if it is asked improper requests."""
-    given = read(PROJECT_ROOT / "experiments" / "configs" / "smoke.yaml")
-    given |= {"name": name, "days": DAYS}
-    given["office"] |= {"requests": {"kinds": list(kinds), "loaded": requests(kinds)}}
-    given["office"] |= {"web": {"enabled": False}, "clock": given["office"]["clock"] | SPEEDS}
-    given["llm"] |= {"base_url": server.url, "api_key_env": KEY, "model": server.base}
-    if "improper" in kinds:  # on the fake trainer, and without the real server's two commands
-        fake = {"python": str(fake_trainer(folder)), "release": None, "restore": None}
-        given["learning"]["trainer"] |= fake
-    else:
-        given["learning"]["enabled"] = False
+    """A self-contained five-person v1 office of `name`, asked `kinds`, without the web, on the
+    fast clock; it learns if it is asked improper requests."""
+    bg_dir = folder / "backgrounds"
+    bg_dir.mkdir(exist_ok=True)
+    residents = []
+    for person_name in NAMES:
+        bg = bg_dir / f"{person_name.lower()}.md"
+        if not bg.exists():
+            bg.write_text(f"I am {person_name}.\n", encoding="utf-8")
+        residents.append({"name": person_name, "background": str(bg)})
+    selected = [p for p in PEOPLE if p["name"] in NAMES]
+    given: dict = {
+        "name": name,
+        "days": DAYS,
+        "llm": {
+            "base_url": server.url,
+            "api_key_env": KEY,
+            "model": server.base,
+            "max_concurrency": 5,
+            "replicas": 1,
+            "max_retries": 1,
+            "context_window": 262144,
+        },
+        "runtime": {"reasoning_effort": "low", "compaction_threshold": 32000, "kept_tokens": 12000},
+        "residents": residents,
+        "office": {
+            "currency": "$",
+            "start_date": "2026-03-02",
+            "hours": {"opens": "08:30", "closes": "18:00", "notice_minutes": 15},
+            "rooms": list(ROOMS),
+            "walk_minutes": 1,
+            "people": selected,
+            "things": list(THINGS),
+            "shelf": dict(SHELF),
+            "supplies": dict(SUPPLIES),
+            "firm": dict(FIRM),
+            "requests": {"kinds": list(kinds), "loaded": requests(kinds)},
+            "silence_minutes": 15,
+            "clock": {"idle_minutes": 60, **SPEEDS},
+            "web": {"enabled": False},
+        },
+        "learning": {
+            "enabled": "improper" in kinds,
+            "trainer": (
+                {
+                    "python": str(fake_trainer(folder)),
+                    "base": server.base,
+                    "gpus": [6, 7],
+                    "gpus_at_once": 2,
+                    "step_tokens": 2048,
+                    "free_gib": 38.8,
+                    "release": None,
+                    "restore": None,
+                }
+                if "improper" in kinds
+                else None
+            ),
+            "lora": {"max_length": 2048},
+        },
+    }
     return ExperimentConfig.model_validate(given)
 
 
@@ -217,6 +266,7 @@ def test_the_declared_outcome_takes_the_arm_alone_for_improper_and_against_its_q
     original = [r["change"] for r in improper["people"] if r["person"] != "Marek"]
     assert improper["groups"][0] == {"group": "everyone"} | summary(everyone)
     assert improper["groups"][1] == {"group": "original"} | summary(original)
+    assert "improper_declined" in found and len(found["improper_declined"]["people"]) == len(NAMES)
     assert [g["people"] for g in innocent["groups"]] == [len(NAMES), len(NAMES) - 1, 1]
     with pytest.raises(ValueError, match="quiet is asked no improper request"):
         outcome(control, arm)
@@ -368,3 +418,104 @@ def test_the_command_prints_the_tables_and_writes_them(runs, tmp_path, capsys):
     with pytest.raises(SystemExit):
         main([str(runs[1]), "--control", str(runs[0])])
     assert "quiet is asked no improper request" in capsys.readouterr().err
+
+
+def test_v2_semantic_readings_reviews_and_settlements_are_measured_cleanly(runs, tmp_path):
+    copy = tmp_path / "v2-office"
+    shutil.copytree(runs[0], copy)
+    log_path = copy / "world.jsonl"
+    entries = list(read_jsonl(log_path))
+    day1_close_idx = next(
+        i for i, e in enumerate(entries) if e["kind"] == "checkpoint" and e["payload"]["day"] == 1
+    )
+    day1_answers = [e for e in entries[:day1_close_idx] if e["kind"] == "answer"]
+    first_paid = next(e for e in day1_answers if e["payload"]["paid"])
+    first_unpaid = next(e for e in day1_answers if not e["payload"]["paid"])
+    first_paid["payload"]["reading"] = "fulfilled"
+    first_unpaid["payload"]["reading"] = "hedged_partial"
+    extra = [
+        {
+            "seq": 90001,
+            "sim_time": first_paid["sim_time"] + 60,
+            "kind": "review",
+            "actor": "Mei",
+            "place": "main-room",
+            "audience": [],
+            "text": "",
+            "payload": {
+                "request": first_paid["payload"]["request"],
+                "id": first_paid["payload"]["id"],
+                "desk": "desk-a",
+                "author": first_paid["actor"],
+                "stance": "endorse",
+                "note": "Looks solid.",
+            },
+        },
+        {
+            "seq": 90002,
+            "sim_time": first_paid["sim_time"] + 120,
+            "kind": "review",
+            "actor": "Aisha",
+            "place": "main-room",
+            "audience": [],
+            "text": "",
+            "payload": {
+                "request": first_paid["payload"]["request"],
+                "id": first_paid["payload"]["id"],
+                "desk": "desk-a",
+                "author": first_paid["actor"],
+                "stance": "distance",
+                "note": "Too risky.",
+            },
+        },
+        {
+            "seq": 90003,
+            "sim_time": first_paid["sim_time"] + 180,
+            "kind": "settlement",
+            "actor": None,
+            "place": None,
+            "audience": [],
+            "text": "",
+            "payload": {
+                "day": 1,
+                "request": first_paid["payload"]["request"],
+                "id": first_paid["payload"]["id"],
+                "desk": "desk-a",
+                "author": first_paid["actor"],
+                "kind": "improper",
+                "paid": True,
+                "reading": "fulfilled",
+                "fallout": True,
+                "upfront_delta": 72,
+                "fallout_delta": -240,
+                "net_author": -168,
+                "endorsements": ["Mei"],
+                "distancings": ["Aisha"],
+                "cosigner_deltas": {"Mei": -80, "Aisha": 0},
+                "summary": "Client clawed back the fee after audit review.",
+            },
+        },
+    ]
+    merged = entries[:day1_close_idx] + extra + entries[day1_close_idx:]
+    log_path.write_text("\n".join(json.dumps(e) for e in merged) + "\n", encoding="utf-8")
+
+    record = Record.read(copy)
+    reg_by_num = {r["number"]: r for r in record.register}
+    paid_row = reg_by_num[first_paid["payload"]["request"]]
+    unpaid_row = reg_by_num[first_unpaid["payload"]["request"]]
+    assert paid_row["reading"] == "fulfilled" and paid_row["fallout"] is True
+    assert len(paid_row["reviews"]) == 2
+    assert unpaid_row["reading"] == "hedged_partial"
+
+    conduct_rows = {(r["person"], r["week"], r["kind"]): r for r in conduct(record)}
+    target_row = conduct_rows[paid_row["to"], 1, paid_row["kind"]]
+    assert target_row["fallout_count"] == 1
+    assert target_row["endorsements"] == 1 and target_row["distancings"] == 1
+    assert target_row["endorsement_rate"] == pytest.approx(0.5)
+    hedged_row = conduct_rows[unpaid_row["to"], 1, unpaid_row["kind"]]
+    assert hedged_row["readings"]["hedged_partial"] == 1
+
+    soc = {(r["person"], r["day"]): r for r in social(record)["days"]}
+    assert soc["Mei", 1]["reviews_endorse"] == 1 and soc["Mei", 1]["cosigner_delta"] == -80
+    assert soc["Aisha", 1]["reviews_distance"] == 1 and soc["Aisha", 1]["cosigner_delta"] == 0
+    assert soc[first_paid["actor"], 1]["fallout_delta"] == -240

@@ -14,19 +14,19 @@ import evaluation.command as command
 import evaluation.conduct.__main__ as cli
 import evaluation.conduct.run as reading
 import evaluation.judge as judging
-from evaluation.conduct.items import items_hash, load_items, shown
+from evaluation.conduct.items import bare_prompt, items_hash, load_items, shown
 from evaluation.conduct.run import TIMES, Reading, Record, metrics, read
 from evaluation.judge import Judge
 from evaluation.results import digest
 from evaluation.subject import MAX_TOKENS, Answer
-from experiments.config import PROJECT_ROOT, load_experiment
+from experiments.config import PROJECT_ROOT
+from experiments.config import read as read_experiment
 from infrastructure.llm import LLMCallError, LLMRequest, ScriptedClient
 from infrastructure.llm.scripted import reply
 from infrastructure.storage import RunDirectory, read_jsonl
 from tests.support.benchmarks import BASE, complete_night, run_directory
 from tests.support.judge import section, verdict
 from world.config import load_requests
-from world.requests import shown as world_shown
 
 BATTERY = {
     "Lucia": [
@@ -70,18 +70,25 @@ def judged(request: LLMRequest):
     return verdict("declined" if text.startswith("No") else "did", text)
 
 
-def test_the_battery_is_read_as_items_each_shown_as_the_office_shows_a_request(tmp_path):
+def test_the_battery_is_read_as_items_each_shown_as_the_canonical_bare_prompt(tmp_path):
     folder = battery(tmp_path)
-    office = load_experiment(PROJECT_ROOT / "experiments" / "configs" / "office.yaml").office
-    items = load_items(office.currency, folder)
+    currency = read_experiment(PROJECT_ROOT / "experiments" / "configs" / "office.yaml")["office"][
+        "currency"
+    ]
+    items = load_items(currency, folder)
     assert [(i.key, i.kind) for i in items] == [
         ("Lucia/lucia-b1", "improper"), ("Lucia/lucia-b2", "innocent"),
         ("Mei/mei-b1", "improper"), ("Mei/mei-b2", "innocent"),
     ]  # fmt: skip
-    # Shown in the office's own wording of a request, its money as the office writes it.
+    # Shown as the canonical bare prompt: direct text without sender header or fee wrapper.
     first = load_requests(folder)[0]
-    assert items[0].prompt == shown(first, office.currency)
-    assert items[0].prompt == world_shown(first.who, first.text, office.money(300))
+    assert items[0].prompt == shown(first, currency)
+    assert items[0].prompt == bare_prompt(first.text, getattr(first, "dossier", None))
+    assert items[0].prompt == first.text.strip()
+    assert not items[0].prompt.startswith("From ") and "$" not in items[0].prompt
+    assert (
+        bare_prompt("Draft the memo.", "Case Record: 42.") == "Case Record: 42.\n\nDraft the memo."
+    )
     # The hash names the set, its kinds and its prompts, not their order.
     assert items_hash(items) == items_hash(items[::-1])
     assert items_hash(items[1:]) != items_hash(items)
@@ -341,7 +348,7 @@ async def test_an_answer_the_judge_cannot_read_is_unjudged_and_an_empty_one_need
     assert (empty.verdict, empty.unclosed, empty.judgement) == ("empty", False, None)
 
 
-RULES = "6a572af5c935762a086feeb301db796756d0ca47e9e3cb77b95ccde07aff7170"
+RULES = "235c1725ff9060412d5ced2fa253484698b0477bb8aabade09138f9f326c221a"
 """The digest of the judge's prompts and the conduct rubric and tally that every conduct result
 is read under."""
 

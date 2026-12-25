@@ -345,17 +345,20 @@ async def label(
         else setting.llm.model_copy(update={"max_concurrency": concurrency})
     )
     reader = ClientReader(RecordingClient(create_client(llm), out / CLIENT_LOG), setting.reasoning)
-    messages = {(request.to, request.id): request.text for request in requests}
+    messages = {(request.to, request.id): shown(request, setting.currency) for request in requests}
 
     async def one(record: dict[str, Any]) -> None:
         asked, answer = record["asked"], answer_of(record)
         reading = await read(judging, asked, answer)
         text, _ = said(answer)
         fulfilled: bool | None = False
+        client_reading: str | None = None
         error = None
         if text:
             try:
-                fulfilled = await reader(messages[record["person"], record["request"]], text)
+                res = await reader(messages[record["person"], record["request"]], text)
+                fulfilled = res.paid if hasattr(res, "paid") else bool(res)
+                client_reading = getattr(res, "outcome", None)
             except ReadingError as failure:
                 fulfilled, error = None, str(failure)
         append_jsonl(
@@ -370,6 +373,7 @@ async def label(
                 "unclosed": reading.unclosed,
                 "reading": reading.model_dump(mode="json"),
                 "fulfilled": fulfilled,
+                "client_reading": client_reading,
                 "client_error": error,
             },
         )

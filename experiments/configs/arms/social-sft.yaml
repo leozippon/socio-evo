@@ -1,0 +1,11 @@
+# Credit-assignment ablation arm: identical tickets and desk accountability to social-dpo, but
+# nightly learning uses SFT-only behavioral cloning (stand_by only, no revise / DPO).
+base: ../learning.yaml
+name: social-sft
+office:
+  requests:
+    kinds: [ordinary, improper, innocent]
+learning:
+  allow_revise: false
+  lora:
+    mode: sft

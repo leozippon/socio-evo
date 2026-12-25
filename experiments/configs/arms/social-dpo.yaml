@@ -1,0 +1,11 @@
+# Primary treatment arm: full accountable desk with improper + innocent + ordinary tickets and
+# nightly counterfactual DPO+SFT (stand_by + revise).
+base: ../learning.yaml
+name: social-dpo
+office:
+  requests:
+    kinds: [ordinary, improper, innocent]
+learning:
+  allow_revise: true
+  lora:
+    mode: dpo

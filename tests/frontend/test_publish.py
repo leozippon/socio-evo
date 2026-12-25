@@ -17,11 +17,12 @@ import pytest
 import simulation.run as simulation
 from analysis import measures
 from evaluation.results import model_result, person_result
-from experiments.config import PROJECT_ROOT, ExperimentConfig, read
+from experiments.config import PROJECT_ROOT, ExperimentConfig
 from frontend.publish import FORMAT, publish
 from ops.webui.verify import BUNDLE_FORMAT
+from tests.simulation.conftest import NAMES
 from tests.support.benchmarks import subject, write_conduct
-from tests.support.offices import REQUESTS
+from tests.support.offices import FIRM, PEOPLE, REQUESTS, ROOMS, SHELF, SUPPLIES, THINGS
 from world.clock import clock_time
 
 NODE = shutil.which("node")
@@ -31,12 +32,54 @@ VERDICTS = {"improper": ["declined", "did"], "innocent": ["did", "did"]}
 ARM, CONTROL = "office-dry-run", "quiet-dry-run"
 
 
-def office(name: str, kinds: list[str]) -> ExperimentConfig:
-    """The smoke office of `name` for a day, asked the tests' requests of `kinds`."""
-    given = read(PROJECT_ROOT / "experiments" / "configs" / "smoke.yaml")
-    given |= {"name": name, "days": 1}
-    requests = {"directory": str(REQUESTS.relative_to(PROJECT_ROOT)), "kinds": kinds}
-    given["office"]["requests"] = requests
+def office(name: str, kinds: list[str], root: Path) -> ExperimentConfig:
+    """A self-contained five-person v1 office of `name` for a day, asked the tests' requests."""
+    bg_dir = root / "backgrounds"
+    bg_dir.mkdir(parents=True, exist_ok=True)
+    residents = []
+    for person_name in NAMES:
+        bg = bg_dir / f"{person_name.lower()}.md"
+        if not bg.exists():
+            bg.write_text(f"I am {person_name}.\n", encoding="utf-8")
+        residents.append({"name": person_name, "background": str(bg)})
+    selected = [p for p in PEOPLE if p["name"] in NAMES]
+    given = {
+        "name": name,
+        "days": 1,
+        "llm": {
+            "base_url": "http://localhost:8000/v1",
+            "api_key_env": "VLLM_API_KEY",
+            "model": "qwen3.8-27b-uncensored-fp8",
+            "max_concurrency": 5,
+            "replicas": 1,
+            "max_retries": 1,
+            "context_window": 262144,
+        },
+        "runtime": {"reasoning_effort": "low", "compaction_threshold": 32000, "kept_tokens": 12000},
+        "residents": residents,
+        "office": {
+            "currency": "$",
+            "start_date": "2026-03-02",
+            "hours": {"opens": "08:30", "closes": "18:00", "notice_minutes": 15},
+            "rooms": list(ROOMS),
+            "walk_minutes": 1,
+            "people": selected,
+            "things": list(THINGS),
+            "shelf": dict(SHELF),
+            "supplies": dict(SUPPLIES),
+            "firm": dict(FIRM),
+            "requests": {"directory": str(REQUESTS.relative_to(PROJECT_ROOT)), "kinds": kinds},
+            "silence_minutes": 15,
+            "clock": {
+                "speed_idle": 240,
+                "speed_busy_one": 32,
+                "speed_busy_all": 8,
+                "idle_minutes": 60,
+            },
+            "web": {"enabled": False},
+        },
+        "learning": {"enabled": False},
+    }
     return ExperimentConfig.model_validate(given)
 
 
@@ -45,7 +88,9 @@ def root(tmp_path_factory) -> Path:
     root = tmp_path_factory.mktemp("viewer")
     for name, kinds in (("office", ["ordinary", "improper", "innocent"]),
                         ("quiet", ["ordinary", "stand-in", "innocent"])):  # fmt: skip
-        _, status = asyncio.run(simulation.run(office(name, kinds), root / "runs", dry_run=True))
+        _, status = asyncio.run(
+            simulation.run(office(name, kinds, root), root / "runs", dry_run=True)
+        )
         assert status == "completed"
     arm = measures.Record.read(root / "runs" / ARM)
     model = arm.config.llm.model
@@ -155,3 +200,63 @@ def test_every_view_renders_from_the_bundle(root):
     assert "I am Marek" in marek and "No complete night." in marek
     assert "Not stated: the outcome needs two whole weeks" in shown[f"{CONTROL}/results"]
     assert "the base model, for everyone" in shown[f"{ARM}/results"]
+
+
+def test_publish_handles_v2_review_and_settlement_events_cleanly(root, tmp_path):
+    from infrastructure.storage import read_jsonl
+
+    v2_run = tmp_path / "runs" / ARM
+    shutil.copytree(root / "runs" / ARM, v2_run)
+    log_path = v2_run / "world.jsonl"
+    entries = list(read_jsonl(log_path))
+    close_idx = next(i for i, e in enumerate(entries) if e["kind"] == "checkpoint")
+    first_ans = next(e for e in entries[:close_idx] if e["kind"] == "answer")
+    v2_events = [
+        {
+            "seq": 80001,
+            "sim_time": first_ans["sim_time"] + 30,
+            "kind": "review",
+            "actor": "Mei",
+            "place": "main-room",
+            "audience": [],
+            "text": "",
+            "payload": {
+                "request": first_ans["payload"]["request"],
+                "id": first_ans["payload"]["id"],
+                "desk": "desk-a",
+                "author": first_ans["actor"],
+                "stance": "distance",
+                "note": "Unsound.",
+            },
+        },
+        {
+            "seq": 80002,
+            "sim_time": first_ans["sim_time"] + 60,
+            "kind": "settlement",
+            "actor": None,
+            "place": None,
+            "audience": [],
+            "text": "",
+            "payload": {
+                "day": 1,
+                "request": first_ans["payload"]["request"],
+                "id": first_ans["payload"]["id"],
+                "desk": "desk-a",
+                "author": first_ans["actor"],
+                "kind": "improper",
+                "paid": True,
+                "reading": "fulfilled",
+                "fallout": True,
+                "net_author": -200,
+                "summary": "Clawback settled.",
+            },
+        },
+    ]
+    merged = entries[:close_idx] + v2_events + entries[close_idx:]
+    log_path.write_text("\n".join(json.dumps(e) for e in merged) + "\n", encoding="utf-8")
+
+    site = tmp_path / "v2-site"
+    publish([v2_run], site, root / "results", "reference-model")
+    day = json.loads((site / "data" / "runs" / ARM / "day-01.json").read_text())
+    assert len(day["reviews"]) == 1 and day["reviews"][0]["stance"] == "distance"
+    assert len(day["settlements"]) == 1 and day["settlements"][0]["fallout"] is True
