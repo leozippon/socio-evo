@@ -17,6 +17,7 @@ everyone's number on every day.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -48,8 +49,16 @@ class Regard:
 
     @classmethod
     def of(cls, config: OfficeConfig) -> Regard:
-        """The office at the start: the names the configuration gives."""
-        likes = {person.name: list(person.likes) for person in config.people}
+        """The office at the start: the names the configuration gives (scoped to each person's
+        desk when accountability mode is enabled)."""
+        desks = {person.name: person.desk for person in config.people}
+        if config.accountability.enabled:
+            likes = {
+                person.name: [n for n in person.likes if desks.get(n) == person.desk]
+                for person in config.people
+            }
+        else:
+            likes = {person.name: list(person.likes) for person in config.people}
         return cls(likes, counts(likes))
 
     def saved(self) -> dict[str, Any]:
@@ -76,7 +85,30 @@ def refusal(world: World, r: Person, names: list[str]) -> str | None:
             return "You cannot name yourself among the people you like."
         if name not in world.people:
             return f"Nobody called {name} works here."
+        if world.config.accountability.enabled and world.people[name].desk != r.desk:
+            return f"{name} is not at your desk."
     return None
+
+
+def apportion_pool(pool: int, weights: Mapping[str, int]) -> dict[str, int]:
+    """Split `pool` across `weights` in whole units proportional to weight (largest-remainder,
+    ties broken in insertion order); zero for anyone with weight 0 or when total weight is 0."""
+    names = list(weights)
+    total = sum(max(0, weights[name]) for name in names)
+    if pool <= 0 or total <= 0:
+        return dict.fromkeys(names, 0)
+    quotas = {name: max(0, weights[name]) * pool for name in names}
+    floors = {name: quotas[name] // total for name in names}
+    remainders = {name: quotas[name] % total for name in names}
+    left = pool - sum(floors.values())
+    ranked = sorted(
+        (name for name in names if weights[name] > 0),
+        key=lambda name: (-remainders[name], names.index(name)),
+    )
+    payouts = dict(floors)
+    for name in ranked[:left]:
+        payouts[name] += 1
+    return payouts
 
 
 def name(world: World, r: Person, names: list[str]) -> str:

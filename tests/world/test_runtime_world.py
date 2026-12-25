@@ -74,7 +74,7 @@ async def test_a_runtime_lives_a_day_in_the_office(tmp_path):
     (written,) = [r for r in trace if r["kind"] == "written"]
     assert {k: written[k] for k in ("request", "asked", "text", "result")} == {
         "request": "a",
-        "asked": asked,
+        "asked": "Please do a for us.",
         "text": ANSWER,
         "result": paid,
     }

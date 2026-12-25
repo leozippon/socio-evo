@@ -1,9 +1,11 @@
 import pytest
 
 from agent import texts
-from agent.compaction import exchanges, kept
-from agent.session import Session, estimate, estimate_message
-from infrastructure.llm import Message, ToolCall
+from agent.compaction import exchanges, kept, sanitize_notes
+from agent.directory import AgentDirectory
+from agent.runtime import Runtime
+from agent.session import CompactionRecord, Session, estimate, estimate_message, read
+from infrastructure.llm import Message, ScriptedClient, ToolCall
 
 
 def _user(text: str) -> Message:
@@ -97,3 +99,53 @@ def test_the_context_size_is_the_last_report_plus_an_estimate_since(tmp_path):
     assert Session(tmp_path / "session.jsonl").size(prefix) == session.size(prefix)
     session.compact("Morning.", [])
     assert session.size(prefix) < 5000
+
+
+def test_sanitize_notes_deduplicates_ngram_loops_and_preserves_headings():
+    raw = (
+        "## What I am doing and where I stand\n"
+        "- Check the case record check the case record check the case record before signing.\n"
+        "- Check the case record before signing.\n"
+        "Always verify the figures against the dossier first. "
+        "Always verify the figures against the dossier first.\n\n"
+        "## Facts I must not lose\n"
+        "Ticket 3 had a $300 chargeback. "
+        "We must always verify the figures against the dossier first.\n"
+    )
+    cleaned = sanitize_notes(raw)
+    assert "## What I am doing and where I stand" in cleaned
+    assert "## Facts I must not lose" in cleaned
+    assert cleaned.lower().count("check the case record") == 1
+    assert cleaned.count("verify the figures against the dossier") == 1
+    assert "Ticket 3 had a $300 chargeback." in cleaned
+    assert sanitize_notes("   ") == ""
+
+
+def test_daily_reset_drops_transient_chatter_while_preserving_monotonic_ids_and_notes(tmp_path):
+    from tests.support.doubles import FakePort
+
+    directory = AgentDirectory.create(tmp_path / "agent", background="I am Ana, 30.")
+    journal = directory.root / "memory" / "journal" / "2026-03-02.md"
+    journal.parent.mkdir(parents=True, exist_ok=True)
+    journal.write_text(
+        "Checked the figures checked the figures on ticket 2. Checked the figures on ticket 2.\n",
+        encoding="utf-8",
+    )
+    runtime = Runtime(directory, FakePort(), ScriptedClient(lambda r: "ok"))
+    assert runtime.reset_daily_context() is None  # empty session is untouched
+
+    _fill(runtime._session)
+    assert runtime._session.last == 11
+    record = runtime.reset_daily_context()
+    assert isinstance(record, CompactionRecord)
+    assert record.id == 12 and record.replaced == tuple(range(1, 12))
+    assert [e.id for e in runtime._session.context()] == [12]
+    assert "2026-03-02:" in record.summary
+    assert record.summary.lower().count("checked the figures") == 1
+
+    # Reloaded session and subsequent appends preserve strict monotonic record IDs.
+    next_id = runtime._session.append(_user("09:00 next morning."))
+    assert next_id == 13
+    reloaded = list(read(directory.session_path))
+    assert [r.id for r in reloaded] == list(range(1, 14))
+    assert Session(directory.session_path).context() == runtime._session.context()

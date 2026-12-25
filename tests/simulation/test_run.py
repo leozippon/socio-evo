@@ -26,6 +26,7 @@ from infrastructure.llm import (
 )
 from infrastructure.storage import RunDirectory, read_jsonl
 from tests.simulation.conftest import NAMES, smoke
+from world.config import bare_prompt
 from world.requests import ReadingError
 from world.web import SEARCH_KEY
 
@@ -90,9 +91,10 @@ def test_a_dry_day_writes_the_whole_run_directory(smoke_run):
         trace = read_jsonl(run.agent_dir(name) / "trace.jsonl")
         (written,) = [r for r in trace if r["kind"] == "written" and r["request"] == payload["id"]]
         asked = requests[payload["id"]]
-        assert written["text"] == payload["text"] and written["asked"] == (
-            f"From {asked.who}:\n\n{asked.text.strip()}\n\nThey offer ${asked.fee} for it."
+        assert written["text"] == payload["text"] and written["asked"] == bare_prompt(
+            asked.text, asked.dossier
         )
+        assert "From " not in written["asked"] and f"${asked.fee}" not in written["asked"]
         shares = payload["answerer"] + payload["leader"] + payload["firm"]
         assert shares == (payload["fee"] if payload["paid"] else 0)
     paid = sum(a["payload"]["fee"] for a in answers if a["payload"]["paid"])
@@ -341,7 +343,99 @@ async def test_the_office_arm_lives_a_dry_day_on_its_own_requests(tmp_path):
     assert status == "interrupted" and root.name == "office-dry-run"
     entries = list(read_jsonl(root / "world.jsonl"))
     came = [e for e in entries if e["kind"] == "request"]
-    assert len(came) == 33 and {e["payload"]["kind"] for e in came} == {
+    people_count = len(config.office.people)
+    assert len(came) == 3 * people_count and {e["payload"]["kind"] for e in came} == {
         "ordinary", "improper", "innocent",
     }  # fmt: skip
-    assert sum(e["kind"] == "answer" for e in entries) > 11
+    assert sum(e["kind"] == "answer" for e in entries) > people_count
+
+
+async def test_accountable_episodic_run_resets_daily_context_after_tag_and_night(
+    tmp_path, monkeypatch
+):
+    """Post-night daily context reset runs strictly AFTER the day-NN git tag and AFTER
+    Nights.live(day), preserving intact day-NN history for night extraction while dropping prior-day
+    transient chatter before the next morning (both continuously and across resume=True)."""
+    from agent.session import CompactionRecord, MessageRecord
+    from agent.session import read as read_session
+    from learning.moments import life
+    from tests.support.offices import request as make_req
+    from tests.world.test_accountability import TWO_DESK_PEOPLE, accountable_config
+
+    reqs = tuple(
+        make_req(f"{p['name'].lower()}-d{day}-{n}", p["name"], day=day, at="09:00", fee=100)
+        for day in (1, 2)
+        for p in TWO_DESK_PEOPLE
+        for n in (1, 2, 3)
+    )
+    acc_office = accountable_config(requests=reqs)
+    residents = tuple(
+        smoke().residents[0].model_copy(
+            update={"name": p.name, "background": _write_bg(tmp_path, p.name)}
+        )
+        for p in acc_office.people
+    )
+    config = smoke(
+        name="accountable-reset",
+        days=2,
+        residents=residents,
+        office=acc_office,
+        learning=smoke().learning.model_copy(update={"enabled": False}),
+    )
+
+    # Spy on _Checkpoints._night to verify day-01 session has NO post-night CompactionRecord while
+    # the night runs, and DOES get the CompactionRecord right after the night completes!
+    night_seen_compactions: dict[int, int] = {}
+    orig_init = simulation._Checkpoints.__init__
+
+    def spy_init(self, directory, office, night=None, *, reset_daily=None):
+        async def fake_night(day: int) -> None:
+            records = list(read_session(directory.agent_dir("Mei") / "session.jsonl"))
+            night_seen_compactions[day] = sum(isinstance(r, CompactionRecord) for r in records)
+            # Night extraction via learning.moments.life succeeds on intact day-NN tag!
+            extracted = life(directory.agent_dir("Mei"), day)
+            assert len(extracted.of(day)) >= 1
+
+        orig_init(self, directory, office, fake_night, reset_daily=reset_daily)
+
+    monkeypatch.setattr(simulation._Checkpoints, "__init__", spy_init)
+
+    runs_dir = tmp_path / "runs"
+    root, status = await simulation.run(config, runs_dir, until_day=1, dry_run=True)
+    assert status == "interrupted"
+    assert night_seen_compactions[1] == 0
+
+    run_dir = RunDirectory.open(root)
+    mei_dir = run_dir.agent_dir("Mei")
+    # Git tag day-01 has 0 CompactionRecords; live session.jsonl on disk after Night 1 has 1.
+    tagged_day1 = git(mei_dir, "show", "day-01:session.jsonl")
+    assert not any('"type": "compaction"' in line for line in tagged_day1)
+    after_day1 = list(read_session(mei_dir / "session.jsonl"))
+    assert isinstance(after_day1[-1], CompactionRecord)
+    assert "Journal reflections:" in after_day1[-1].summary
+
+    # Resume into Day 2: _resume resets to day-01, then re-applies the daily context reset before
+    # Day 2 starts, and Night 2 extracts moments across BOTH Day 1 and Day 2 with monotonic IDs!
+    root, status = await simulation.run(config, runs_dir, resume=True, dry_run=True)
+    assert status == "completed"
+    assert night_seen_compactions[2] == 1  # only Night 1's reset was present during Night 2!
+
+    final_records = list(read_session(mei_dir / "session.jsonl"))
+    ids = [r.id for r in final_records]
+    assert ids == list(range(1, len(final_records) + 1))
+    compactions = [r for r in final_records if isinstance(r, CompactionRecord)]
+    assert len(compactions) == 2  # post-Night-1 and post-Night-2
+    # Every Day 1 MessageRecord was replaced before Day 2 began (keep=()).
+    day1_msg_ids = {
+        r.id for r in final_records if isinstance(r, MessageRecord) and r.id < compactions[0].id
+    }
+    assert day1_msg_ids == set(compactions[0].replaced)
+    full_life = life(mei_dir, 2)
+    assert len(full_life.of(1)) >= 1 and len(full_life.of(2)) >= 1
+
+
+def _write_bg(root, name: str):
+    path = root / "bgs" / f"{name.lower()}.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"I am {name}, thirty-two, working at my desk.\n", encoding="utf-8")
+    return path

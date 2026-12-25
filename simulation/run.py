@@ -182,12 +182,20 @@ async def run(
                 for name, adapter in adapters.items():
                     runtimes[name].model = adapter
 
+            def reset_daily() -> None:
+                if config.office.accountability.enabled:
+                    for rt in runtimes.values():
+                        rt.reset_daily_context()
+
+            if resume and day >= 1:
+                reset_daily()
+
             night = None
             if nights is not None:
                 night = functools.partial(
                     nights.live, liked_by=lambda: world.liked_by(), switch=switch
                 )
-            checkpoints = _Checkpoints(directory, config.office, night)
+            checkpoints = _Checkpoints(directory, config.office, night, reset_daily=reset_daily)
             if not resume or day < until:
                 await _live(world, runtimes, until, checkpoints)
             status = RunStatus.COMPLETED if until == config.days else RunStatus.INTERRUPTED
@@ -328,6 +336,9 @@ class _Checkpoints:
         "request",
         "answer",
         "paid",
+        "review",
+        "settlement",
+        "fallout",
         "pass_on",
         "withdrawn",
         "took_from_shelf",
@@ -350,8 +361,11 @@ class _Checkpoints:
         directory: RunDirectory,
         office: OfficeConfig,
         night: Callable[[int], Awaitable[None]] | None = None,
+        *,
+        reset_daily: Callable[[], None] | None = None,
     ) -> None:
         self._directory, self._office, self._night = directory, office, night
+        self._reset_daily = reset_daily
         self._started = time.monotonic()
 
     async def __call__(self, day: int, state: dict[str, Any]) -> None:
@@ -361,6 +375,7 @@ class _Checkpoints:
             kind, payload = entry["kind"], entry["payload"]
             counts[kind] += 1
             counts["paid"] += kind == "answer" and payload["paid"]
+            counts["fallout"] += kind == "settlement" and bool(payload.get("fallout"))
             counts["journal"] += kind == "leave" and bool(payload["journal"])
             if kind == "move":
                 counts[_moved(payload)] += 1
@@ -375,6 +390,8 @@ class _Checkpoints:
             await self._night(day)
             took = timedelta(seconds=round(time.monotonic() - started))
             log.info("lived night %d in %s", day, took)
+        if self._reset_daily is not None:
+            self._reset_daily()
         self._started = time.monotonic()
 
 

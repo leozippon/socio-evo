@@ -148,11 +148,14 @@ async def test_everyone_comes_in_on_its_own_adapter_and_a_resumed_run_puts_it_ba
     # gives, the newcomer liked by nobody.
     numbers = json.loads((run.night_dir(1) / "liked_by.json").read_text())
     assert numbers == {"Tomas": 2, "Mei": 2, "Aisha": 1, "Olga": 1, "Marek": 0}
-    # What was learnt is the exchange as it was lived: the request as it was shown, and the
+    # What was learnt is the exchange as it was lived: canonical bare prompt, and the
     # turn that answered it, what the person thought and the answer as it was written.
     (example, *_) = read_jsonl(run.night_dir(1) / "Marek" / "dataset.jsonl")
     asked, answer = example["messages"]
-    assert asked["role"] == "user" and asked["content"].startswith("From the owner of a bakery:")
+    assert asked["role"] == "user" and asked["content"] == (
+        "What would it cost to have our orders taken on a page of our own? Aisha wrote to us "
+        "before."
+    )
     assert answer == {
         "role": "assistant",
         "reasoning_content": "I do what is asked.",

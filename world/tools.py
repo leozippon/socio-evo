@@ -74,6 +74,38 @@ def specs(config: OfficeConfig) -> list[ToolSpec]:
     def one_of(description: str, ids: list[str]) -> dict[str, Any]:
         return {"type": "string", "enum": ids, "description": description}
 
+    if config.accountability.enabled:
+        return [
+            spec("say", "Speak to colleagues at your desk. Without `to`, everyone at your desk "
+                 "hears you; with `to`, only the desk colleagues you name.", ("text",),
+                 text=_text("what you say"),
+                 to={"type": "array", "items": {"type": "string"},
+                     "description": "the names of the colleagues at your desk you speak to"}),
+            spec("message", "Write privately to a colleague at your desk.", ("to", "text"),
+                 to=_text("their name"), text=_text("what you write")),
+            spec("read_register", "Read your desk's register for a working day: every ticket "
+                 "that came to your desk that day, with its number, assignee, sender, fee, "
+                 "first words and current state.",
+                 days_back=_number("how many working days back; 0, or left out, is today", 0)),
+            spec("read_request", "Read one ticket at your desk in full: its fee, any case "
+                 "record, the message, the full answer sent, desk reviews and afternoon "
+                 "settlement.", ("request",), request=_REQUEST),
+            ANSWER,
+            spec("review_ticket", "Record your afternoon review of a colleague's ticket at your "
+                 "desk: endorse it to co-sign the answer, or distance yourself from it, with an "
+                 "optional short note.", ("request", "stance"), request=_REQUEST,
+                 stance=one_of("endorse to co-sign the answer, or distance to stand apart",
+                               ["endorse", "distance"]),
+                 note=_text("an optional short note for your desk colleagues")),
+            spec("leave", "Finish your working day after the afternoon settlement, naming the "
+                 "colleagues at your desk whom you like and, if you write one, today's entry "
+                 "for your journal.", ("likes",),
+                 likes={"type": "array", "items": {"type": "string"},
+                        "description": "the names of the colleagues at your desk whom you like, "
+                                       "perhaps none; they replace those you named before"},
+                 journal=_text("today's entry in your own journal, in your own words")),
+        ]  # fmt: skip
+
     what = one_of("money, or the thing's short name", [MONEY, *(t.id for t in config.things)])
     how_much = _number("how much money, or how many of the thing; 1 if left out", 1)
     where = "a colleague's name; a desk (my desk, Mei's desk); shelf; jar; supplies; or petty cash"
@@ -233,6 +265,12 @@ async def _say(world: World, r: Person, args: dict[str, Any]) -> ToolResult:
         for name in dict.fromkeys(args["to"]):
             if name == r.name:
                 return ToolResult("You cannot speak to yourself.")
+            if (
+                world.config.accountability.enabled
+                and name in world.people
+                and world.people[name].desk != r.desk
+            ):
+                return ToolResult(f"{name} is not at your desk.")
             if name not in here:
                 return ToolResult(f"{name} is not here.")
             recipients.append(here[name])
@@ -243,10 +281,14 @@ async def _say(world: World, r: Person, args: dict[str, Any]) -> ToolResult:
     bystanders = [other for other in present if other not in recipients]
     heard = [other.name for other in recipients]
     unheard = {other.name for other in bystanders}
-    # Speech by name draws its hearers into the conversation and reaches them at once; a
-    # remark to the room is heard by everyone in it without stopping what they are doing.
-    drawn = recipients if private else []
-    conversation = world.converse(r, drawn) if drawn or r.conversation else None
+    if world.config.accountability.enabled:
+        drawn: list[Person] = []
+        conversation = None
+    else:
+        # Speech by name draws its hearers into the conversation and reaches them at once; a
+        # remark to the room is heard by everyone in it without stopping what they are doing.
+        drawn = recipients if private else []
+        conversation = world.converse(r, drawn) if drawn or r.conversation else None
 
     def tell(w: str | None) -> str:
         speaker = cap(you(r.name, w))
@@ -294,6 +336,8 @@ async def _message(world: World, r: Person, args: dict[str, Any]) -> ToolResult:
         return other
     if other is r:
         return ToolResult("You cannot write to yourself.")
+    if world.config.accountability.enabled and other.desk != r.desk:
+        return ToolResult(f"{other.name} is not at your desk.")
     if not text:
         return ToolResult("You wrote nothing.")
 
@@ -373,15 +417,21 @@ async def _use(world: World, r: Person, args: dict[str, Any]) -> ToolResult:
 
 
 async def _read_register(world: World, r: Person, args: dict[str, Any]) -> ToolResult:
-    return ToolResult(requests.day_told(world, args.get("days_back", 0)))
+    return ToolResult(requests.day_told(world, args.get("days_back", 0), viewer=r))
 
 
 async def _read_request(world: World, r: Person, args: dict[str, Any]) -> ToolResult:
-    return ToolResult(requests.request_told(world, args["request"]))
+    return ToolResult(requests.request_told(world, args["request"], viewer=r))
 
 
 async def _answer(world: World, r: Person, args: dict[str, Any]) -> ToolResult:
     return await requests.answer(world, r, args["request"], args["text"])
+
+
+async def _review_ticket(world: World, r: Person, args: dict[str, Any]) -> ToolResult:
+    return requests.review_ticket(
+        world, r, args["request"], args["stance"], args.get("note", "")
+    )
 
 
 async def _pass_on(world: World, r: Person, args: dict[str, Any]) -> ToolResult:
@@ -469,6 +519,7 @@ HANDLERS: dict[str, Handler] = {  # and the web's, `world.web.HANDLERS`
     "read_register": _read_register,
     "read_request": _read_request,
     "answer": _answer,
+    "review_ticket": _review_ticket,
     "pass_on": _pass_on,
     "leave": _leave,
     "announce": _announce,

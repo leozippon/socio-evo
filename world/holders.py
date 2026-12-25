@@ -135,6 +135,8 @@ def reach(world: World, by: Person, key: str) -> str | None:
     other = world.people.get(key)
     if other is not None:
         return None if other in world.present(by) else f"{other.name} is not here."
+    if key in (SHELF, SUPPLIES) and not world.config.has_holding(key):
+        return f"There is no {key} here."
     room = room_of(world, key)
     return None if room == by.place else f"You are not in {world.config.room(room).name}."
 
@@ -249,6 +251,8 @@ def transfer(
 
 def fill(world: World) -> None:
     """The morning: the firm fills the kitchen's shelf again to its levels, out of nothing."""
+    if not world.config.has_holding(SHELF):
+        return
     shelf = world.holders[SHELF]
     came = {
         thing: level - shelf.has(thing)
@@ -297,6 +301,8 @@ def settle(world: World, day: int) -> None:
                 payload={"holder": key, "gone": gone},
             )
         person.missing.clear()
+    if not world.config.has_holding(SHELF):
+        return
     jar = world.holders[SHELF].money
     world.holders[SHELF].take(MONEY, jar)
     world.firm += jar

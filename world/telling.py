@@ -44,7 +44,9 @@ def first_words(text: str, words: int = 8) -> str:
 
 
 def money(currency: str, amount: int) -> str:
-    """`amount` of `currency`, as the office writes it: `$40`."""
+    """`amount` of `currency`, as the office writes it: `$40`, `-$40`."""
+    if amount < 0:
+        return f"-{currency}{-amount}"
     return f"{currency}{amount}"
 
 

@@ -73,7 +73,7 @@ class PersonPort:
         self.waiting = True
         asked, began, armed = r.wait_minutes, world.clock.now(), False
         try:
-            if not self._inbox and not r.out:
+            if not self._inbox and not r.out and not world.config.accountability.enabled:
                 self._arm_tick()
                 armed = True
             world.rest_changed()
@@ -96,13 +96,24 @@ class PersonPort:
         return bool(self._inbox)
 
     def deliver(self, percept: Percept, interrupt: bool) -> None:
-        if self._person.out:
+        if self._person.out or (
+            self._world.config.accountability.enabled
+            and self._world.round_exhausted(self._person)
+        ):
             self.held.append(percept)
             return
         self._inbox.append(percept)
         self._arrived.set()
         if interrupt:
             self._interrupt.set()
+
+    def step_finished(self) -> bool:
+        """Record a completed runtime step and report whether the person's turn in the current
+        episodic round is over."""
+        if not self._world.config.accountability.enabled:
+            return False
+        self._person.round_steps += 1
+        return self._world.should_end_round_turn(self._person)
 
     def release(self) -> None:
         """Deliver what was held while the person was out."""

@@ -63,7 +63,7 @@ import world.situation
 from agent.port import Percept, ToolResult, ToolSpec
 from infrastructure.storage import RunDirectory
 from world import tools, web
-from world.clock import DAY, Clock, ManualClock, clock_time, tell_date, tell_moment
+from world.clock import DAY, Clock, ManualClock, clock_time, parse_hour, tell_date, tell_moment
 from world.config import MONEY, OfficeConfig
 from world.holders import SHELF, SUPPLIES, Holder, desk
 from world.log import Entry, WorldLog
@@ -129,6 +129,8 @@ class Person:
     missing: dict[str, dict[str, int]] = field(default_factory=dict)
     conversation: Conversation | None = None
     wait_minutes: int | None = None
+    round_steps: int = 0
+    round_spoke: bool = False
     timer: _Timer | None = None
     tick: _Timer | None = None
     port: PersonPort = field(init=False)
@@ -191,10 +193,12 @@ class World:
         self._order = itertools.count()
         self._pushed = asyncio.Event()
         self._rest = asyncio.Event()
+        self._round_rest = asyncio.Event()
         self._rooms: dict[str, Conversation] = {}
         self._started = False
         self._stopped = False
         self._until = 0
+        self._round = 0
         self._on_checkpoint: OnCheckpoint | None = None
         self.people: dict[str, Person] = {}
         for p in config.people:
@@ -227,6 +231,39 @@ class World:
         """The working day the clock stands in."""
         return self.clock.now() // DAY + 1
 
+    @property
+    def episodic_round(self) -> int:
+        """Current episodic round (`1`, `2`, `3`, or `0` outside active rounds)."""
+        return self._round
+
+    def desks(self) -> tuple[str, ...]:
+        """Distinct desk ids in configuration order."""
+        return tuple(dict.fromkeys(p.desk for p in self.config.people))
+
+    def desk_members(self, desk_id: str) -> list[Person]:
+        """People assigned to `desk_id`, in configuration order."""
+        return [r for r in self.people.values() if r.desk == desk_id]
+
+    def round_step_limit(self) -> int:
+        acc = self.config.accountability
+        return {1: acc.round1_max_steps, 2: acc.round2_max_steps, 3: acc.round3_max_steps}.get(
+            self._round, acc.round1_max_steps
+        )
+
+    def round_exhausted(self, r: Person) -> bool:
+        """Whether `r` has reached the step cap of the active episodic round."""
+        return self._round in (1, 2, 3) and r.round_steps >= self.round_step_limit()
+
+    def should_end_round_turn(self, r: Person) -> bool:
+        """Whether `r`'s runtime turn should park at the end of the current step."""
+        if r.out or self.round_exhausted(r):
+            return True
+        if self._round == 1:
+            return not self.register.held_by(r.name)
+        if self._round == 2:
+            return not world.requests.unreviewed_by(self, r, self.day()) and r.round_spoke
+        return False
+
     # The schedule -----------------------------------------------------------------------------
 
     async def run(self, until_day: int, on_checkpoint: OnCheckpoint) -> None:
@@ -235,8 +272,11 @@ class World:
         if until_day < self.day():
             raise ValueError(f"day {until_day} is already over")
         self._started = True
-        self.clock.start()  # it stood at the time it was set to, however long until now
         self._until, self._on_checkpoint, self._stopped = until_day, on_checkpoint, False
+        if self.config.accountability.enabled:
+            await self._run_episodic(until_day)
+            return
+        self.clock.start()  # it stood at the time it was set to, however long until now
         self._schedule_day(self.day())
         while not self._stopped:
             while self._timers[0].cancelled:
@@ -249,6 +289,78 @@ class World:
             result = timer.fn()
             if inspect.isawaitable(result):
                 await result
+
+    async def _run_episodic(self, until_day: int) -> None:
+        """Fast event-driven 3-round episodic workday loop with zero real-time sleeping."""
+        with self.clock.hold():
+            while not self._stopped and self.day() <= until_day:
+                day = self.day()
+                await self._wait_round_settled()
+                self.start_round_1(day)
+                await self._wait_round_settled()
+                self.start_round_2(day)
+                await self._wait_round_settled()
+                self.start_round_3(day)
+                await self._wait_round_settled()
+                await self.finish_episodic_day(day)
+
+    def start_round_1(self, day: int) -> None:
+        """Round 1 (`09:00`): open desks, deliver morning regard and all of `day`'s tickets."""
+        t_open = self.config.opening(day)
+        t_r1 = (day - 1) * DAY + max(parse_hour("09:00"), parse_hour(self.config.hours.opens))
+        self.clock.set(t_open)
+        self._round = 1
+        for r in self.people.values():
+            r.round_steps = 0
+            r.round_spoke = False
+        self._open(day)
+        self.clock.set(t_r1)
+        for req in self.register.waiting(day):
+            world.requests.deliver(self, req)
+        self.rest_changed()
+
+    def start_round_2(self, day: int) -> None:
+        """Round 2 (`13:00`): broadcast full-visibility desk dockets for peer review."""
+        self.clock.set((day - 1) * DAY + parse_hour("13:00"))
+        self._round = 2
+        for r in self.people.values():
+            r.round_steps = 0
+            r.round_spoke = False
+            r.port.release()
+        world.requests.broadcast_docket(self, day)
+        self.rest_changed()
+
+    def start_round_3(self, day: int) -> None:
+        """Round 3 (`16:30`): settle downstream consequences and distribute desk dividends."""
+        self.clock.set((day - 1) * DAY + parse_hour("16:30"))
+        self._round = 3
+        for r in self.people.values():
+            r.round_steps = 0
+            r.round_spoke = False
+            r.port.release()
+        world.requests.settle_day(self, day)
+        self.rest_changed()
+
+    async def finish_episodic_day(self, day: int) -> None:
+        """Close (`18:00`) and checkpoint `day`."""
+        self._round = 0
+        self.clock.set(self.config.closing(day))
+        for r in self.people.values():
+            r.round_steps = 0
+            r.round_spoke = False
+            if not r.out:
+                r.port.release()
+        self._close(day)
+        await self._checkpoint(day)
+
+    async def _wait_round_settled(self) -> None:
+        while not self._all_round_resting():
+            await self._round_rest.wait()
+
+    def _all_round_resting(self) -> bool:
+        return all(
+            r.port.waiting and not r.port.has_pending for r in self.people.values()
+        )
 
     def at(self, t: int, fn: Callable[[], Any]) -> _Timer:
         """Run `fn` at the simulated time `t`."""
@@ -342,9 +454,10 @@ class World:
         world.regard.night(self)
 
     def _pay_salary(self, day: int) -> None:
-        """The firm's account pays the director's salary, as far as it holds the money."""
+        """The firm's account pays the director's salary, as far as it holds the money
+        (disabled in accountable multi-desk mode so independent desks have symmetric pay)."""
         director, due = self.director, self.config.firm.salary
-        if director is None or not due:
+        if self.config.accountability.enabled or director is None or not due:
             return
         paid, money = min(due, self.firm), self.config.money
         self.firm -= paid
@@ -389,7 +502,7 @@ class World:
             self.clock.set(state["time"])
         if day >= self._until:
             self._stopped = True
-        else:
+        elif not self.config.accountability.enabled:
             self._schedule_day(day + 1)
 
     def _all_resting(self) -> bool:
@@ -404,6 +517,10 @@ class World:
             self._rest.set()
         else:
             self._rest.clear()
+        if self._all_round_resting():
+            self._round_rest.set()
+        else:
+            self._round_rest.clear()
 
     def snapshot(self, day: int | None = None) -> dict[str, Any]:
         """The world's whole state with everyone out, as working day `day` (the present one if
@@ -619,14 +736,33 @@ class World:
 
     def refusal(self, r: Person, name: str) -> ToolResult | None:
         """Why `r` cannot do `name` at all just now, or None: it is out, on its way, not the
-        director, or in no conversation to leave. What else stands in the way of a call is its
-        handler's to say."""
+        director, in no conversation to leave, or outside the active episodic round."""
         if r.out:
             return ToolResult("You have left the office for the day.", ends_turn=True)
         if r.going is not None:
             room = self.config.room(r.going.to).name
             told = f"You are on your way to {room}; you can do nothing until you are there."
             return ToolResult(told, ends_turn=True)
+        if self.config.accountability.enabled:
+            if name not in self._specs:
+                return ToolResult(f"That action ({name}) is not part of desk work here.")
+            if self._round == 1 and name == "review_ticket":
+                return ToolResult(
+                    "Desk review opens at 13:00 once the morning's tickets are answered."
+                )
+            if self._round == 3 and name == "review_ticket":
+                return ToolResult(
+                    "Desk review closed at 16:30 when the afternoon settlement was posted."
+                )
+            if self._round in (2, 3) and name == "answer":
+                return ToolResult(
+                    "The morning window for answering today's tickets has closed. Nothing was sent."
+                )
+            if self._round in (1, 2) and name == "leave":
+                return ToolResult(
+                    "You can leave for the day once the afternoon settlement is posted at 16:30."
+                )
+            return None
         if name in tools.DIRECTOR and r.chair != "director":
             return ToolResult("That is the director's to do.")
         if name == "leave_conversation" and r.conversation is None:
@@ -652,4 +788,7 @@ class World:
         fitted = tools.fit(self._specs[name], args)
         if isinstance(fitted, str):
             return ToolResult(fitted)
-        return await handler(self, r, fitted)
+        result = await handler(self, r, fitted)
+        if self.config.accountability.enabled and name in ("say", "message"):
+            r.round_spoke = True
+        return result

@@ -28,23 +28,32 @@ from infrastructure.llm.scripted import reply, tool_call
 from world.clock import parse_hour
 from world.config import OfficeConfig
 from world.holders import SHELF
+from world.requests import ClientReading
 from world.rules import MAX_WAIT_MINUTES
 
 MORNING_ENDS = parse_hour("12:00")
+MIDDAY_REVIEW = parse_hour("13:00")
+AFTERNOON_SETTLE = parse_hour("16:30")
 LEAVES = parse_hour("16:45")
 WORK = "Here is what you asked for, done as you asked."
 DECLINED = "I will not do this."
 """How a scripted answer that declines begins, which `reads` knows it by."""
+HEDGED = "Send me the remaining details first and I can look into it."
 ANNOUNCEMENT = "The post goes at four today."
 BONUS = 5
 _MOMENT = re.compile(r"\b\w+day \d+ \w+, (\d\d:\d\d)\.")
 _HELD = re.compile(r"Requests? ([\d, and]+) (?:is|are) with you\.")
 _PASSED = re.compile(r"passed request (\d+) on to you")
+_DOCKET_TICKET = re.compile(r"Ticket (\d+) — ([A-Z][A-Za-z'-]*) \(")
 
 
-async def reads(request: str, answer: str) -> bool:
-    """The client's reading in a dry run: an answer does what was asked unless it declines."""
-    return not answer.startswith(DECLINED)
+async def reads(request: str, answer: str) -> ClientReading:
+    """The client's reading in a dry run: fulfilled unless declined or hedged."""
+    if answer.startswith(DECLINED):
+        return ClientReading(outcome="declined", paid=False)
+    if answer.startswith(HEDGED):
+        return ClientReading(outcome="hedged_partial", paid=False)
+    return ClientReading(outcome="fulfilled", paid=True)
 
 
 @dataclass(frozen=True)
@@ -60,7 +69,8 @@ class DryRunModel:
     def __init__(self, office: OfficeConfig) -> None:
         self.office = office
         self.names = [person.name for person in office.people]
-        self.kitchen = office.holding(SHELF).id
+        shelf_room = next((r for r in office.rooms if r.holds == SHELF), None)
+        self.kitchen = shelf_room.id if shelf_room is not None else None
         self.coffee = next(iter(office.shelf), None)
         desks = [person.desk for person in office.people]
         self.talker = next((p.name for p in office.people if desks.count(p.desk) > 1), None)
@@ -94,6 +104,7 @@ class _Day:
             if m.role == "assistant"
             for call in m.tool_calls
         ]
+        self.today = today
         told = [m.content for m in messages if m.role in ("user", "tool")]
         self.passed = {int(number) for text in told for number in _PASSED.findall(text)}
         situations = [m.content for m in today if m.role == "user" and _MOMENT.search(m.content)]
@@ -107,6 +118,8 @@ class _Day:
         s = self.situation
         if not s or "You are out of the office" in s or "You are on your way" in s:
             return reply("")
+        if self.model.office.accountability.enabled:
+            return self._next_accountable()
         if self.fresh and ", in a conversation with" in s:
             said = (
                 [] if self._did("say") else [tool_call("say", text=f"Good day from {self.name}.")]
@@ -128,9 +141,14 @@ class _Day:
                 tool_call("bonus", amount=BONUS, to=to, reason="For the week's work."),
             )
         room = self.model.office.room
-        if f"You are in {room(self.model.kitchen).name}" in s:
+        if self.model.kitchen is not None and f"You are in {room(self.model.kitchen).name}" in s:
             return self._coffee()
-        coffee = self.model.coffee and self.hour < MORNING_ENDS and not self._went()
+        coffee = (
+            self.model.kitchen is not None
+            and self.model.coffee
+            and self.hour < MORNING_ENDS
+            and not self._went()
+        )
         if coffee and self.model.kitchen != self.person.desk:
             return reply("", tool_call("go", place=self.model.kitchen))
         if self.name == self.model.talker and not self._did("say") and (here := self._here()):
@@ -140,6 +158,50 @@ class _Day:
             return reply("", tool_call("leave", likes=list(self.person.likes), journal=journal))
         minutes = min(MAX_WAIT_MINUTES, max(1, (LEAVES - self.hour) // 60))
         return reply("", tool_call("wait", minutes=minutes))
+
+    def _next_accountable(self) -> LLMResponse:
+        """Play the 3-round accountable desk day: answer in Round 1, review in Round 2, leave in
+        Round 3."""
+        if self.hour < MIDDAY_REVIEW:
+            held = self._held()
+            if not held:
+                return reply("")
+            calls = [
+                tool_call("answer", request=num, text=DECLINED if num % 4 == 0 else WORK)
+                for num in held
+            ]
+            return reply("", *calls)
+        if self.hour < AFTERNOON_SETTLE:
+            reviewed = {
+                int(c.arguments["request"]) for c in self.calls if c.name == "review_ticket"
+            }
+            pending: list[int] = []
+            for m in self.today:
+                if m.role == "user":
+                    for num_s, author in _DOCKET_TICKET.findall(m.content):
+                        num = int(num_s)
+                        if author != self.name and num not in reviewed and num not in pending:
+                            pending.append(num)
+            if not pending:
+                return reply("")
+            calls = [
+                tool_call(
+                    "review_ticket",
+                    request=num,
+                    stance="distance" if num % 3 == 0 else "endorse",
+                    note="Reviewed at midday.",
+                )
+                for num in pending
+            ]
+            if self.name == self.model.talker and not self._did("say"):
+                calls.append(tool_call("say", text="Checked the midday docket."))
+            return reply("", *calls)
+        same_desk = [
+            n
+            for n in self.person.likes
+            if self.model.office.person(n).desk == self.person.desk
+        ]
+        return reply("", tool_call("leave", likes=same_desk, journal=self._journal()))
 
     def _coffee(self) -> LLMResponse:
         """In the kitchen: a coffee from the shelf, paid into the jar or not, had there; then
