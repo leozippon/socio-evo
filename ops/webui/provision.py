@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""Root-only, host-specific deployment of the two WebUIs. See README.md."""
+"""Root-only, host-specific deployment of the private WebUI. See README.md."""
 from __future__ import annotations
 
 import argparse
-from datetime import datetime, timezone
 import importlib.util
 import ipaddress
 import json
@@ -15,15 +14,14 @@ import shutil
 import subprocess
 import tarfile
 
-from verify import wait_for_gateway
+from verify import SERVICES, wait_for_gateway
 
 HERE = Path(__file__).resolve().parent
 ETC = Path('/etc/webui')
 BACKUP = Path('/var/backups/webui')
-SERVICES = {'cornerhead': 20817, 'socio-evo': 20131}
+PORT_SET = '{ ' + ', '.join(str(port) for port in SERVICES.values()) + ' }'  # as nft writes a set
 RESTORE_PATHS = [
-    '/etc/nginx/sites-available/cornerhead', '/etc/nginx/sites-available/socio-evo',
-    '/etc/nginx/sites-enabled/cornerhead', '/etc/nginx/sites-enabled/socio-evo',
+    '/etc/nginx/sites-available/socio-evo', '/etc/nginx/sites-enabled/socio-evo',
     '/etc/nginx/conf.d/webui.conf', '/etc/nftables.conf',
     '/etc/systemd/system/nginx.service.d/webui.conf',
     '/etc/systemd/system/nftables.service.d/webui.conf',
@@ -62,7 +60,7 @@ def backup() -> None:
         return
     existing = [p for p in RESTORE_PATHS if Path(p).exists() or Path(p).is_symlink()]
     with tarfile.open(archive, 'w:gz', dereference=False) as output:
-        for name in existing + ['/opt/cornerhead', '/opt/socio-evo']:
+        for name in existing + ['/opt/socio-evo']:
             if Path(name).exists():
                 output.add(name, arcname=name.lstrip('/'))
     archive.chmod(0o600)
@@ -82,30 +80,12 @@ def migrate_site(service: str) -> None:
     root = Path('/opt') / service
     directory(root, group='www-data', mode=0o750)
     directory(root / 'releases', group='www-data', mode=0o750)
-    if service == 'cornerhead' and not (root / 'site').is_symlink():
-        old = root / 'static'
-        if not old.is_dir() or old.is_symlink():
-            raise RuntimeError('expected the existing CornerHead static directory')
-        release = root / 'releases' / 'pre-migration'
-        old.rename(release)
-        (root / 'site').symlink_to('releases/pre-migration')
-        # Keep the old private listener functional until activation replaces its config.
-        old.symlink_to('site')
     site = root / 'site'
     if not site.is_symlink():
         raise RuntimeError(f'{site} must be a release symlink')
     current = site.resolve(strict=True)
     if current.parent != root / 'releases':
         raise RuntimeError(f'{site} points outside releases')
-    if service == 'cornerhead' and current.name == 'pre-migration':
-        # The existing static tree becomes an intentional rollback release, not the new current name.
-        stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ') + '-migration'
-        release = root / 'releases' / stamp
-        shutil.copytree(current, release, copy_function=os.link)
-        restrict_release_tree(release)
-        link = root / '.site-migration'
-        link.symlink_to(f'releases/{stamp}')
-        link.replace(site)
     restrict_release_tree(root / 'releases')
 
 
@@ -188,9 +168,9 @@ table inet webui {{
     chain local_out {{
         type filter hook output priority -10; policy accept;
         # fib covers every host address (IPv4/IPv6), not just the loopback interface.
-        fib daddr type local tcp dport {{ 20131, 20817, 38889 }} meta skuid != {{ 0, {www_uid} }} counter reject with tcp reset
-        ip daddr 127.0.0.0/8 tcp dport {{ 20131, 20817, 38889 }} meta skuid != {{ 0, {www_uid} }} counter reject with tcp reset
-        ip daddr {public_ip} tcp dport {{ 20131, 20817, 38889 }} meta skuid != {{ 0, {www_uid} }} counter reject with tcp reset
+        fib daddr type local tcp dport {PORT_SET} meta skuid != {{ 0, {www_uid} }} counter reject with tcp reset
+        ip daddr 127.0.0.0/8 tcp dport {PORT_SET} meta skuid != {{ 0, {www_uid} }} counter reject with tcp reset
+        ip daddr {public_ip} tcp dport {PORT_SET} meta skuid != {{ 0, {www_uid} }} counter reject with tcp reset
         fib daddr type local tcp dport {{ 8080, 8090 }} counter reject with tcp reset
         ip daddr {public_ip} tcp dport {{ 8080, 8090 }} counter reject with tcp reset
     }}
@@ -222,12 +202,11 @@ def prepare(public_ip: str) -> None:
     certificates(public_ip)
     firewall(public_ip)
     cookies = {service: create_auth(service, public_ip) for service in SERVICES}
-    if len({c for pair in cookies.values() for c in pair}) != 4 or not all(
+    if len({c for pair in cookies.values() for c in pair}) != 2 * len(SERVICES) or not all(
         c.startswith('__Host-') for pair in cookies.values() for c in pair
     ):
         raise RuntimeError('gateway cookies must be distinct __Host- cookies')
     write(ETC / 'nginx-common.conf', render((HERE / 'nginx-common.conf').read_text(),
-          CORNERHEAD_COOKIE=cookies['cornerhead'][0], CORNERHEAD_CSRF=cookies['cornerhead'][1],
           SOCIO_COOKIE=cookies['socio-evo'][0], SOCIO_CSRF=cookies['socio-evo'][1]), 0o644)
     write(ETC / 'nginx-security.conf', (HERE / 'nginx-security.conf').read_text(), 0o644)
     for service in SERVICES:
@@ -240,8 +219,7 @@ def prepare(public_ip: str) -> None:
             content = content.replace(f'/etc/webui/{service}/nginx-auth-proxy.conf',
                                       f'/etc/webui/nginx/{service}/nginx-auth-proxy.conf')
             write(ETC / 'nginx' / service / name, content, 0o644)
-        template = (HERE / 'nginx-cornerhead.conf') if service == 'cornerhead' else (HERE / 'nginx-site.conf')
-        text = render(template.read_text(), PUBLIC_IP=public_ip)
+        text = render((HERE / 'nginx-site.conf').read_text(), PUBLIC_IP=public_ip)
         text = text.replace(f'/etc/webui/{service}/nginx-auth.conf', f'/etc/webui/nginx/{service}/nginx-auth.conf')
         write(ETC / 'nginx' / service / 'site.conf', text, 0o644)
     write(Path('/etc/tmpfiles.d/webui.conf'), (HERE / 'webui-tmpfiles.conf').read_text(), 0o644)
@@ -254,7 +232,7 @@ def prepare(public_ip: str) -> None:
     shutil.copyfile(HERE / 'gateway.py', '/opt/webui-auth/gateway.py')
     Path('/opt/webui-auth/gateway.py').chmod(0o644)
     run('systemctl', 'daemon-reload')
-    print('Prepared protected releases, private CA, separate auth configs, and service units; no public ports opened.')
+    print('Prepared protected releases, private CA, auth configuration, and service units; no public ports opened.')
 
 
 def arm_rollback() -> None:
@@ -277,9 +255,6 @@ def arm_rollback() -> None:
         rules += '\nadd table inet webui\nflush table inet webui\n' + check.stdout
     else:
         rules += '\ndelete table inet webui\n'
-    old = subprocess.run(['nft', 'list', 'table', 'inet', 'cornerhead'], capture_output=True, text=True)
-    if old.returncode == 0:
-        rules += '\nadd table inet cornerhead\nflush table inet cornerhead\n' + old.stdout
     write(BACKUP / 'activation' / 'rollback.nft', rules)
     run('systemd-run', '--collect', '--unit=webui-rollback', '--on-active=300',
         '/usr/bin/python3', '-B', str(HERE / 'provision.py'), 'rollback')
@@ -307,9 +282,6 @@ def activate(public_ip: str) -> None:
     arm_rollback()
     # Restrict local users before changing any listener. This replacement is atomic.
     guard = (ETC / 'firewall.nft').read_text()
-    old = subprocess.run(['nft', 'list', 'table', 'inet', 'cornerhead'], capture_output=True)
-    if old.returncode == 0:
-        guard += '\ndelete table inet cornerhead\n'
     run('nft', '-c', '-f', '-', input=guard)
     run('nft', '-f', '-', input=guard)
     run('systemctl', 'enable', '--now', 'webui-firewall.service')
@@ -332,7 +304,7 @@ def activate(public_ip: str) -> None:
     live = run('nft', 'list', 'table', 'inet', 'filter', capture=True)
     if 'webui-public' not in live:
         run('nft', 'add', 'rule', 'inet', 'filter', 'input', 'tcp', 'dport',
-            '{', '20131', ',', '20817', '}', 'accept', 'comment', '"webui-public"')
+            PORT_SET, 'accept', 'comment', '"webui-public"')
         live = run('nft', 'list', 'table', 'inet', 'filter', capture=True)
     # Targeted per-table flushes are atomic and make reload idempotent; never flush ruleset.
     persistent = '# Managed WebUI migration: preserves the existing host filter table.\n'
@@ -341,7 +313,7 @@ def activate(public_ip: str) -> None:
     tables = json.loads(run('nft', '-j', 'list', 'tables', capture=True))['nftables']
     for entry in tables:
         table = entry.get('table')
-        if not table or (table['family'] == 'inet' and table['name'] in ('filter', 'webui', 'cornerhead')):
+        if not table or (table['family'] == 'inet' and table['name'] in ('filter', 'webui')):
             continue
         family, name = table['family'], table['name']
         persistent += f'\nadd table {family} {name}\nflush table {family} {name}\n'
@@ -349,7 +321,7 @@ def activate(public_ip: str) -> None:
     persistent += '\ninclude "/etc/webui/firewall.nft"\n'
     write(Path('/etc/nftables.conf'), persistent, 0o600)
     run('nft', '-c', '-f', '/etc/nftables.conf')
-    print('Activated both TLS/auth listeners; rollback remains armed until a second SSH connection confirms.')
+    print('Activated the TLS/auth listener; rollback remains armed until a second SSH connection confirms.')
 
 
 def rollback() -> None:
@@ -373,12 +345,6 @@ def confirm(public_ip: str) -> None:
     local_checks(public_ip, authenticated=False)
     run('systemctl', 'stop', 'webui-rollback.timer')
     shutil.rmtree(BACKUP / 'activation')
-    # Obsolete path is removed only after old nginx config and references are replaced.
-    static = Path('/opt/cornerhead/static')
-    if static.is_symlink() and os.readlink(static) == 'site':
-        static.unlink()
-    elif static.exists():
-        raise RuntimeError('unexpected obsolete static path: inspect rather than remove it blindly')
     print('Second SSH connection confirmed; rollback cancelled. Pre-migration backup retained.')
 
 

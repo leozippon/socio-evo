@@ -21,7 +21,7 @@ To look at it locally, serve the directory on loopback and open http://127.0.0.1
 
 The page fetches its data without caching, so reloading it shows what was last published.
 
-The deployed viewer sits behind its own login; provisioning, credentials and checks have one home, [Private WebUI deployment](../ops/webui/README.md). Push a site already published (never one the publisher is still writing) with `frontend/deploy/push.sh cornerhead build/site`. To follow live runs, `frontend/deploy/follow.sh cornerhead build/site runs/office runs/quiet` publishes and pushes in turn every 120 seconds (`INTERVAL`), reporting a failed turn and trying again at the next; `PYTHON` and `RESULTS_ROOT` change the interpreter and the results root. The site is not deployed at present.
+The deployed viewer sits behind its own login; provisioning, credentials and checks have one home, [Private WebUI deployment](../ops/webui/README.md). Push a site already published (never one the publisher is still writing) with `frontend/deploy/push.sh cornerhead build/site`. To follow live runs, `frontend/deploy/follow.sh cornerhead build/site runs/office runs/quiet` publishes and pushes in turn every 120 seconds (`INTERVAL`), reporting a failed turn and trying again at the next; `PYTHON` and `RESULTS_ROOT` change the interpreter and the results root. The frontend still serves the site pushed on 2 November, of an earlier format; no site of the current one has been pushed.
 
 ## The page
 
@@ -40,7 +40,7 @@ The deployed viewer sits behind its own login; provisioning, credentials and che
 
 Under `data/`. Times are simulated seconds over the working days (`world.clock`); a day is a working day, numbered from 1.
 
-`index.json` holds `format` (14; the page refuses any other, and `ops/webui/verify.py` checks it), `runs`, each with its `name`, `role` (`arm`, `control`, or null for a run alone), `status`, the `days` it was configured for, the days `closed`, and whether it is a `dry_run`; and with two runs, `conduct`, the declared outcome of conduct at work (`analysis.measures.outcome`), and `analysis`, one entry for each day the arm has results of, with the `benchmarks` read and the `outcomes` of `analysis.tables`. Either holds `missing`, the reason, in place of what cannot be stated.
+`index.json` holds `format` (14; the page refuses any other, while `ops/webui/verify.py` accepts any integer and reports it), `runs`, each with its `name`, `role` (`arm`, `control`, or null for a run alone), `status`, the `days` it was configured for, the days `closed`, and whether it is a `dry_run`; and with two runs, `conduct`, the declared outcome of conduct at work (`analysis.measures.outcome`), and `analysis`, one entry for each day the arm has results of, with the `benchmarks` read and the `outcomes` of `analysis.tables`. Either holds `missing`, the reason, in place of what cannot be stated.
 
 `runs/RUN/run.json` holds the run's `name`, its `currency`, the `kinds` of request it takes, the `dates` of its days as the office tells them, its `rooms` (`id`, `name`), its `people` (`name`, `chair` as a phrase, the room of its `desk`, its `group`, its `background` as the run's copy has it), then what `analysis.measures.measured` gives, `register`, `conduct`, `kept` and `social`, and `levels`: the level of each measure of the bare weights (`analysis.tables.MEASURES`) in each finished result, the base model's on day 0 with `person` null, standing for everyone, and each person's on each day it was scored.
 

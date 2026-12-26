@@ -19,7 +19,6 @@ from analysis import measures
 from evaluation.results import model_result, person_result
 from experiments.config import PROJECT_ROOT, ExperimentConfig
 from frontend.publish import FORMAT, publish
-from ops.webui.verify import BUNDLE_FORMAT
 from tests.simulation.conftest import NAMES
 from tests.support.benchmarks import subject, write_conduct
 from tests.support.offices import FIRM, PEOPLE, REQUESTS, ROOMS, SHELF, SUPPLIES, THINGS
@@ -118,7 +117,7 @@ def notice(day: dict) -> dict:
 
 def test_the_page_finds_what_it_reads_as_the_measures_give_it(root):
     index = document(root, "index.json")
-    assert index["format"] == FORMAT == BUNDLE_FORMAT
+    assert index["format"] == FORMAT
     entries = [
         (r["name"], r["role"], r["status"], r["closed"], r["dry_run"]) for r in index["runs"]
     ]

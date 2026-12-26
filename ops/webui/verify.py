@@ -13,8 +13,7 @@ import tempfile
 import time
 from urllib.parse import urlencode
 
-SERVICES = {'cornerhead': 20817, 'socio-evo': 20131}
-BUNDLE_FORMAT = 14  # the bundle format frontend.publish writes (FORMAT); a test keeps them equal
+SERVICES = {'socio-evo': 20131}
 
 
 def wait_for_gateway(service: str) -> None:
@@ -91,27 +90,22 @@ class Client:
             raise RuntimeError('host cookie must not declare a Domain')
         self.expect(200, '/')
 
-    def check_data(self) -> None:
-        if self.service == 'cornerhead':
-            body, _ = self.expect(200, '/api/health')
-            if json.loads(body).get('code_current') is not True:
-                raise RuntimeError('CornerHead source code fingerprint is stale')
-            self.expect(200, '/static/app.js')
-            safe = '/api/health'
-        else:
-            body, _ = self.expect(200, '/data/index.json')
-            if json.loads(body).get('format') != BUNDLE_FORMAT:
-                raise RuntimeError('unexpected socio bundle format')
-            self.expect(200, '/app.js')
-            safe = '/index.html'
+    def check_data(self) -> int:
+        """The format of the deployed bundle. Which format, and how the page lays out its files, is
+        the publisher's business: page and data are pushed together, and the page itself refuses a
+        bundle of another format."""
+        body, _ = self.expect(200, '/data/index.json')
+        index = json.loads(body)
+        if not isinstance(index, dict) or type(index.get('format')) is not int:
+            raise RuntimeError(f'{self.service}: /data/index.json is not an object with an integer format')
         self.expect(404, '/.env')
         # No state-changing endpoint is invoked. Conflicting metadata must not bypass Origin.
-        other_port = SERVICES['socio-evo' if self.service == 'cornerhead' else 'cornerhead']
-        wrong = self.origin.rsplit(':', 1)[0] + f':{other_port}'
+        wrong = self.origin.rsplit(':', 1)[0] + f':{SERVICES[self.service] + 1}'
         for headers in ({}, {'Origin': wrong}, {'Origin': wrong, 'X-Original-Method': 'GET',
                                                 'X-Original-Origin': self.origin}):
-            self.expect(403, safe, method='POST', headers=headers)
-        self.expect(405, safe, method='POST', headers={'Origin': self.origin})
+            self.expect(403, '/index.html', method='POST', headers=headers)
+        self.expect(405, '/index.html', method='POST', headers={'Origin': self.origin})
+        return index['format']
 
     def logout(self) -> None:
         old = self.work / 'previous-cookies.txt'
@@ -135,23 +129,15 @@ def verify(services: list[str], public_ip: str, local: bool, restart: bool,
             directory.mkdir(mode=0o700)
             client = clients[service] = Client(service, directory, public_ip, local, ca, credentials_dir)
             client.login()
-            client.check_data()
+            bundle_format = client.check_data()
             if restart:
                 subprocess.run(['systemctl', 'restart', f'webui-auth@{service}.service'], check=True)
                 # A stale socket pathname does not prove readiness after restart.
                 wait_for_gateway(service)
                 client.expect(200, '/')
-            print(f'{service}: verified TLS, anonymous denial, login/cookie, static/data, exact-port Origin' +
+            print(f'{service}: verified TLS, anonymous denial, login/cookie, static/data '
+                  f'(bundle format {bundle_format}), exact-port Origin' +
                   (', restart persistence' if restart else ''))
-        if len(clients) == 2:
-            # A cookie jar contains cookies for the IP, not the port. Service A alone cannot enter B.
-            for service, client in clients.items():
-                peer = clients['socio-evo' if service == 'cornerhead' else 'cornerhead']
-                cross_dir = work / f'cross-{service}'
-                cross_dir.mkdir(mode=0o700)
-                cross = Client(service, cross_dir, public_ip, local, ca, credentials_dir)
-                cross.expect(401, '/', jar=peer.jar)
-            print('cross-service cookies: rejected')
         for client in clients.values():
             client.logout()
         print('logout: server-side revocation verified')
